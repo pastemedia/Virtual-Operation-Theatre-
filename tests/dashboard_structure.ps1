@@ -8,7 +8,7 @@ $html = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Page).Path)
 $temp = [IO.Path]::GetTempFileName()
 $caseNumber=0
 try {
-    foreach ($bad in @($html.Replace('content="5.2.0"','content="3.1.0"'),
+    foreach ($bad in @($html.Replace('content="5.3.0"','content="3.1.0"'),
                        $html.Replace("skills:'","skills:'!"),
                        $html.Replace("anatomy:'","missing:'"),
                        $html.Replace('value="exposure"','value="missing"'),
@@ -29,7 +29,7 @@ try {
     $start=$html.IndexOf("anatomy:'",[StringComparison]::Ordinal)+9
     $encoded=$html.Substring($start,$html.IndexOf("'",$start)-$start)
     $scene=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
-    foreach ($id in 'biteDepth','buried') {
+    foreach ($id in 'biteDepth','buried','bloodState','pressureLine') {
         $changed=$scene.Replace(('id="{0}"' -f $id),'id="missing"')
         $body=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($changed))
         [IO.File]::WriteAllText($temp,$html.Replace($encoded,$body))
@@ -37,7 +37,7 @@ try {
         try { $null=& $test -Page $temp } catch { $rejected=$_.Exception.Message -eq 'Missing organ repair' }
         if (!$rejected) { throw "Missing control accepted $id" }
     }
-    'PASS rejected absent depth slider and vessel marker'
+    'PASS rejected missing depth, vessel and circulation controls'
     $start=$html.IndexOf("skills:'",[StringComparison]::Ordinal)+8
     $encoded=$html.Substring($start,$html.IndexOf("'",$start)-$start)
     $scene=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))

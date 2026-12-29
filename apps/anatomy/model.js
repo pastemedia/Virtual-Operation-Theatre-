@@ -119,7 +119,7 @@ class OrganRepair {
  restore(run){
   const m=this.m,d=run.anatomy.repair;
   this.data=d;this.active=true;this.initLayers();
-  m.stats=run.anatomy;m.count=9;m.tick=run.steps;m.tips=d.tips.map(p=>p.slice());
+  m.stats=run.anatomy;m.pressureFactor=m.stats.circulation?.factor??1;m.count=9;m.tick=run.steps;m.tips=d.tips.map(p=>p.slice());
   m.poolSite=d.poolSite;m.peripheral=d.peripheral;
   m.heldTicks=d.heldTicks;m.stable=d.stable;
   m.over=Math.round(m.stats.overSeconds*50);
@@ -551,11 +551,41 @@ class Phantom {
    current.end=t;this.event('Cleared '+kind);
   }
  }
- monitor(pulse){
+ // Continuous runs use separate sources. Demo loss is a dimensionless
+ // accumulator. Pulse owns all measurements in live mode, including mL.
+ circulation(pulse,frame){
+  const s=this.stats,live=!!pulse;
+  const c=s.circulation??={source:live?'Pulse':'demo',burden:0,prior:0,phase:'Baseline',
+   peakHR:0,minSYS:null,unconfirmed:0,trace:[],factor:1,episodes:0};
+  if((c.source==='Pulse')!==live)throw Error('Changed observation source');
+  const loss=live?pulse[5]:s.lossIndex;
+  const delta=loss-c.prior;
+  if(!Number.isFinite(delta)||delta<0)throw Error('Invalid cumulative loss');
+  c.prior=loss;
+  const level=live?frame.applied:!this.wound?0:this.press?1:2;
+  if(live){
+   this.confirmedPressure=level===1&&frame.force[1]>.001;
+   if(frame.requested===1&&level!==1)c.unconfirmed++;
+  }
+  if(!live){
+   // Only new loss adds stress. Once controlled, compensation relaxes
+   // over simulated time. Cumulative loss never goes backwards.
+   c.burden=clamp(c.burden+delta/4.5,0,1);
+   if(!level)c.burden*=Math.exp(-.02/3);
+  }
+  return {c,level,loss};
+ }
+ monitor(pulse,frame){
   // Offline trends are illustrative signals. Only live samples come from Pulse.
   const t=this.tick/50,s=this.stats,loss=Math.min(12,s.lossIndex);
+  const coupled=this.repair?this.circulation(pulse,frame):null;
   let [hr,rr,sys,dia,sat]=pulse||[72+1.8*Math.sin(t*.7)+loss,12+Math.sin(t*.35),
    114+2*Math.sin(t*.54)-loss,74+Math.sin(t*.5)-loss*.5,.98+.002*Math.sin(t*.3)];
+  if(coupled&&!pulse){
+   const stress=coupled.c.burden;
+   hr+=48*stress-loss;rr+=9*stress;
+   sys+=loss-40*stress;dia+=loss*.5-21*stress;
+  }
   if(pulse){s.scenario='none';this.live=true}
   const action=this.challenge;
   if(!pulse&&action){
@@ -566,7 +596,7 @@ class Phantom {
    }
   }
   const ramp=clamp(Math.min(t-2,14-t)/2,0,1);
-  if(!pulse&&(s.scenario==='loss'||this.response>0)){
+  if(!pulse&&!coupled&&(s.scenario==='loss'||this.response>0)){
    hr+=44*this.response;sys-=36*this.response;dia-=18*this.response;rr+=8*this.response;
   }
   if(s.scenario==='rate')hr+=48*ramp;
@@ -576,6 +606,25 @@ class Phantom {
   if(this.tick%10===0||this.tick===1){
    s.trace.push([t,this.load,s.pool,this.lateral,hr,sat*100]);
    if(s.trace.length>1200)s.trace.shift();
+  }
+  if(coupled){
+   const {c,level,loss:total}=coupled;
+   const force=pulse?frame.force[1]:null;
+   c.peakHR=Math.max(c.peakHR,hr);c.minSYS=Math.min(c.minSYS??sys,sys);
+   const phase=level===1?'Pressure':level===2?'Active loss':
+    !total?'Baseline':pulse?'Source closed':c.burden>.025?'Recovering':'Settled';
+   const change=c.phase!==phase;
+   if(change){
+    if(level&&c.phase!=='Pressure'&&c.phase!=='Active loss')c.episodes++;
+    this.event('Circulation · '+phase);c.phase=phase;
+   }
+   // Apply the observed pressure to the next local flow window only.
+   c.factor+=.15*(clamp((sys+2*dia)/262,.55,1.35)-c.factor);
+   this.pressureFactor=c.factor;
+   if(change||this.tick%10===0||!c.trace.length){
+    c.trace.push([t,level,force,total,hr,sys,dia,rr,sat*100]);
+    if(c.trace.length>1200)c.trace.shift();
+   }
   }
   if(this.recheck){
    // Feed the previous observation back into the local visual flow model only.
@@ -794,7 +843,10 @@ class Phantom {
   this.flowRate=0;
   if(this.wound){
    const contact=distance(this.tips[1],this.wound)<=3;
-   const on=this.pressing&&contact&&!this.energy&&(!s.manual||s.tool==='pad');
+   this.pressureRequested=this.pressing&&contact&&!this.energy&&(!s.manual||s.tool==='pad');
+   // In live continuous runs, advance the hold timer only after the host
+   // confirms compression and the latest right-hand force remains positive.
+   const on=this.pressureRequested&&(!this.live||!this.repair||this.confirmedPressure);
    if(this.recovery&&this.energy&&!this.stabilized){
     this.energy=false;s.earlyEnergy++;this.event('Pressure stage required');
    }

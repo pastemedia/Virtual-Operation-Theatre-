@@ -24,7 +24,22 @@ def verify(path, mode):
         assert hit['cleared'] > hit['s'] and hit['loss'] > 0
         assert math.isclose(hit['loss'],a['lossIndex']) and a['controls'] == 1
     assert d['retries'] == 1+len(t['hits']) and d['loops'] == 2 and len(d['paths']) == 4
-    events = [e['name'] for e in a['events']]
+    events = [e['name'] for e in a['events'] if not e['name'].startswith(('Circulation · ','Alert ','Cleared '))]
+    cv = a['circulation']
+    assert cv['source'] == 'demo' and cv['episodes'] == int(mode == 'renal')
+    assert math.isclose(cv['prior'],a['lossIndex'])
+    trace = cv['trace']
+    assert all(p[2] is None for p in trace)
+    assert all(p[0] < q[0] and p[3] <= q[3] for p,q in zip(trace,trace[1:]))
+    if mode == 'renal':
+        phases = [e['name'] for e in a['events'] if e['name'].startswith('Circulation · ')]
+        assert phases[:3] == ['Circulation · Active loss','Circulation · Pressure','Circulation · Recovering']
+        assert any(alarm['kind']=='Low systolic' and alarm['end'] is not None for alarm in a['alarms'])
+        for alarm in a['alarms']:
+            assert alarm['end'] is not None and alarm['end'] >= alarm['start']
+        assert {p[1] for p in trace} == {0,1,2}
+        assert cv['minSYS'] < 90 and cv['peakHR'] > 100
+        assert trace[-1][5] > cv['minSYS']+10 and trace[-1][4] < cv['peakHR']-10
     expected = ['cut '+str(i) for i in range(1, 10)] + ['release', 'Direct closure',
                 'Repair retry']
     if mode == 'renal':

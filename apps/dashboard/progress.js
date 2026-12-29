@@ -56,6 +56,10 @@ function practiceScore(a){
 }
 if(typeof module!=='undefined')module.exports.practiceScore=practiceScore;
 const reviewTips=new Map([
+ ['Circulation · Active loss','Compare loss and vital signs before and during the simulated leak.'],
+ ['Circulation · Pressure','Check the recorded response during compression.'],
+ ['Circulation · Recovering','Compare heart rate and pressure as the demo response settles.'],
+ ['Circulation · Source closed','Review the unmodified Pulse observations after control.'],
  ['Contact stop','Check the free jaw and needle clearance before moving again.'],
  ['Needle settled','Locate the landing marker before attempting pickup.'],
  ['Pad punctured','Review the entry hold and transition into the arc.'],
@@ -220,6 +224,9 @@ function repairCheckpoint(r){
  if(!r?.ended||!r.continuous||r.mode!==r.caseOrgan||!['renal','liver'].includes(r.mode)||
     r.hz!==50||!Number.isSafeInteger(r.steps)||r.steps<1||a?.live||a?.activeBleed||d?.tissue?.recovering||
     a?.completed||a?.landmarks?.found!==3||a?.cuts!==9||a?.tool!=='needle'||!d)return false;
+ const c=a.circulation;
+ if(c&&(c.source!=='demo'||!Array.isArray(c.trace)||!Number.isFinite(c.prior)||c.prior<0||c.prior>a.lossIndex||
+    !Number.isFinite(c.burden)||c.burden<0||c.burden>1||!Number.isFinite(c.factor)||c.factor<.55||c.factor>1.35))return false;
  const vector=p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=40);
  if(d.tissue&&(!Array.isArray(d.tissue.hits)||d.tissue.recovered!==d.tissue.hits.length||
     !Number.isFinite(d.tissue.peak)||!Number.isSafeInteger(d.tissue.depthErrors)))return false;

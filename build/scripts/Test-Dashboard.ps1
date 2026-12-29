@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path -LiteralPath $Page).Path
 $html = [IO.File]::ReadAllText($path)
 if (-not $html.TrimEnd().EndsWith("</script></html>",[StringComparison]::Ordinal)) { throw "Truncated dashboard" }
-foreach ($marker in @('<meta name="omega-version" content="5.2.0">','id="continuous"','id="resumeOrgan"','id="caseStart"','id="arc"','value="team"','value="exposure"','value="recheck"','id="reviewCue"','id="perfused"','id="organLab"','id="detail"','Content-Security-Policy','</html>')) {
+foreach ($marker in @('<meta name="omega-version" content="5.3.0">','id="continuous"','id="resumeOrgan"','id="caseStart"','id="arc"','value="team"','value="exposure"','value="recheck"','id="reviewCue"','id="perfused"','id="organLab"','id="detail"','Content-Security-Policy','</html>')) {
     if (-not $html.Contains($marker)) { throw "Dashboard missing $marker" }
 }
 $checks = @{ skills='id="arcTip"'; anatomy='id="bite"'; transfer='Content-Security-Policy'; fem='Content-Security-Policy' }
@@ -18,7 +18,7 @@ foreach ($name in $checks.Keys) {
     if ($end -le $begin) { throw "Truncated scene $name" }
     $data = [Convert]::FromBase64String($html.Substring($begin,$end-$begin))
     $scene = [Text.Encoding]::UTF8.GetString($data)
-    if ($name -eq 'anatomy' -and (!$scene.Contains('id="biteDepth"') -or !$scene.Contains('id="buried"') -or !$scene.Contains('class OrganRepair') -or !$scene.Contains('value="needle"'))) { throw 'Missing organ repair' }
+    if ($name -eq 'anatomy' -and (!$scene.Contains('id="bloodState"') -or !$scene.Contains('id="pressureLine"') -or !$scene.Contains('id="biteDepth"') -or !$scene.Contains('id="buried"') -or !$scene.Contains('class OrganRepair') -or !$scene.Contains('value="needle"'))) { throw 'Missing organ repair' }
     if ($name -eq 'skills') {
         foreach ($id in 'mechanicalNeedle','poseRead','spatialNeedle','jawDepth','precisionNeedle','runningSuture','dynamicClosure','freePlace','untangle','replacePair','biteStatus','strandGap') {
             if ([regex]::Matches($scene, ('id="{0}"' -f $id)).Count -ne 1) { throw 'Missing or duplicate closure control' }
@@ -30,4 +30,4 @@ foreach ($name in $checks.Keys) {
         throw "Invalid scene $name"
     }
 }
-[pscustomobject]@{version='5.2.0'; scenes=$checks.Count; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
+[pscustomobject]@{version='5.3.0'; scenes=$checks.Count; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}

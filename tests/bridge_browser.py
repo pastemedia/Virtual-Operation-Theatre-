@@ -6,7 +6,7 @@ import signal
 import json
 from playwright.sync_api import sync_playwright
 
-out=Path('out/results52')
+out=Path('out/results53')
 records=Path('out/anatomy')
 existing=set(records.glob('*/frames.jsonl'))
 host=subprocess.Popen([sys.executable,'-u','build/scripts/anatomy.py'],stdout=subprocess.PIPE,text=True)

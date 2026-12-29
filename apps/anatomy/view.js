@@ -667,6 +667,8 @@ function start(mode){
  let feedKey='',feedDraws=0,nextRoomFrame=0;
  let lastMesh,shapeKey='',deformations=0,viewKey='',renders=0;
  const repair=m.repair;
+ el('circulation').hidden=!repair;
+ el('bloodState').textContent='Awaiting first observation';
  let repairKey='',repairPointer=null;
  const sutures=[];
  el('biteDepth').oninput=e=>{
@@ -1267,11 +1269,23 @@ function start(mode){
  }
  el('ack').onclick=()=>{if(!paused)m.acknowledge();alertDisplay();el('ack').blur()};
  function monitor(){
-  m.monitor(solution?.pulse);
+  m.monitor(solution?.pulse,solution);
   const v=m.stats.lastVitals;
-  if(!v||m.tick%10!==0&&m.tick!==1)return;
+  if(!v||(!repair&&m.tick%10!==0&&m.tick!==1))return;
   alertDisplay();feedback();
   el('source').textContent=live?'PULSE':'DEMO SIGNALS';
+  const c=m.stats.circulation;
+  if(c){
+   el('circulation').hidden=false;
+   el('bloodState').textContent=c.phase;
+   el('bloodState').style.color=c.phase==='Active loss'?'#ffad86':'#75ebd6';
+   el('bloodTotal').textContent=(live?'Pulse loss ':'Loss index ')+c.prior.toFixed(2)+(live?' mL':'');
+   el('bloodSource').textContent=live?'Right contact '+solution.force[1].toFixed(3)+' N':'Synthetic response';
+   const rows=c.trace.filter(p=>p[0]>=v[0]-12);
+   const points=(i,base)=>rows.map(p=>[(12+p[0]-v[0])*15,32-clamp((p[i]-base)/85,0,1)*29].join(',')).join(' ');
+   el('pressureLine').setAttribute('points',points(5,55));
+   el('heartLine').setAttribute('points',points(4,55));
+  }
   el('hr').textContent=Math.round(v[1]);el('bp').textContent=Math.round(v[3])+'/'+Math.round(v[4]);
   el('rr').textContent=v[2].toFixed(1);el('sat').textContent=v[5].toFixed(1);
   const trend=m.stats.vitals.slice(-60);
@@ -1299,8 +1313,9 @@ function start(mode){
    m.step();
    if(live){
     const [a,b]=m.tips;
-    const level=!m.wound?0:m.press?1:2;
-    const tips=[a[0],m.held?-Math.min(4,m.pull*.25):3,a[1],b[0],(course||m.team||m.recheck)&&m.probing?-m.depth:m.press?-3:m.recheck&&m.slicing?-m.bite:m.heat||m.slicing||m.tick-lastCut<6||stroke?-1:3,b[1]];
+    const compression=m.wound&&(repair?m.pressureRequested:m.press);
+    const level=!m.wound?0:compression?1:2;
+    const tips=[a[0],m.held?-Math.min(4,m.pull*.25):3,a[1],b[0],(course||m.team||m.recheck)&&m.probing?-m.depth:compression?-3:m.recheck&&m.slicing?-m.bite:m.heat||m.slicing||m.tick-lastCut<6||stroke?-1:3,b[1]];
     try{
      solution=await parent.engineStep(++sent,tips,level);
      const [hr,,sys,dia,,loss]=solution.pulse;

@@ -4,7 +4,16 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out=Path('out/results52')
+
+def until(frame, condition):
+    for _ in range(500):
+        if frame.evaluate(condition):
+            return
+        frame.page.wait_for_timeout(150)
+    raise AssertionError((condition, frame.inner_text('#engine')))
+
+
+out=Path('out/results53')
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
         args=['--disable-dev-shm-usage','--enable-unsafe-swiftshader'])
@@ -55,6 +64,8 @@ with sync_playwright() as pw:
             assert depth.input_value()=='3.5'
             stroke(list(arc(-18)))
             assert f.evaluate('!!lab.wound && lab.stats.repair.tissue.hits.length===1')
+            until(f,"lab.stats.circulation.burden>.68")
+            assert f.inner_text('#bloodState')=='Active loss'
             page.screenshot(path=out/'contact.png')
             for name in ['pressure','aspirate']:
                 control=f.locator('#'+name)
@@ -108,6 +119,7 @@ with sync_playwright() as pw:
         page.screenshot(path=out/(mode+'-closed.png'))
         page.click('#finish')
         assert 'Direct closure' in page.inner_text('#details')
+        assert 'Demo loss index' in page.inner_text('#details')
         with page.expect_download() as dl:
             page.click('#download')
         file=out/(mode+'-repair.json')

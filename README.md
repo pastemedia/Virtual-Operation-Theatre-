@@ -1,6 +1,10 @@
-# Omega Virtual OT • Engineering diagnostics 5.2
+# Omega Virtual OT • Engineering diagnostics 5.3
 
 This repository implements the initial compatibility work for Windows 11 x64. Its scope is synthetic engineering evidence. The diagnostic runner launches the real SOFA and Pulse engines separately. It does not simulate a procedure, assess trainees or make treatment recommendations.
+
+## 5.3 circulation during continuous procedures
+
+The continuous kidney and liver exercises track bleeding, pressure, vital signs and recovery. The local host uses SOFA contact to qualify pressure before reducing the Pulse loss input. Offline exercises use a labeled demonstration response. See the [5.3 guide](docs/Compatibility-53.md) for the source distinction, controls, replay and independent checks.
 
 ## 5.2 tissue layers and needle depth
 

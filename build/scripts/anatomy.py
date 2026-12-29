@@ -19,6 +19,8 @@ class Trial:
         require(mode in ('liver','renal'), 'Invalid scenario')
         self.workers = []
         self.tick = 0
+        self.contact = None
+        self.loss = 0.0
         self.last = time.monotonic()
         parent = Path(os.environ['LOCALAPPDATA'])/'Omega/VirtualOT' if WIN else ROOT/'out'
         self.folder = parent/'anatomy'/secrets.token_hex(16)
@@ -51,7 +53,14 @@ class Trial:
         require(len(tips)==6 and all(type(v) in (int,float) and math.isfinite(v) and abs(v)<=b
                                      for v,b in zip(tips,[48,5,30]*2)), 'Invalid tip')
         ns = tick*20000000
-        # Both requests depend only on this input sample. Never advance another
+        # Use the preceding completed FEM window to preserve parallel dispatch.
+        # A lifted or relocated tip cannot inherit compression at another site.
+        requested = level
+        previous = self.contact
+        if requested == 1 and not (previous and previous[2] > 0.001 and tips[4] < 0
+                                  and math.hypot(tips[3]-previous[0], tips[5]-previous[1]) <= 3):
+            level = 2
+        # Never advance another
         # tick or publish either result until both replies have been validated.
         started = time.perf_counter()
         self.fem.submit((ns,tick*2-1,20),tips)
@@ -62,9 +71,12 @@ class Trial:
         finished = time.perf_counter()
         timing = dict(both_ms=round((finished-started)*1000,3),
                       remaining_pulse_ms=round((finished-mechanics)*1000,3))
-        require(obs[5]>=0,'Invalid volume')
+        require(obs[5] >= self.loss and 0 <= obs[4] <= 1, 'Invalid Pulse observation')
+        require(a >= 0 and b >= 0, 'Invalid contact force')
+        self.loss = obs[5]
+        self.contact = (tips[3], tips[5], b) if tips[4] < 0 else None
         top = struct.unpack_from('<561h',mesh,561*6)[1::3]
-        result = dict(tick=tick,force=[a,b],minJ=j,um=top,pulse=obs)
+        result = dict(tick=tick,force=[a,b],minJ=j,um=top,pulse=obs,requested=requested,applied=level)
         with (self.folder/'frames.jsonl').open('a') as f:
             print(json.dumps(dict(result,level=level,tips=tips,timing=timing),allow_nan=False),file=f)
         self.tick = tick
@@ -152,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     page = ROOT/'evidence/dashboard.html'
     if not page.exists():
-        page = ROOT/'out/results52/dashboard.html'
+        page = ROOT/'out/results53/dashboard.html'
     with HTTPServer(('127.0.0.1',0),Handler) as host:
         host.timeout = 1
         host.page = page.read_bytes()

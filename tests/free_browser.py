@@ -3,7 +3,7 @@ import csv, json, math, re, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results52')
+out = Path('out/results53')
 clean='--clean' in sys.argv
 dynamic='--dynamic' in sys.argv
 repair=dynamic or '--repair' in sys.argv

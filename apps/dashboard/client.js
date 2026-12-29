@@ -128,6 +128,10 @@ function replay(r){
  const widths=Array.isArray(r.anatomy?.widths)?r.anatomy.widths:[];
  const padTrace=Array.isArray(r.anatomy?.padTrace)?r.anatomy.padTrace.slice(-1200).filter(p=>
   Array.isArray(p)&&[4,7,11,17,20].includes(p.length)&&p.every(Number.isFinite)&&p[0]>=0&&p[0]<=r.seconds+.021):[];
+ const circulation=r.anatomy?.circulation;
+ const cardio=Array.isArray(circulation?.trace)?circulation.trace.slice(-1200).filter(row=>
+  Array.isArray(row)&&row.length===9&&row.every((n,i)=>Number.isFinite(n)||(i===2&&n===null))&&
+  row[0]>=0&&row[0]<=r.seconds+.021):[];
  const cues=coachingEvents(events,r.seconds);
  const flow=Array.isArray(r.anatomy?.flowTrace)?r.anatomy.flowTrace.slice(-1200).filter(p=>
   Array.isArray(p)&&[6,7].includes(p.length)&&p.every(Number.isFinite)&&p[0]>=0&&p[0]<=r.seconds+.021):[];
@@ -170,6 +174,14 @@ function replay(r){
   const t=Number(seek.value);
   const sampleFlow=flow.findLast(p=>p[0]<=t+.00001);
   ui('flowReadout').textContent=sampleFlow?'BP '+Math.round(sampleFlow[1])+'/'+Math.round(sampleFlow[2])+' mmHg · flow index '+sampleFlow[3].toFixed(2)+' · strips '+sampleFlow[5]+'/54'+(sampleFlow.length===7?' · bonds '+sampleFlow[6]+'/162':''):'';
+  const obs=cardio.findLast(p=>p[0]<=t+.00001);
+  if(obs){
+   const pulse=circulation.source==='Pulse';
+   ui('flowReadout').textContent=(pulse?'Pulse':'Demo')+' · '+['Closed','Pressure','Open'][obs[1]]+
+    ' · '+(pulse?'Loss ':'Loss index ')+obs[3].toFixed(2)+(pulse?' mL':'')+
+    ' · BP '+Math.round(obs[5])+'/'+Math.round(obs[6])+' mmHg'+
+    (pulse&&obs[2]!==null?' · Right tool '+obs[2].toFixed(3)+' N':'');
+  }
   const padSample=padTrace.findLast(p=>p[0]<=t+.00001);
   if(padSample)ui('flowReadout').textContent='Open channels '+padSample[3]+' · Flow '+padSample[1].toFixed(2)+' · Loss index '+padSample[2].toFixed(2);
   if(padSample?.length>=7)ui('flowReadout').textContent+=(r.anatomy.live?' · Pulse HR ':' · Demo HR ')+Math.round(padSample[4])+' · SYS '+Math.round(padSample[5])+' · Hold '+Math.floor(padSample[6]*100/30)+'%';
@@ -420,6 +432,11 @@ function report(r){
   for(const action of skill.actions.slice(0,50))if(action)ui('details').textContent+='\nInstructor · '+action.kind+' · '+action.start+' s to '+(action.end===null?'unfinished':action.end+' s');
  }
  if(Number.isFinite(skill?.peakLateral))ui('details').textContent+='\nPeak lateral retraction '+skill.peakLateral.toFixed(2)+' mm · exchanges '+skill.exchanges;
+ const cv=skill?.circulation;
+ if(cv&&[cv.peakHR,cv.minSYS,cv.prior,cv.episodes].every(Number.isFinite)){
+  ui('details').textContent+='\n'+(cv.source==='Pulse'?'Pulse loss '+cv.prior.toFixed(2)+' mL':'Demo loss index '+cv.prior.toFixed(2))+
+   ' · '+cv.episodes+' bleeding episodes · peak HR '+Math.round(cv.peakHR)+' bpm · lowest systolic '+Math.round(cv.minSYS)+' mmHg';
+ }
  if(skill?.repair&&Array.isArray(skill.repair.history)){
   const d=skill.repair;
   ui('details').textContent+='\nDirect closure · '+d.paths.length+'/4 stitches · '+d.loops+'/2 loops · '+d.retries+' retries';
@@ -576,6 +593,10 @@ async function engineStep(tick,tips,level){
  const uid=window.engineUID;
  const reply=await exchange({op:'step',uid,tick,tips,level,base:lastSurface?.tick});
  if(uid!==window.engineUID||reply.tick!==tick)throw new Error('Window mismatch');
+ if(!Array.isArray(reply.pulse)||reply.pulse.length!==6||!reply.pulse.every(Number.isFinite)||
+    reply.pulse[4]<0||reply.pulse[4]>1||reply.pulse[5]<(lastSurface?.pulse[5]??0)||
+    !Array.isArray(reply.force)||reply.force.length!==2||!reply.force.every(x=>Number.isFinite(x)&&x>=0)||
+    reply.requested!==level||!(reply.applied===level||level===1&&reply.applied===2))throw Error('Invalid engine observation');
  reply.um=decodeSurface(reply,lastSurface);
  lastSurface=reply;
  return reply;

@@ -38,6 +38,13 @@ footer p{margin-bottom:0}#track{display:flex;gap:4px;margin:13px 0 18px}i{flex:1
 </style>
 <main><header><div><small>ANATOMY LAB　 /　 SYNTHETIC PHANTOM</small><h1 id="name"></h1></div><div><button id="room">Theatre</button> <button id="inspect" aria-pressed="false">Inspect anatomy</button> <button id="free" aria-pressed="false">Free cut</button> <button id="pause">Pause</button></div></header><p id="engine">Local mechanics · Synthetic bleeding index</p>
 <div id="vitals"><small id="source">MONITOR</small><span>HR <b id="hr">—</b> bpm</span><span>BP <b id="bp">—</b> mmHg</span><span>RR <b id="rr">—</b> /min</span><span>SpO₂ <b id="sat">—</b>%</span><span id="trendLabel">HR · 12 s</span><svg id="trend" viewBox="0 0 138 28" aria-label="Heart rate trend, 12 simulated seconds"><polyline id="rate" stroke="#69e4c6" fill="none" stroke-width="2"/></svg></div>
+<div id="circulation" hidden style="margin:-5px 0 10px;padding:0 12px;background:#0c2230;border-radius:8px">
+<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:14px">
+<b id="bloodState" role="status"></b><span id="bloodTotal"></span><span id="bloodSource"></span>
+<span style="margin-left:auto;color:#60e7cf">HR</span><span style="color:#ffc38a">Systolic</span>
+<svg width="180" height="36" viewBox="0 0 180 36" aria-label="Last 12 seconds, heart rate and systolic pressure from 55 to 140">
+<path d="M0 17H180" stroke="#305160"/><polyline id="heartLine" fill="none" stroke="#60e7cf" stroke-width="2"/><polyline id="pressureLine" fill="none" stroke="#ffc38a" stroke-width="2"/></svg>
+</div></div>
 <section><div id="field"><canvas></canvas><svg id="slice" viewBox="-47 -30 94 60" hidden role="img" aria-label="Cross section of synthetic anatomy"></svg><div id="metrics"><div id="readout"></div>
 <div id="loads">L <meter id="leftLoad" aria-label="Left resistance" max="2" high="1.3" optimum="0"></meter>
 R <meter id="rightLoad" aria-label="Right resistance" max="2" high="1.3" optimum="0"></meter>
