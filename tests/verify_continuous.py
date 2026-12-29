@@ -11,10 +11,26 @@ def verify(path, mode):
     a = run['anatomy']
     d = a['repair']
     assert a['completed'] and a['landmarks']['found'] == 3 and a['cuts'] == 9
-    assert d['retries'] == 1 and d['loops'] == 2 and len(d['paths']) == 4
+    t = d['tissue']
+    assert t['layers'] == ([1, 3.5, 9] if mode == 'renal' else [.75, 3, 9])
+    assert t['recovered'] == len(t['hits']) == int(mode == 'renal')
+    assert not a['activeBleed'] and not a['pool']
+    assert math.isclose(a['lossIndex'], a['evacuated']+a['spill'], abs_tol=1e-8)
+    if mode == 'renal':
+        hit = t['hits'][0]
+        x, y, z = hit['point']
+        assert math.hypot(x+12,z+3.5) <= .65 and math.isclose(-z,hit['depth'])
+        assert hit['site'] == 0 and hit['setting'] == 3.5
+        assert hit['cleared'] > hit['s'] and hit['loss'] > 0
+        assert math.isclose(hit['loss'],a['lossIndex']) and a['controls'] == 1
+    assert d['retries'] == 1+len(t['hits']) and d['loops'] == 2 and len(d['paths']) == 4
     events = [e['name'] for e in a['events']]
     expected = ['cut '+str(i) for i in range(1, 10)] + ['release', 'Direct closure',
-                'Repair retry', 'Organ stitch 1', 'Organ stitch 2']
+                'Repair retry']
+    if mode == 'renal':
+        expected += ['Needle vessel contact', 'Repair retry', 'pressure complete',
+                     'Field cleared', 'Needle injury cleared']
+    expected += ['Organ stitch 1', 'Organ stitch 2']
     if mode == 'renal':
         expected.append('Resume direct closure')
     expected += ['Organ stitch 3', 'Organ stitch 4', 'Organ loop 1', 'Organ loop 2', 'complete']
@@ -28,9 +44,15 @@ def verify(path, mode):
         assert all(0 < row < 1 for row in stitch['rows'])
         points = stitch['points']
         assert math.isclose(min(p[2] for p in points), -depth, abs_tol=.01)
+        loads = []
         for x,y,z in points:
+            i_layer = next(j for j,h in enumerate(t['layers']) if -z <= h)
+            k = ([1.3,.65,1.05] if mode == 'renal' else [1.1,.52,.88])[i_layer]
+            loads.append(k*(.25-.75*z/9))
             mid = 3.5 * math.sin(x/7) if mode == 'renal' else 0
             assert math.isclose(math.hypot(x-centre, y-mid), 6, abs_tol=.01)
+        assert math.isclose(max(loads),stitch['peakLoad'],abs_tol=.001)
+    assert t['peak'] >= max(p['peakLoad'] for p in d['paths'])
     for i, state in enumerate(d['history']):
         gaps = []
         for k, half in enumerate(d['widths']):
@@ -41,7 +63,7 @@ def verify(path, mode):
         if i:
             assert state['mean'] < d['history'][i-1]['mean']
     assert all(math.isclose(x,y) for x,y in zip(gaps,d['gaps'],strict=True))
-    print(f"PASS {mode} event order, depths, projected paths, seven gap states and timeline")
+    print(f"PASS {mode} event order, depths, projected paths, load, blood balance, vessel events, seven gap states and timeline")
 
 
 if __name__ == '__main__':

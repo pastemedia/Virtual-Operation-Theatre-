@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results51')
+out = Path('out/results52')
 mechanical='--mechanical' in sys.argv
 spatial=mechanical or '--spatial' in sys.argv
 name='mechanical' if mechanical else 'spatial' if spatial else 'precision'

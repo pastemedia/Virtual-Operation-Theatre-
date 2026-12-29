@@ -23,6 +23,70 @@ class OrganRepair {
  constructor(m,Closure){
   this.m=m;this.needle=new Closure();this.active=false;
   this.data=m.stats.repair={widths:[],paths:[],loops:0,retries:0,history:[]};
+  this.initLayers();
+ }
+ // Layer boundaries and stiffnesses are synthetic, in local seam coordinates.
+ initLayers(){
+  this.layers=this.m.renal?[1,3.5,9]:[.75,3,9];
+  this.stiffness=this.m.renal?[1.3,.65,1.05]:[1.1,.52,.88];
+  this.compression=[0,0,0];this.tip=null;this.load=0;this.message='';
+  this.data.tissue??={layers:this.layers,peak:0,hits:[],depthErrors:0,recovered:0};
+ }
+ get depth(){return this.setting??this.needle.depthTarget}
+ setDepth(depth){
+  if(this.drawing||this.blocked||!this.needle.target||!Number.isFinite(depth)||depth<1||depth>9)return false;
+  this.setting=depth;this.message='';return true;
+ }
+ get blocked(){return !!(this.m.wound||this.data.tissue.recovering)}
+ get vessel(){
+  const i=this.data.paths.length;
+  return {x:-12+12*i,depth:[3.5,5.5,7.5,4.5][i],radius:this.m.renal?.65:.55};
+ }
+ // Intersect the swept needle segment with a buried cylindrical branch.
+ // Its axis follows the transverse coordinate of the synthetic tissue patch.
+ penetrate(){
+  const a=this.needle.path;
+  if(!a||a.failed)return;
+  // Sample every accepted movement, even when the trace recorder bins it.
+  const [u,w]=a.end;
+  const p=[u,w,-a.depth*Math.abs(u-a.x)/Math.hypot(u-a.x,w)];
+  const last=this.tip??p,v=this.vessel;
+  const dx=p[0]-last[0],dz=p[2]-last[2];
+  const t=clamp(((v.x-last[0])*dx+(-v.depth-last[2])*dz)/(dx*dx+dz*dz||1),0,1);
+  const x=last[0]+t*dx,z=last[2]+t*dz;
+  this.tip=p;
+  const depth=-p[2],layer=this.layers.findIndex(h=>depth<=h);
+  this.load=this.stiffness[layer]*(.25+.75*depth/9);
+  a.peakLoad=Math.max(a.peakLoad||0,this.load);
+  const tissue=this.data.tissue;
+  tissue.peak=Math.max(tissue.peak,this.load);
+  if(Math.hypot(x-v.x,z+v.depth)>v.radius)return;
+  const m=this.m,y=last[1]+t*(p[1]-last[1]);
+  a.failed=true;
+  m.wound=[x,y+m.line(x)];m.tips[1]=m.wound.slice();m.press=m.heat=0;
+  m.flowScale=1.8*v.radius**2;m.stats.bleeds++;m.stats.activeBleed=true;
+  tissue.recovering=true;
+  tissue.hits.push({s:m.tick/50,site:(a.x+18)/12,depth:-z,setting:a.depth,point:[...m.wound,z],lossStart:m.stats.lossIndex});
+  m.event('Needle vessel contact');
+ }
+ step(){
+  const d=this.data.tissue,m=this.m;
+  if(!d.recovering&&!this.tip&&!this.compression.some(Boolean))return;
+  // Neighbour coupling transfers compression across layer boundaries.
+  const prev=this.compression;
+  const index=this.tip?this.layers.findIndex(h=>-this.tip[2]<=h):-1;
+  this.compression=prev.map((c,i)=>{
+   const force=(i===index?this.load:0)+.2*((prev[i-1]??c)+(prev[i+1]??c)-2*c);
+   const next=clamp(c+.22*(force-this.stiffness[i]*c),0,1.5);
+   return next<.0001?0:next;
+  });
+  if(!m.wound&&d.recovering&&!m.volume){
+   d.recovering=false;d.recovered++;m.stats.tool='needle';
+   const hit=d.hits.at(-1);
+   hit.loss=m.stats.lossIndex-hit.lossStart;hit.cleared=m.tick/50;
+   this.setting=null;this.message='Field clear. Retry the pass at guide depth.';
+   m.event('Needle injury cleared');
+  }
  }
  recordCut(){
   this.data.widths.push(1.4+.06*this.m.pull+.3*this.m.stats.damage);
@@ -54,7 +118,7 @@ class OrganRepair {
  }
  restore(run){
   const m=this.m,d=run.anatomy.repair;
-  this.data=d;this.active=true;
+  this.data=d;this.active=true;this.initLayers();
   m.stats=run.anatomy;m.count=9;m.tick=run.steps;m.tips=d.tips.map(p=>p.slice());
   m.poolSite=d.poolSite;m.peripheral=d.peripheral;
   m.heldTicks=d.heldTicks;m.stable=d.stable;
@@ -70,18 +134,23 @@ class OrganRepair {
  local([x,y]){return [x,y-this.m.line(x)]}
  world([x,y,z]){return [x,y+this.m.line(x),z]}
  begin(p){
-  if(!this.active||this.drawing||this.m.done)return;
+  if(!this.active||this.blocked||this.drawing||this.m.done)return;
+  this.message="";
   this.drawing=true;this.m.tips[1]=p.slice();
   const n=this.needle;
   this.previousLoops=n.loops;
-  if(n.target)n.beginArc(this.local(p),n.depthTarget);
+  if(n.target){
+   if(n.beginArc(this.local(p),n.depthTarget)){
+    n.path.depth=this.depth;this.penetrate();
+   }
+  }
   else n.trace(p);
  }
  move(p){
-  if(!this.drawing)return;
+  if(!this.drawing||this.blocked)return;
   const n=this.needle;
   this.m.tips[1]=p.slice();
-  if(n.target)n.advanceArc(this.local(p));
+  if(n.target){n.advanceArc(this.local(p));this.penetrate()}
   else if(n.loops===this.previousLoops)n.trace(p);
  }
  end(cancel=false){
@@ -91,8 +160,14 @@ class OrganRepair {
   const before=d.paths.length+d.loops;
   if(n.target){
    const a=n.path;
+   if(a&&!cancel&&!a.failed&&a.angle>=Math.PI-.2&&Math.abs(a.depth-n.depthTarget)>.5){
+    a.failed=true;d.tissue.depthErrors++;
+    this.message='Depth outside the guide band. Adjust and retry.';
+   }
+   this.tip=null;this.load=0;
    if(n.finishArc(cancel)){
-    d.paths.push({x:a.x,depth:a.depth,rows:this.biteRows(a.x),points:a.points.map(p=>this.world(p))});
+    this.setting=null;
+    d.paths.push({x:a.x,depth:a.depth,peakLoad:a.peakLoad,rows:this.biteRows(a.x),points:a.points.map(p=>this.world(p))});
     this.m.event('Organ stitch '+d.paths.length);
    }else this.retry();
   }else{
@@ -168,7 +243,10 @@ class Phantom {
   if(this.recheck)Object.assign(this.stats,{depthStops:0,separated:0,peakGap:0});
  }
  equip(tool){
-  if(this.repair?.active)return;
+  if(this.repair?.active){
+   if((this.wound&&tool==='pad')||(!this.wound&&this.repair.blocked&&tool==='suction'))this.stats.tool=tool;
+   return;
+  }
   if(this.done||!['shears','pad','bipolar','suction','probe','clip'].includes(tool))return;
   if(tool==='clip'&&!this.clipLinks.length)return;
   if(this.stats.tool===tool)return;
@@ -791,6 +869,7 @@ class Phantom {
    }
   }
   this.peripheral=Math.min(this.peripheral,this.volume);
+  if(this.repair?.active)this.repair.step();
   s.activeBleed=!!this.wound;
   s.overSeconds=this.over/50;
   s.stablePercent=this.heldTicks?Math.round(100*this.stable/this.heldTicks):0;

@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 import sys, csv
 organ=sys.argv[1] if len(sys.argv)>1 else 'renal'
 course=sys.argv[2] if len(sys.argv)>2 else "recovery"
-out = Path('out/results51')
+out = Path('out/results52')
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True,
         args=['--disable-dev-shm-usage', '--enable-unsafe-swiftshader'])

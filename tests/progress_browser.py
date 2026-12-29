@@ -3,7 +3,7 @@ from pathlib import Path
 import csv
 from playwright.sync_api import sync_playwright
 
-out=Path('out/results51')
+out=Path('out/results52')
 def run(slot,start,duration,manual=False):
     return dict(mode='renal',slot=slot,start=1700000000000+start*1000,seconds=duration,
                 ended=True,mm=[duration,20],samples=[[0]*7],

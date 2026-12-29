@@ -410,7 +410,12 @@ function start(mode){
   sheet.material.map=texture;
   sheet.material.bumpMap=texture;sheet.material.bumpScale=.08;
   sheet.frustumCulled=false;
-  return {side,g,indices:g.index.array.slice(),cut:new Set()};
+  // The exposed edge follows the current surface along each column.
+  const bands=m.repair?(m.renal?[0xf5ac84,0xa44746,0x652739]:[0xffba99,0xad5455,0x6d263a]).map(color=>{
+   const strip=mesh(new T.PlaneGeometry(56,1,cols,1),color);
+   strip.frustumCulled=false;strip.visible=false;return strip;
+  }):[];
+  return {side,g,bands,indices:g.index.array.slice(),cut:new Set()};
  });
  // Remove faces in material space, testing the current deformed surface.
  let processed=0;
@@ -440,8 +445,9 @@ function start(mode){
   return ((1-b)*((1-a)*d[n]+a*d[n+1])+b*((1-a)*d[n+17]+a*d[n+18]))/1000;
  }
  function deform(){
+  const press=repair?.active?repair.compression.reduce((sum,v,i)=>sum+v/(1+i),0):0;
   const squeeze=m.squeezing?m.clipPoint(m.count,m.squeezing):null;
-  for(const {side,g} of sheets){
+  for(const {side,g,bands} of sheets){
    const a=g.attributes.position;
    for(let col=0;col<=cols;col++){
     const x=56*col/cols-28,gap=m.gap(x),width=m.width(x,side);
@@ -450,12 +456,27 @@ function start(mode){
      const influence=m.held&&side>0?Math.exp(-((x+12)**2)/105)*clamp((base-m.line(x))/(9-m.line(x)),0,1):0;
      const y=base+side*gap*(1-v)**2+influence*(m.tips[0][1]-9);
      const pinch=squeeze?1.25*(m.hold/25)*Math.exp(-((x-squeeze[0])**2+(y-squeeze[1])**2)/5):0;
-     const dz=surface(x,y)-pinch-depression(x+influence*(m.tips[0][0]+12),y);
+     const sink=press>.001?press*Math.exp(-((x-m.tips[1][0])**2+(y-m.tips[1][1])**2)/9):0;
+     const dz=surface(x,y)-sink-pinch-depression(x+influence*(m.tips[0][0]+12),y);
      a.setXYZ(row*(cols+1)+col,x+influence*(m.tips[0][0]+12),y+dz*.35,dz+
        .6*Math.cos(x*.1)+.15*Math.sin(x*.72+v*6)*v+influence*m.pull*.45+gap*(1-v)*.42);
     }
    }
    a.needsUpdate=true;g.computeVertexNormals();
+   bands.forEach((strip,k)=>{
+    strip.visible=m.count>0;
+    if(!strip.visible)return;
+    const p=strip.geometry.attributes.position;
+    for(let i=0;i<=cols;i++){
+     const x=a.getX(i),space=m.gap(x);
+     for(let j=0;j<2;j++){
+      const depth=repair.layers[k+j-1]??0;
+      const spread=space*Math.sqrt(depth/9);
+      p.setXYZ(i+j*(cols+1),x,a.getY(i)-side*spread,a.getZ(i)-depth);
+     }
+    }
+    p.needsUpdate=true;strip.geometry.computeVertexNormals();
+   });
   }
  }
  if(m.branch){
@@ -648,11 +669,47 @@ function start(mode){
  const repair=m.repair;
  let repairKey='',repairPointer=null;
  const sutures=[];
+ el('biteDepth').oninput=e=>{
+  if(!paused&&repair?.setDepth(+e.target.value)){dirty=true;display()}
+ };
+ function tissueView(){
+  const r=repair,n=r.needle,d=r.data.tissue;
+  el('tissuePanel').hidden=!n.target||r.blocked;
+  el('seal').hidden=true;
+  el('swap').hidden=true;
+  el('aspirate').hidden=!!m.wound||!r.blocked||!m.volume;
+  if(r.blocked){
+   el('phase').textContent='VESSEL CONTACT  /  PASS STOPPED';
+   el('task').textContent=m.wound?'Control simulated bleeding':'Clear the field';
+   el('cue').textContent=m.wound?'Release the needle and hold pressure until flow stops.':'Hold suction to empty the simulated pool. The guide depth will reset.';
+   el('hint').textContent='Flow '+m.flowRate.toFixed(2)+' /s · Pool '+m.volume.toFixed(2);
+   return;
+  }
+  if(!n.target)return;
+  if(r.message)el('cue').textContent=r.message;
+  const slider=el('biteDepth');
+  slider.disabled=paused||r.drawing;slider.value=r.depth;
+  el('depthChoice').textContent=r.depth.toFixed(1);
+  el('depthGoal').textContent='Guide '+n.depthTarget.toFixed(1)+' ± 0.5';
+  const [a,b]=r.layers;
+  const bed=(id,h,c)=>el(id).setAttribute('d','M0 8H250V'+h+'H220Q165 '+(h+c*15)+' 100 '+h+'H0Z');
+  bed('middleBed',8+b*11,r.compression[1]);
+  bed('outerBed',8+a*11,r.compression[0]);
+  el('midLayer').textContent=m.renal?'Cortex':'Outer tissue';
+  el('deepLayer').textContent=m.renal?'Medulla':'Deep tissue';
+  el('buried').setAttribute('cy',8+11*r.vessel.depth);
+  el('buried').setAttribute('r',11*r.vessel.radius);
+  el('depthPath').setAttribute('d','M126 8L192 '+(8+11*r.depth));
+  const tip=r.tip??[n.target[0],6,0];
+  el('needlePoint').setAttribute('cx',126+11*(tip[0]-n.target[0]));
+  el('needlePoint').setAttribute('cy',8-11*tip[2]);
+  el('layerLoad').textContent='Depth '+(-tip[2]).toFixed(1)+' · Load index '+r.load.toFixed(2)+' · Hits '+d.hits.length;
+ }
  function drawRepair(){
   if(!repair?.active)return;
   handle.visible=false;
   const n=repair.needle,d=repair.data;
-  const id=[n.pass,n.loops,n.tension,m.done].join('/');
+  const id=[n.pass,n.loops,n.tension,m.done,repair.blocked].join('/');
   if(id===repairKey)return;
   repairKey=id;
   for(const part of sutures){scene.remove(part);part.geometry.dispose();part.material.dispose()}
@@ -677,6 +734,7 @@ function start(mode){
    return n.target?repair.world([n.target[0]+6*Math.sin(t),6*Math.cos(t),6]):
     [10*Math.cos(t*2),10*Math.sin(t*2)*n.direction,6];
   });
+  if(repair.blocked)return;
   const start=ring(1.4,amber),end=ring(1.25,mint);
   start.position.set(...path[0]);end.position.set(...(n.target?path[48]:[18,0,6]));
   sutures.push(start,end,tube(path,.105,n.tension?mint:amber));
@@ -685,7 +743,7 @@ function start(mode){
   // The section is drawn from the current mesh without a hidden WebGL pass.
   if(inspecting&&el('sectionMode').checked)return;
   // The membrane depends on traction and cut count, independently of scope and tool motion.
-  const key=[repair?.data.paths.length,repair?.data.loops,m.aperture,m.stats.middleLayers,m.stats.divided,m.probing,m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.count,m.held,...m.tips[0],m.dent,...m.dentSite].join('/');
+  const key=[repair?.compression.map(c=>Math.round(100*c)),repair?.tip,repair?.data.paths.length,repair?.data.loops,m.aperture,m.stats.middleLayers,m.stats.divided,m.probing,m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.count,m.held,...m.tips[0],m.dent,...m.dentSite].join('/');
   if(m.recheck&&(shapeKey!==key||lastRevision!==m.seam.revision))updateBlocks();
   if(solution?.um!==lastMesh||shapeKey!==key){deform();lastMesh=solution?.um;shapeKey=key;canvas.dataset.deformations=++deformations}
   flex();incise();
@@ -944,7 +1002,7 @@ function start(mode){
   if(inRoom||paused||m.done||drag||e.button!==0)return;
   const p=point(e);
   if(repair?.active){
-   if(repairPointer!==null)return;
+   if(repairPointer!==null||repair.blocked)return;
    repairPointer=e.pointerId;canvas.setPointerCapture(e.pointerId);
    repair.begin(p);dirty=true;return;
   }
@@ -991,7 +1049,7 @@ function start(mode){
  };
  canvas.onpointercancel=e=>{if(e.pointerId===repairPointer){repair.end(true);repairPointer=null;dirty=true}drag=stroke=null;m.cancelSlice();m.cancelGrip();m.endProbe();m.suction=m.energy=m.pressing=false};
  el('pressure').onpointerdown=e=>{
-  if(!paused&&m.wound&&m.requireTool('pad')){
+  if(!paused&&!repair?.drawing&&m.wound&&m.requireTool('pad')){
    if(!m.move(1,...m.wound))return;
    m.pressing=true;e.target.setPointerCapture(e.pointerId);
   }
@@ -1183,9 +1241,10 @@ function start(mode){
    el('phase').textContent=m.done?'REPAIR COMPLETE':'DIRECT CLOSURE  /  '+d.paths.length+' of 4 stitches';
    el('task').textContent=m.done?'Review the repaired seam':n.target?'Follow the amber arc':n.tension?'Pull right to tighten':'Tie loop '+(n.loops+1)+' of 2';
    el('cue').textContent=m.done?'End & save to review the whole procedure.':n.target?
-    'Drag from amber to mint along the curve in one sweep. Assisted depth '+n.depthTarget+' mm.':
+    'Drag from amber to mint along the curve in one sweep. Adjust depth before each pass.':
     'Start at the right ring. Circle '+(n.direction===1?'counterclockwise':'clockwise')+' then drag right to mint without lifting.';
    el('hint').textContent=paused?'Paused':d.history.at(-1).mean.toFixed(2)+' mm mean gap · '+d.retries+(d.retries===1?' retry':' retries');
+   tissueView();
   }
   feedback();section();
   track.forEach((p,i)=>p.classList.toggle('on',i<m.count));
@@ -1258,7 +1317,7 @@ function start(mode){
   }
   if(m.done&&!finished){alertDisplay();dirty=true;finished=true;parent.document.getElementById('status').textContent='Exercise complete · End & save for your report'}
   // Keep the simulation clock running even when a static view needs no GPU work.
-  const key=[repair?.active,repair?.data.paths.length,repair?.data.loops,m.seam?.revision,m.aperture,m.stats.middleLayers,m.stats.briefings,m.braced,m.stats.rinsePool,m.stats.sectors,m.rinsing,m.smoke,Math.round(m.leftLoad*100),Math.round(m.rightLoad*100),m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.sliceTicks,m.verify,m.stabilized,m.tick<m.scopeStopUntil,m.stats.clips.length,m.squeezing,m.confirm,m.depthBlocked,...m.tips[0],...m.tips[1],m.held,m.count,m.stats.tool,m.tick-lastCut<9,
+  const key=[repair?.compression.map(c=>Math.round(100*c)),repair?.blocked,repair?.active,repair?.data.paths.length,repair?.data.loops,m.seam?.revision,m.aperture,m.stats.middleLayers,m.stats.briefings,m.braced,m.stats.rinsePool,m.stats.sectors,m.rinsing,m.smoke,Math.round(m.leftLoad*100),Math.round(m.rightLoad*100),m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.sliceTicks,m.verify,m.stabilized,m.tick<m.scopeStopUntil,m.stats.clips.length,m.squeezing,m.confirm,m.depthBlocked,...m.tips[0],...m.tips[1],m.held,m.count,m.stats.tool,m.tick-lastCut<9,
    m.free,m.statsPath.length,m.marks.length,m.stats.controls,m.stats.bleeds,m.volume,Math.round(m.peripheral*100),m.flowRate,m.collision,m.shaftHit,m.dent,m.lateral,m.organShift,m.tick<m.stopUntil,inRoom?Math.floor(m.tick/20):0].join('/');
   // A new physiology observation can update the HTML without rerasterizing
   // unchanged geometry. Resume drawing immediately on a new mesh or action.

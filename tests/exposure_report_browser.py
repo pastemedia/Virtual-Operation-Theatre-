@@ -3,7 +3,7 @@ from pathlib import Path
 import csv
 from playwright.sync_api import sync_playwright
 
-out=Path('out/results51')
+out=Path('out/results52')
 with (out/'renal-exposure.csv').open() as stream:
     score=next(csv.DictReader(stream))['practice_score']
 with sync_playwright() as pw:

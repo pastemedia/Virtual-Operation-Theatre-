@@ -218,12 +218,14 @@ if(typeof module!=='undefined')module.exports.trainingCase=trainingCase;
 function repairCheckpoint(r){
  const a=r?.anatomy,d=a?.repair;
  if(!r?.ended||!r.continuous||r.mode!==r.caseOrgan||!['renal','liver'].includes(r.mode)||
-    r.hz!==50||!Number.isSafeInteger(r.steps)||r.steps<1||a?.live||a?.activeBleed||
+    r.hz!==50||!Number.isSafeInteger(r.steps)||r.steps<1||a?.live||a?.activeBleed||d?.tissue?.recovering||
     a?.completed||a?.landmarks?.found!==3||a?.cuts!==9||a?.tool!=='needle'||!d)return false;
  const vector=p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=40);
+ if(d.tissue&&(!Array.isArray(d.tissue.hits)||d.tissue.recovered!==d.tissue.hits.length||
+    !Number.isFinite(d.tissue.peak)||!Number.isSafeInteger(d.tissue.depthErrors)))return false;
  return Array.isArray(d.widths)&&d.widths.length===9&&d.widths.every(w=>Number.isFinite(w)&&w>=1&&w<=4)&&
   Array.isArray(d.paths)&&d.paths.length<=4&&d.paths.every((p,i)=>p?.x===-18+12*i&&
-   p.depth===[2,4,6,3][i]&&vector(p.rows)&&p.rows.every(v=>v>=0&&v<=1))&&
+   Number.isFinite(p.depth)&&Math.abs(p.depth-[2,4,6,3][i])<=.5&&vector(p.rows)&&p.rows.every(v=>v>=0&&v<=1))&&
   (d.loops===0||(d.loops===1&&d.paths.length===4))&&Array.isArray(d.history)&&
   d.history.length===1+d.paths.length+d.loops&&d.history.every(h=>Number.isFinite(h?.mean))&&
   Array.isArray(d.tips)&&d.tips.length===2&&d.tips.every(vector)&&

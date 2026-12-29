@@ -423,6 +423,7 @@ function report(r){
  if(skill?.repair&&Array.isArray(skill.repair.history)){
   const d=skill.repair;
   ui('details').textContent+='\nDirect closure · '+d.paths.length+'/4 stitches · '+d.loops+'/2 loops · '+d.retries+' retries';
+  if(d.tissue)ui('details').textContent+='\nNeedle contacts '+d.tissue.hits.length+' · recoveries '+d.tissue.recovered+' · depth errors '+d.tissue.depthErrors+' · peak load index '+d.tissue.peak.toFixed(2);
   if(d.history.length)ui('details').textContent+='\nMean gap '+Number(d.history[0].mean).toFixed(2)+' → '+Number(d.history.at(-1).mean).toFixed(2)+' model mm';
  }
  if((r.caseId||r.continuous)&&skill?.landmarks)ui('details').textContent+='\nHighlighted targets '+skill.landmarks.hints;

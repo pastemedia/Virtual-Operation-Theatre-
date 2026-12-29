@@ -1,6 +1,10 @@
-# Omega Virtual OT • Engineering diagnostics 5.1
+# Omega Virtual OT • Engineering diagnostics 5.2
 
 This repository implements the initial compatibility work for Windows 11 x64. Its scope is synthetic engineering evidence. The diagnostic runner launches the real SOFA and Pulse engines separately. It does not simulate a procedure, assess trainees or make treatment recommendations.
+
+## 5.2 tissue layers and needle depth
+
+Use **Start continuous procedure** for a synthetic three-layer surface, adjustable needle depth, projected branch contact and a bleeding recovery exercise. The [5.2 guide](docs/Compatibility-52.md) covers the controls, offline checkpoint rules and verification. The standalone archive includes the evidence needed to rebuild the dashboard.
 
 ## 5.1 continuous organ repair
 

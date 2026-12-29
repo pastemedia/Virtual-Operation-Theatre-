@@ -4,7 +4,7 @@ from pathlib import Path
 
 organ=sys.argv[1] if len(sys.argv)>1 else 'renal'
 name='live-'+('kidney' if organ=='renal' else 'liver')
-out=Path('out/results51')
+out=Path('out/results52')
 records=Path('out/anatomy')
 before=set(records.glob('*/frames.jsonl'))
 host=subprocess.Popen([sys.executable,'-u','build/scripts/anatomy.py'],stdout=subprocess.PIPE,text=True)

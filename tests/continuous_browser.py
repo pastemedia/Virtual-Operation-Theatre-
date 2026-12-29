@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out=Path('out/results51')
+out=Path('out/results52')
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
         args=['--disable-dev-shm-usage','--enable-unsafe-swiftshader'])
@@ -47,8 +47,39 @@ with sync_playwright() as pw:
                 yield u,6*math.cos(i*math.pi/12)+(3.5*math.sin(u/7) if mode=='renal' else 0)
         stroke(list(arc(-18))[:4])
         assert f.evaluate('lab.repair.data.retries===1 && !lab.repair.data.paths.length')
+        if mode=='renal':
+            depth=f.locator('#biteDepth')
+            depth.focus()
+            for _ in range(3):
+                depth.press('ArrowRight')
+            assert depth.input_value()=='3.5'
+            stroke(list(arc(-18)))
+            assert f.evaluate('!!lab.wound && lab.stats.repair.tissue.hits.length===1')
+            page.screenshot(path=out/'contact.png')
+            for name in ['pressure','aspirate']:
+                control=f.locator('#'+name)
+                control.hover()
+                page.mouse.down()
+                control.wait_for(state='hidden',timeout=60000)
+                page.mouse.up()
+            assert depth.input_value()=='2'
+            assert f.evaluate('!lab.wound && !lab.volume && lab.stats.repair.tissue.recovered===1')
+            print('PASS vessel contact, pressure, evacuation and depth reset')
         for i,x in enumerate([-18,-6,6,18]):
-            stroke(list(arc(x)))
+            points=list(arc(x))
+            if i==2:
+                page.mouse.move(*xy(*points[0]))
+                page.mouse.down()
+                for pt in points[1:7]:
+                    page.mouse.move(*xy(*pt))
+                page.wait_for_timeout(300)
+                assert 'Depth 6.0' in f.inner_text('#layerLoad')
+                page.screenshot(path=out/(mode+'-depth.png'))
+                for pt in points[7:]:
+                    page.mouse.move(*xy(*pt))
+                page.mouse.up()
+            else:
+                stroke(points)
             assert f.evaluate('lab.repair.data.paths.length')==i+1,errors
             if i==1:
                 page.wait_for_timeout(400)
@@ -67,6 +98,7 @@ with sync_playwright() as pw:
                     canvas.wait_for()
                     rect=canvas.bounding_box()
                     assert f.evaluate('lab.sites.map(([x])=>2*lab.gap(x))')==before
+                    assert f.evaluate('lab.stats.repair.tissue.hits.length===1')
                     print('PASS offline checkpoint and slot isolation')
             print(mode,'stitch',i+1)
         for sign in (1,-1):
