@@ -1,0 +1,95 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="omega-version" content="5.0.0">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:">
+<title>Omega Virtual OT · Simulation library</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07131e;color:#eef7ff;font:16px system-ui}main{max-width:1250px;padding:0 4vw 40px;margin:auto}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding:22px 0;border-bottom:1px solid #233849;font-size:17px;font-weight:700}
+strong{color:#65e8d3;font-size:24px;margin-right:10px}small{font-weight:650;font-size:12px;letter-spacing:1.5px;color:#61e6cf}
+h1{font-size:clamp(32px,4vw,48px);letter-spacing:-1.8px;margin:34px 0 8px}h2{font-size:22px;letter-spacing:-.5px;margin:8px 0}
+p{line-height:1.55;color:#afc5d5;margin:0 0 16px}section{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:26px 0 36px}
+article,dialog{background:#102436;border:1px solid #284052;border-radius:16px;overflow:hidden;color:inherit}
+article{display:flex;flex-direction:column}article div{aspect-ratio:2.15;background-size:161%;background-position:17% 45%;background-repeat:no-repeat;background-color:#06121a}
+article aside{display:flex;flex-direction:column;flex:1;padding:21px}button{font:650 15px system-ui;border-radius:8px;padding:12px 17px;color:#d9f3ff;background:#1a394e;border:1px solid #35566b;cursor:pointer}
+article button{margin-top:auto;text-align:left}button span{float:right}button:hover,button:focus-visible{filter:brightness(1.25)}.primary{color:#062c32;background:#63e5cf;border-color:transparent}
+.row{width:100%;margin:8px 0;font-weight:500}.row b{color:#73e7d6}nav{padding:10px 3vw;background:#11283b}iframe{display:block;border:0;width:100%;height:calc(100dvh - 68px)}
+[hidden]{display:none!important}dialog{width:min(530px,94vw);padding:26px;max-height:94vh;overflow:auto}dialog::backdrop{background:#020913cc}
+svg{display:block;width:100%;background:#071723;border-radius:9px;margin-bottom:14px}#storage{color:#ffbd73}#history{color:#a3bbcb;padding-top:6px}#empty{padding:18px;border:1px dashed #375367;border-radius:10px}
+@media(max-width:850px){section{grid-template-columns:1fr}article div{max-height:230px}nav{gap:5px}}
+.feature{border-radius:16px;overflow:hidden;background:linear-gradient(90deg,#103447 0%,#103447 45%,transparent 75%),url(data:image/png;base64,@lab.png) right center/53% auto no-repeat #103447}.feature aside{padding:22px;width:55%}.feature button{margin:3px 0}
+@media(max-width:850px){.feature{background:#103447}.feature aside{width:auto}}
+.course{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:19px 20px;background:#0e283b;border:1px solid #325268;border-radius:14px;margin-top:15px}.course div{flex:1;min-width:245px}.course p{margin:4px 0 0;font-size:14px}.course button{color:#74efda}#summary{padding:18px 0}#summary p{margin-top:18px}
+details{margin:14px 0;padding:14px 18px;border:1px solid #345468;border-radius:12px;color:#c4dce8}
+summary{cursor:pointer;color:#72e8d0;font-weight:650}select{padding:7px;border-radius:6px;background:#183247;color:white;border:1px solid #44647a}
+input{accent-color:#58dbc3}#summary p{margin-top:20px}#summary .row{line-height:1.5;text-align:left}
+.comparison{padding:12px 16px;border-left:3px solid #67e5cd;background:#133044;border-radius:6px;margin:10px 0;color:#d7effb}
+#guided{background:linear-gradient(115deg,#103345,#0d2334);border:1px solid #315469;border-radius:16px;padding:22px;margin:18px 0}
+#pathway{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));list-style:none;padding:0;gap:14px;margin:10px 0 20px}
+#pathway li{border-top:2px solid #427089;padding-top:10px;color:#aec9dc;font-size:14px}
+#pathway b{color:white;font-size:16px}#pathway div{margin:6px 0}
+#pathway .met{border-color:#65e8d3;color:#83efd9}#pathway .review{border-color:#ffa96a;color:#ffca94}
+#caseCoach,#caseTotals{font-size:14px;color:#c1d8e6}#caseCoach{margin:12px 0 0}
+</style>
+<main id="library">
+<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.0</small></header>
+<div class="row"><h1>Simulation library</h1><label>Trainee slot <select id="slot"><option>A</option><option>B</option><option>C</option><option>D</option></select></label></div><p>Choose an anatomy drill, keyboard exercise or inspect a recorded trial. All scenarios use synthetic models.</p>
+<div id="guided">
+ <div class="row"><div><small>GUIDED CASE　 /　 SYNTHETIC</small><h2 id="caseTitle"></h2></div>
+ <label>Model <select id="caseOrgan"><option value="renal">Kidney</option><option value="liver">Liver</option></select></label></div>
+ <ol id="pathway" aria-live="polite"></ol>
+ <div class="row"><div><button class="primary" id="caseStart"></button> <button id="caseExport">Export case JSON</button></div>
+ <span id="caseTotals"></span></div>
+ <p id="caseCoach"></p>
+</div>
+<details id="setup"><summary>Scenario settings　·　<span id="preset">Assisted tools</span></summary>
+<div class="row"><label><input type="checkbox" id="constrained"> Block shaft overlap</label><label><input type="checkbox" id="manual"> Manual tool exchange</label>
+<label>Anatomy leak <select id="leak"><option value="0">Contact only</option><option value="37">Links 3 + 7 · suction required</option><option value="3">After link 3</option><option value="6">After link 6</option><option value="9">After link 9</option></select></label>
+<label>Volume anatomy <select id="organLab"><option value="">Practice pad</option><option value="renal">Kidney · branching flow</option><option value="hepatic">Liver · branching flow</option></select></label>
+<label><input type="checkbox" id="perfused"> Volume lab · perfused pad and traction</label>
+<label><input type="checkbox" id="balanced"> Volume lab · balanced separation</label>
+<label><input type="checkbox" id="detail"> Kidney and liver · 0.25 mm layers</label>
+<label><input type="checkbox" id="fine"> Volume lab · 0.5 mm layers</label>
+<label><input type="checkbox" id="assessment"> Assessment · extra vessel branch and three knot loads</label>
+<label><input type="checkbox" id="arc"> Closure · continuous needle path</label>
+<label><input type="checkbox" id="adaptive"> Adaptive needle rotation</label>
+<label><input type="checkbox" id="proof"> Closure guides &amp; load check</label></div>
+<label>Anatomy course <select id="course"><option value="standard">Standard</option><option value="recheck">Progressive division &amp; recurrent flow</option><option value="exposure">Retraction &amp; mixed flow</option><option value="team">Theatre · three-plane dissection</option><option value="lavage">Directional rinse &amp; drainage</option><option value="visibility">Smoke &amp; field clearance</option><option value="recovery">Progressive cut · bleed recovery</option><option value="flow">Flow control · articulated clips</option><option value="paired">Clip pairs · links 3 and 6</option><option value="extended">Clip pairs · links 2, 5 and 8</option></select></label>
+<label><input type="checkbox" id="layered"> Two-hand dissection</label>　<label>Offline monitor drill <select id="scenario"><option value="none">Baseline</option><option value="rate">Heart rate rise</option><option value="oxygen">Oxygen dip</option><option value="loss">Leak response · starts at link 3 if no leak selected</option></select></label>
+Select settings before starting a run. Bridge and snag drills remain available inside their exercises.</details>
+<div class="feature"><aside><small>01 + 03　 /　 ANATOMY LAB</small><h2>Cut, separate &amp; control</h2><p>Follow nine links or trace an incision. Choose the two-leak scenario to practise tool exchange, flow control and suction.</p><button id="liver" class="primary">01　 Liver</button> <button id="renal">03　 Kidney</button></aside></div>
+<div class="course"><div><small>MATERIALS　 ·　 TENSION　 ·　 COMPLICATIONS</small><p id="progress"></p></div><button id="volume">02　 Cut &amp; separate →</button><button id="closure">04　 Suture &amp; loop →</button></div>
+<section>
+<article><div style="background-image:url(data:image/png;base64,@angle.png)"></div><aside><small>3D PRACTICE</small><h2>Depth &amp; transfer</h2><p>Steer the scope, lift both beads over the bridge and inspect the pad in cross section.</p><button id="depth" >Start 3D practice <span>→</span></button></aside></article>
+<article><div style="background-image:url(data:image/png;base64,@practice.png);background-size:220%;background-position:29% 37%"></div><aside><small>2D PRACTICE</small><h2>Two-hand alignment</h2><p>Guide two beads through three pairs of targets and release them together.</p><button id="transfer">Start 2D practice <span>→</span></button></aside></article>
+<article><div style="background-image:url(data:image/png;base64,@browser.png);background-size:189%;background-position:22% 24%"></div><aside><small style="color:#ffbe74">RECORDED TRIAL</small><h2>Force &amp; deformation</h2><p>Scrub through 100 SOFA frames with force traces and independent Pulse readings.</p><button id="review">Open replay <span>→</span></button></aside></article>
+</section>
+<div class="row"><h2>Practice history</h2><div><button id="loadRun">Import report</button> <button id="instructor">Instructor review</button><input id="runFile" type="file" accept=".json" hidden></div></div>
+<div hidden id="criteria"><label>Review runs longer than <select id="limit"><option>30</option><option selected>60</option><option>120</option><option>300</option></select> simulated seconds</label>
+<p>Flags highlight incomplete runs, time over the selected limit, unresolved events, misses, slips and incorrect tool choices. These are review prompts only.</p></div>
+<div id="summary"  hidden></div><p>Last 20 runs across slots in this browser. Slots are local filters only. Export a report to keep it separately. No clinical scores.</p>
+<div id="storage" role="status"></div><div id="history"></div>
+</main>
+<div id="stage" hidden><nav><b id="status" role="status"></b><button id="finish" class="primary">End &amp; save</button></nav></div>
+<dialog id="report"><small>OMEGA　/　SESSION REPORT</small><h2 id="title" tabindex="-1" autofocus></h2><p id="details"></p>
+<svg viewBox="-68 -38 136 76" aria-label="Plan view of sampled instrument paths">
+<path stroke="#294458" stroke-width=".4" d="M-68 0H68M0 -38V38"/><g id="bladeMarks" fill="none" stroke="#ff7278" stroke-linecap="round"></g><path id="incision" fill="none" stroke="#ff7278" stroke-width="1.6" stroke-linecap="round"/><polyline fill="none" stroke="#63e5cf"/><polyline fill="none" stroke="#ffbc6f"/><circle fill="#63e5cf" r="1.7"/><circle fill="#ffbc6f" r="1.7"/></svg>
+<p id="travel"></p>
+<div id="plot" hidden><small id="plotLabel"></small>
+<svg viewBox="0 0 440 72" aria-label="Mechanical response over simulated time">
+<path id="threshold" stroke="#ffb85b" stroke-dasharray="4 4" fill="none"/>
+<path id="series" stroke="#6de6d1" stroke-width="2" fill="none"/>
+<path id="cursor" stroke="white" stroke-width="1.5" fill="none"/></svg></div>
+<div id="replay" hidden><small>TOOL REPLAY　/　TOP VIEW</small>
+<div class="row"><button id="playRun">Play</button><input type="range" min="0" value="0" step=".02" aria-label="Simulation time" id="seekRun" style="flex:1;accent-color:#69ead6"><b id="timeRun"></b></div>
+<div class="row"><label>Speed <select id="speedRun"><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+<select aria-label="Jump to recorded event" id="jumpRun" style="max-width:64%"></select></div>
+<div id="coach" hidden style="background:#11364a;padding:12px;border-radius:8px;margin-top:12px">
+<div class="row"><button id="previousCue">Previous</button><b id="cueIndex"></b><button id="nextCue">Next</button></div>
+<p id="feedbackCue"></p><button id="reviewCue">Replay moment</button></div>
+<p id="flowReadout"></p><p id="readout"></p><p id="eventRun"></p></div><div class="row"><button id="download">Export JSON</button><button id="nextRun" hidden></button><button class="primary" id="close">Back to library</button></div></dialog>
+<script>
+const pages={skills:'@skills',anatomy:'@anatomy',transfer:'@transfer.html',fem:'@fem.html'};
+/*CLIENT*/
+</script></html>

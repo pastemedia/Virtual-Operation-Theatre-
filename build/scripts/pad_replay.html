@@ -1,0 +1,136 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Omega Virtual OT · Transfer lab</title>
+<style>
+*{box-sizing:border-box}body{background:#081624;color:#e9f6ff;font:16px system-ui;margin:0}
+main{max-width:920px;margin:auto;padding:4vw 20px}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{font-size:13px;color:#52e3ce;letter-spacing:.13em;font-weight:650}h1{font-size:clamp(26px,5vw,40px);margin:.45em 0}
+section{display:grid;grid-template-columns:2fr 1fr;gap:12px}article,aside{background:#11293e;border-radius:14px;padding:18px}
+aside{display:grid;align-content:space-between;gap:15px}small,p{display:block;color:#aac2d6;font-size:14px}
+b,output{font-variant-numeric:tabular-nums;font-size:clamp(17px,3vw,25px)}
+svg{width:100%;display:block}nav{margin:20px 0}button,select{border:0;padding:12px;border-radius:6px;font:bold 15px system-ui;color:#0d2434;background:#4ae1c9}
+button{min-width:86px}select{background:#c9dded}input{min-width:30px;flex:1;accent-color:#50e2ca}footer{flex-wrap:wrap}
+@media(max-width:640px){section{grid-template-columns:1fr}aside{grid-template-columns:1fr 1fr}nav{gap:8px}article{padding:8px}}
+[hidden]{display:none!important}button{cursor:pointer}h1{letter-spacing:0;color:#edf6fa}#mode{flex:none}#guide b{font-size:18px}
+</style>
+<main><header><span>OMEGA　/　VIRTUAL OT</span><span>TRANSFER LAB　0.7</span></header>
+<header><h1>Two-hand bead transfer</h1><button id="mode">Try practice</button></header>
+<section><article>
+<svg viewBox="0 0 560 330" role="img" aria-label="Two instrument tips loading a spring-supported seam">
+<rect x="44" y="16" width="472" height="298" rx="42" fill="#ad6266" stroke="#693b49" stroke-width="8"/>
+<g id="mesh" stroke="#efb3a2" opacity=".42"/>
+<polygon id="gap" fill="#512639" stroke="#febaa1" stroke-width="4"/>
+<g id="marks"/><g id="tools"/></svg>
+<footer><div><small>Added width</small><b id="widthNow"></b></div><div><small>Pairs aligned</small><b id="pairs"></b></div></footer>
+</article><aside id="monitor"><div><small>Heart rate · bpm</small><b id="hr"></b></div><div><small>Breaths per minute</small><b id="rr"></b></div><div><small>Pressure · mmHg</small><b id="bp"></b></div><div><small>Oxygen saturation</small><b id="sat"></b></div></aside><aside id="guide" hidden>
+<div style="color:#40ead0"><small>Left · WASD · Hold E</small><b id="left"></b></div>
+<div style="color:#ffc076"><small>Right · Arrows · Hold Enter</small><b id="right"></b></div>
+<div><small>Local simulation</small><b id="goal"></b></div><button id="reset">Reset practice</button>
+</aside></section>
+<nav id="transport"><button id="toggle">Play</button><input aria-label="Frame" type="range" min="0" max="99" value="18" id="frame">
+<output id="time"></output><select aria-label="Playback speed" id="speed"><option value=".25">¼×</option><option value=".5">½×</option><option value="1">1×</option></select></nav>
+<p id="caption">Recorded SOFA motion with independent Pulse readings. Drag the slider to inspect each 20 ms step. This replay shows synthetic measurements and accepts no instrument input.</p><p id="help" hidden>Move each tip onto its matching top bead. Hold its grip key to carry it. Keep both tips in each highlighted pair for 0.2 seconds, then release at the bottom. Move one hand at a time if needed. Practice runs locally with no live engines or patient data.</p></main>
+<script>
+const data=/*FRAMES*/, el=id=>document.getElementById(id), slider=el('frame'),btn=el('toggle');
+const color=['#40ead0','#ffc076'], X=x=>280+3500*x,Y=y=>165-3500*y;
+function draw(i,sample=data[i]){
+ const [ms,p,e,v,n,d,obj]=sample, edges=[[],[]];let grid='',marks='',tools='',w=0;
+ for(let j=0;j<17;j++){
+  w=Math.max(w,e[j+17]-e[j]);
+  for(let s=0;s<2;s++){
+   let x=X((2*s-1)*.003+e[17*s+j]),y=Y(.032-.004*j);
+   edges[s].push([x,y]);
+   grid+='<path d="M'+x+' '+y+'H'+(s?475:85)+'"/>';
+  }
+ }
+ for(let s=0;s<2;s++){
+  for(let k=0;k<3;k++){
+   const x=X((2*s-1)*[.034,.018,.034][k]),y=Y(.016*(1-k));
+   marks+='<circle cx="'+x+'" cy="'+y+'" r="17.5" stroke-width="3" stroke="'+(k===n?color[s]:'#e1aea7')+'" fill="'+(k<n?color[s]:k===n?'#10283c':'#814752')+'"/>';
+   if(k===n&&d)marks+='<circle cx="'+x+'" cy="'+y+'" r="23" fill="none" stroke="'+color[s]+'" stroke-width="3" pathLength="10" stroke-dasharray="'+d+' 10"/>';
+  }
+  const bx=X(obj.beads[2*s]),by=Y(obj.beads[2*s+1]);
+  marks+='<circle cx="'+bx+'" cy="'+by+'" r="14" stroke="'+color[s]+'" stroke-width="7" fill="#14293b"/>';
+  if(obj.states[s]==="held")marks+='<circle cx="'+bx+'" cy="'+by+'" r="22" stroke="white" fill="none"/>';
+  let x=X(p[2*s]),y=Y(p[2*s+1]);
+  for(let [c,b] of [['#223447',13],['#c5deeb',6]])tools+='<path d="M'+(s?550:10)+' 303L'+x+' '+y+'" stroke="'+c+'" stroke-width="'+b+'"/>';
+  tools+='<circle cx="'+x+'" cy="'+y+'" r="10" stroke="#162834" stroke-width="3" fill="'+color[s]+'"/>';
+ }
+ el('mesh').innerHTML=grid;el('gap').setAttribute('points',edges[0].concat(edges[1].reverse()).join(' '));
+ el('marks').innerHTML=marks;el('tools').innerHTML=tools;
+ const fields={hr:v[0].toFixed(1),rr:v[1].toFixed(1),bp:v[2].toFixed(1)+' / '+v[3].toFixed(1),sat:(100*v[4]).toFixed(2)+'%',widthNow:(1000*w).toFixed(2)+' mm',pairs:n+' / 3',time:(ms/1000).toFixed(2)+' s'};
+ for(let k in fields)el(k).textContent=fields[k];if(i>=0)slider.value=i;
+}
+let timer;
+function pause(){clearTimeout(timer);timer=null;btn.textContent='Play'}
+function advance(){if(+slider.value===99)return pause();timer=setTimeout(()=>{draw(+slider.value+1);advance()},20/+el('speed').value)}
+btn.onclick=()=>{if(timer)return pause();if(+slider.value===99)draw(0);btn.textContent='Pause';advance()};
+slider.oninput=()=>{pause();draw(+slider.value)};draw(+slider.value);
+let exercise=null, loop=null;
+const keys=new Set(), targets=[[.034,.016],[.018,0],[.034,-.016]];
+function resetState(){
+ return {tips:[-.05,0,.05,0],beads:[-.034,.016,.034,.016],states:['free','free'],
+  edge:Array(34).fill(0),velocity:Array(34).fill(0),pairs:0,dwell:0};
+}
+function blocked(a,b,r){
+ const x=a[0]-a[2],y=a[1]-a[3],u=b[0]-b[2]-x,v=b[1]-b[3]-y;
+ const t=Math.max(0,Math.min(1,-(x*u+y*v)/(u*u+v*v||1)));
+ return Math.hypot(x+t*u,y+t*v)<r-1e-10;
+}
+function simulate(q,axes,grip){
+ const p=q.tips, e=q.edge, old=e.slice(), next=p.map((x,i)=>{
+  const bound=i%2?.06:.1;
+  return Math.max(-bound,Math.min(bound,x+.0016*axes[i]));
+ });
+ const moved=q.beads.slice(), holding=[];
+ for(let s=0;s<2;s++){
+  const j=2*s, sign=s?1:-1;
+  holding[s]=grip[s]&&Math.hypot(p[j]-moved[j],p[j+1]-moved[j+1])<=.0050000001;
+  if(holding[s]){moved[j]=next[j];moved[j+1]=next[j+1]}
+  const [dist,h]=targets.map(([w,y])=>[Math.hypot(p[j]-sign*w,p[j+1]-y),y]).sort((a,b)=>a[0]-b[0]||a[1]-b[1])[0];
+  for(let row=0;row<17;row++){
+   const i=17*s+row;
+   const weight=Math.max(0,1-((8-row)*.004-h)**2/.016**2)**2;
+   const shear=.8*((row?old[i-1]-old[i]:0)+(row<16?old[i+1]-old[i]:0));
+   const f=sign*.032*Math.max(0,1-(dist/.012)**2)*weight+shear-.30*q.velocity[i];
+   for(let k=0;k<20;k++){q.velocity[i]+=.1*(f-4*e[i]);e[i]+=.001*q.velocity[i]}
+  }
+ }
+ q.blocked=blocked(p,next,.008)||blocked(q.beads,moved,.010);
+ if(!q.blocked){q.tips=next;q.beads=moved}
+ let aligned=q.pairs<3;
+ for(let s=0;s<2;s++){
+  const j=2*s, sign=s?1:-1, x=q.beads[j], y=q.beads[j+1];
+  const d=Math.hypot(x-q.tips[j],y-q.tips[j+1]);
+  q.states[s]=holding[s]&&d<1e-10?'held':Math.hypot(x-sign*.034,y+.016)<=.0050000001?'placed':d<=.0050000001?'contact':'free';
+  if(aligned){const [w,h]=targets[q.pairs];aligned=Math.hypot(q.tips[j]-sign*w,q.tips[j+1]-h)<=.005}
+ }
+ q.dwell=aligned?q.dwell+1:0;
+ if(q.dwell===10){q.pairs++;q.dwell=0}
+}
+function updatePractice(){
+ const q=exercise, key=k=>Number(keys.has(k));
+ simulate(q,[key('KeyD')-key('KeyA'),key('KeyW')-key('KeyS'),key('ArrowRight')-key('ArrowLeft'),key('ArrowUp')-key('ArrowDown')],[key('KeyE'),key('Enter')]);
+ draw(-1,[0,q.tips,q.edge,[0,0,0,0,0],q.pairs,q.dwell,q]);
+ el('left').textContent=q.states[0].toUpperCase();el('right').textContent=q.states[1].toUpperCase();
+ el('goal').textContent=q.blocked?'Separate the tips':q.pairs<3?'Align pair '+(q.pairs+1):q.states.every(s=>s==='placed')?'Transfer complete':'Release both below';
+}
+el('reset').onclick=()=>{keys.clear();exercise=resetState();updatePractice()};
+el('mode').onclick=()=>{
+ pause();keys.clear();const active=!exercise;
+ for(const id of ['monitor','transport','caption'])el(id).hidden=active;
+ for(const id of ['guide','help'])el(id).hidden=!active;
+ el('mode').textContent=active?'View replay':'Try practice';
+ if(active){el('reset').onclick();loop=setInterval(updatePractice,20)}
+ else{clearInterval(loop);exercise=null;draw(+slider.value)}
+};
+if(typeof window!=='undefined'){
+ window.addEventListener('keydown',event=>{
+  if(!exercise||!['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Enter','KeyE'].includes(event.code))return;
+  event.preventDefault();keys.add(event.code);
+ });
+ window.addEventListener('keyup',event=>keys.delete(event.code));
+ window.addEventListener('blur',()=>keys.clear());
+}
+</script></html>

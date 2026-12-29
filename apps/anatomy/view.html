@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Omega · Anatomy lab</title>
+<style>
+*{box-sizing:border-box}body{background:#07131e;color:#edf8ff;font:15px system-ui;margin:0}main{margin:auto;max-width:1450px;padding:20px 3vw}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:30px;letter-spacing:-1px;margin:4px 0 16px}
+small{font:bold 12px system-ui;letter-spacing:1.5px;color:#62e7cd}section{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:18px}
+#field{position:relative;border-radius:18px;overflow:hidden;background:radial-gradient(ellipse,#46202a,#110e19 65%,#030913);align-self:start;aspect-ratio:1.57}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+aside,footer{border:1px solid #294458;border-radius:14px;padding:18px;background:#102435}h2{font-size:21px;margin:9px 0}
+p{color:#bbcfdb;line-height:1.5;margin:6px 0 14px}button{background:#1b3a50;color:white;border:1px solid #42667c;border-radius:8px;padding:10px 14px;cursor:pointer;font-weight:600}
+button:hover{background:#26536c}#cue{min-height:68px}#hint{position:absolute;left:3%;top:4%;pointer-events:none;background:#05151bd9;color:#73f3dd;padding:8px 12px;border-radius:8px;font-weight:600}
+.row{padding:9px 0;border-top:1px solid #304655;color:#bad1dd}b{color:#fff;font-variant-numeric:tabular-nums}
+#pressure{width:100%;background:#902f43;touch-action:none}#pressure[hidden]{display:none}footer{margin-top:16px;display:flex;gap:24px;flex-wrap:wrap}footer div{flex:1;min-width:205px}
+footer p{margin-bottom:0}#track{display:flex;gap:4px;margin:13px 0 18px}i{flex:1;height:6px;background:#335165;border-radius:3px}i.on{background:#64e3ca}
+@media(max-width:880px){section{grid-template-columns:1fr}main{padding:12px}h1{font-size:23px}#cue{min-height:0}}
+#seal{width:100%;margin-top:6px;background:#9f541d;touch-action:none}#engine{color:#74ebd1;font-size:14px}#inspect[aria-pressed=true],#free[aria-pressed=true]{color:#07131e;background:#64e3ca}
+#tool{background:#17384a;color:white;padding:6px;border:1px solid #537787;border-radius:6px}
+#flush,#rinse,#aspirate{width:100%;margin-top:6px;background:#146863;touch-action:none}
+#vitals{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:9px 13px;background:#0c2230;border:1px solid #264351;border-radius:10px;margin:0 0 12px;font-variant-numeric:tabular-nums}
+#vitals span{color:#bed0db;font-size:13px}#vitals b{font-size:17px;color:#7de6d6}#trendLabel{margin-left:auto}#trend{width:138px;height:28px}
+#engine{margin-bottom:8px}
+#notice{background:#58301e;color:#ffcf86;padding:10px;border-radius:9px;margin:0 0 12px}#notice button{padding:6px 10px;margin-top:6px}
+#probeSettings input{width:100%;accent-color:#71dfd2}
+#slice{position:absolute;inset:0;width:100%;height:100%;background:#061722;pointer-events:none}
+#slice[hidden],#metrics[hidden]{display:none}
+#metrics{position:absolute;bottom:3%;left:3%;background:#04151eee;padding:9px 13px;border-radius:8px;font:600 13px system-ui;pointer-events:none}
+#loads{display:flex;align-items:center;gap:8px;margin-top:4px;color:#8ce3df}#loads meter{width:70px}
+#metrics[data-warn=true]{color:#ffbd89;border:1px solid #d08350}
+#events{margin-top:12px;padding:10px 0;border-top:1px solid #345267}
+#events summary{cursor:pointer;color:#7fe4d3;font-weight:600}
+#events button{margin:8px 4px 0 0}#events button:disabled{opacity:.55}
+#sectionPanel input[type=range]{width:100%;accent-color:#64e7cf}
+#bladeRow[hidden]{display:none}#surfaceFile{position:absolute;width:1px;height:1px;opacity:0}
+#chooseSurface{display:block;padding:10px 12px;text-align:center;border:1px solid #448b8e;border-radius:8px;color:#8ff0da;cursor:pointer;background:#133943}
+#chooseSurface:focus-within{outline:2px solid white}#surfaceStatus{font-size:13px;color:#94e2d9}
+#swap{width:100%;margin-bottom:8px}#swap:disabled{opacity:.55}
+</style>
+<main><header><div><small>ANATOMY LAB　 /　 SYNTHETIC PHANTOM</small><h1 id="name"></h1></div><div><button id="room">Theatre</button> <button id="inspect" aria-pressed="false">Inspect anatomy</button> <button id="free" aria-pressed="false">Free cut</button> <button id="pause">Pause</button></div></header><p id="engine">Local mechanics · Synthetic bleeding index</p>
+<div id="vitals"><small id="source">MONITOR</small><span>HR <b id="hr">—</b> bpm</span><span>BP <b id="bp">—</b> mmHg</span><span>RR <b id="rr">—</b> /min</span><span>SpO₂ <b id="sat">—</b>%</span><span id="trendLabel">HR · 12 s</span><svg id="trend" viewBox="0 0 138 28" aria-label="Heart rate trend, 12 simulated seconds"><polyline id="rate" stroke="#69e4c6" fill="none" stroke-width="2"/></svg></div>
+<section><div id="field"><canvas></canvas><svg id="slice" viewBox="-47 -30 94 60" hidden role="img" aria-label="Cross section of synthetic anatomy"></svg><div id="metrics"><div id="readout"></div>
+<div id="loads">L <meter id="leftLoad" aria-label="Left resistance" max="2" high="1.3" optimum="0"></meter>
+R <meter id="rightLoad" aria-label="Right resistance" max="2" high="1.3" optimum="0"></meter>
+<span id="haze"></span></div></div><div id="hint"></div></div>
+<aside><div hidden id="notice"><div id="warning" role="alert"></div><button id="ack">Acknowledge</button></div><div id="overview"  hidden><small id="roomState">OPERATING THEATRE</small><h2>Room overview</h2>
+<label>Camera distance <input type="range" min="35" max="54" id="dolly" value="44"></label>
+<div id="briefBox" hidden><p id="briefText"></p><button id="brief">Confirm zone</button></div>
+<label>View angle <input id="orbit" type="range" min="-45" max="45" value="6"></label>
+<p>The left display shows your scope view. The wall monitor tracks released links and simulated time. Time and simulated leaks continue. Use Pause to freeze the room. Return to the table to operate.</p></div><div id="inspection" hidden><small>ANATOMY VIEW　/　PAUSED</small><h2>Rotate the model</h2>
+<label>Angle <input type="range" min="-85" max="85" value="0" id="yaw"></label><button id="pair" aria-pressed="false">Compare liver and kidney</button>
+<p id="pairPrompt" role="status" hidden></p><div id="single"><div id="exploreTools"><div id="sectionPanel"><label class="row">Cross section <input id="sectionMode" type="checkbox"></label>
+<label id="depthLabel" hidden>Plane offset <b id="planeValue"></b><input type="range" id="sectionDepth" min="-12" max="8" step=".25" value="4.5"></label>
+<p id="sectionKey" hidden>Rose · organ tissue<br>Gold · collecting system or ducts<br>Red and blue · vessels<br>Grid spacing · 5 mm</p></div><div class="row"><small>LOCAL SURFACE</small><button id="resetMesh" hidden>Remove</button></div>
+<label id="chooseSurface">Choose de-identified OBJ<input id="surfaceFile" type="file" accept=".obj"></label>
+<button hidden id="transferMesh">Save run &amp; open volume lab</button>
+<p id="surfaceStatus"  role="status">Inspection only · fitted to view · 2 MB max</p></div><div id="landmarks"><small>LANDMARK CHECK</small><p id="targetLabel"></p><button id="landmarkHint" hidden>Highlight target</button><p id="pickResult" role="status"></p></div><p id="description"></p></div>
+<p id="scopeHelp">Use the scope controls to zoom and pan. Return to the exercise to continue.</p></div>
+<div id="exercise"><small id="phase"></small><h2 id="task"></h2><p id="cue"></p>
+<label class="row">Right tool <select id="tool"><option value="shears">Shears</option><option value="probe">Soft probe</option><option value="pad">Pressure pad</option><option value="bipolar">Bipolar</option><option value="suction">Suction</option></select></label>
+<button id="swap">Swap instrument · X</button>
+<label class="row" id="bladeRow" hidden>Cut width <select id="blade"><option value="1.2">Fine · 1.2 mm</option><option value="1.8" selected>Standard · 1.8 mm</option><option value="3">Wide · 3 mm</option></select></label>
+<label hidden id="biteSettings">Shear depth <select id="bite"><option value="1">1 mm</option><option value="2">2 mm</option><option selected value="3">3 mm · full</option></select></label>
+<div hidden id="courseStatus" style="padding:10px;background:#163649;border-radius:8px;margin:8px 0;color:#a6e9dd"></div>
+<div hidden id="flowPanel" style="margin:10px 0">
+<label class="row" for="jaw">Jaw angle <b id="jawValue"></b></label>
+<input id="jaw" style="width:100%" type="range" min="-40" max="40" step="5" value="0">
+<div class="row">Local flow <b id="flowValue"></b></div>
+<progress style="width:100%;accent-color:#f28b75" id="flowBar" max="100" value="100"></progress>
+</div>
+<div hidden id="probeSettings"><label class="row" for="travel">Probe travel <b id="travelValue">2 mm</b></label><input id="travel" type="range" min="0" max="4" step=".25" value="2"><div class="row">Indentation <b id="dent"></b></div></div>
+<button id="pressure"   hidden>Hold for pressure</button>
+<button hidden id="seal">Hold for simulated cautery</button><div id="wash" hidden>
+<label class="row" for="nozzle">Nozzle swivel <b id="bearing"></b></label>
+<input style="width:100%" id="nozzle" type="range" min="-45" max="45" step="5" value="0">
+<button id="rinse">Hold to rinse</button></div><button hidden id="flush">Hold combined flush</button><button id="aspirate" hidden>Hold for suction</button><div id="track"></div>
+<div class="row">Seam released <b id="cuts"></b></div>
+<div class="row">Pull distance <b id="pull"></b></div>
+<div class="row">Organ shift / tear <b id="strain"></b></div>
+<div class="row">Off-target cuts <b id="errors"></b></div>
+<div class="row">Bleeding index <b id="loss"></b></div>
+<div class="row">Flow index <b id="rateNow"></b></div>
+<div class="row">Outer pool index <b id="poolOuter"></b></div>
+<div class="row">Vessel <b id="state"></b></div>
+<details id="events"><summary>Instructor events · offline</summary>
+<button id="leakEvent">Leak</button><button id="oxygenEvent">Oxygen dip</button><button id="combinedEvent">Combined</button>
+<p id="eventStatus" role="status"></p></details><p id="note"></p></div></aside></section>
+<footer><div><small>01　 /　 GRASPER</small><p>Drag the mint ring up to its guide. It stays locked. Tap the ring to release. Keyboard uses WASD and E.</p></div>
+<div><small style="color:#ffc175">02　 /　 SHEARS</small><p>Click each amber target in order or use arrows and Enter. The red vessel can bleed. Hold P for pressure or C for simulated cautery over a leak.</p></div>
+<div><small>03　 /　 REVIEW</small><p>Release the grasper after nine cuts. Choose End &amp; save for your report. Free cut lets you drag a separate incision. Switch back for the nine links. No clinical scoring.</p></div></footer></main>
+<script>/*THREE*/</script><script>/*MODEL*/</script><script>/*VIEW*/</script></html>

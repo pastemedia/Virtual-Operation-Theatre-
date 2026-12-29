@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Omega · Skills lab</title>
+<style>
+[hidden]{display:none!important}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui;background:#07131e;color:#eef8ff}
+main{max-width:1480px;margin:auto;padding:20px 3vw}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+small{color:#66e7ce;font:bold 12px system-ui;letter-spacing:1.6px}h1{margin:4px 0 14px;font-size:30px}h2{margin:9px 0;font-size:21px}
+section{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:18px}
+#field{position:relative;align-self:start;overflow:hidden;border-radius:18px;border:1px solid #284458;background:radial-gradient(ellipse,#244556,#0a1a25 65%,#030910)}
+canvas{display:block;width:100%;aspect-ratio:1.6;cursor:crosshair;touch-action:none}
+#profile{position:absolute;right:3%;top:4%;pointer-events:none;font:12px monospace;color:#bcd1dd;background:#07131ed9;border-radius:7px;padding:8px}@media(max-width:1000px){#profile{display:none}}
+#tag,#bottom{pointer-events:none;position:absolute;left:3%;top:4%;font:600 13px system-ui;letter-spacing:1px;color:#73edd8;background:#07131ed9;border-radius:7px;padding:7px 10px}#bottom{top:auto;bottom:4%;color:#ffc66e}
+aside,footer{background:#102436;border:1px solid #284458;border-radius:14px;padding:18px}footer{margin-top:15px;display:flex;gap:25px;flex-wrap:wrap}footer div{flex:1;min-width:210px}
+p{color:#bcd1dd;line-height:1.55;margin:7px 0 14px}footer p{margin-bottom:0}
+button{border:1px solid #42667c;border-radius:8px;font:600 14px system-ui;padding:10px 14px;background:#19394e;color:#ebfaff;cursor:pointer}button.on{background:#65e5cf;color:#071b25}button:disabled{opacity:.45;cursor:default}
+.row{padding:10px 0;border-top:1px solid #2b4657;color:#bdd0dd}b{color:white;font-variant-numeric:tabular-nums}#info{color:#fbc47c}input[type=range]{width:100%;accent-color:#65e5cf}#guide{min-height:66px}
+@media(max-width:850px){section{grid-template-columns:1fr}main{padding:12px}h1{font-size:24px}#guide{min-height:0}}
+select{background:#17354a;color:white;border:1px solid #40627a;padding:7px;border-radius:6px;font:inherit}#settings{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:#c4dae6;margin-bottom:12px}#settings label{font-size:14px}#drill{accent-color:#63edda}meter{width:100%;height:15px}#alert{color:#ffc176;font-weight:600}
+#lens{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 52%,#16090a33 71%,#04070bed 100%);overflow:hidden}
+#lens i{position:absolute;border-radius:50%;background:radial-gradient(ellipse at 36% 29%,#ffb39599,#a0142388 18%,#5d0613db 74%,transparent);filter:blur(2px)}
+#vascular button{padding:8px 11px}
+#loads:not([hidden]){display:flex;align-items:center;gap:20px;margin:8px 0 14px;flex-wrap:wrap;font-size:13px;color:#b6cddd}
+#loads span{letter-spacing:.14em;color:#80ebd2;font-size:11px}
+#loads meter{width:100px;vertical-align:middle;margin:0 6px}
+#loads b{display:inline-block;width:42px}
+#edgeGap{color:#80ebd2;margin:10px 0}
+#strandGap{color:#ffcd89;line-height:1.4;margin:6px 0}
+#biteStatus{color:#75efdc;margin:10px 0;line-height:1.5}#untangle{color:#ffc66e;border-color:#ffc66e}
+#jawDepth{color:#a5e6fa;line-height:1.5;margin:6px 0;font-variant-numeric:tabular-nums}
+#jawDepth label{display:grid;grid-template-columns:76px 1fr 28px;gap:6px;align-items:center;font-size:12px;margin:5px 0}
+#jawDepth span{height:6px;background:#334b60;position:relative;border-radius:6px}
+#jawDepth span:after{content:"";position:absolute;top:-3px;height:12px;width:2px;background:#fff;left:var(--goal)}
+#jawDepth i{height:100%;display:block;border-radius:6px}
+#jawDepth b{text-align:right}
+</style>
+<main><header><div><small id="course"></small><h1 id="title"></h1></div><div>
+<button id="load">Import OBJ</button><input id="file" type="file" accept=".obj" hidden>
+<button id="pause">Pause</button></div></header>
+<div id="settings"><label>Material <select id="material"><option value="pad">Practice pad</option><option value="hepatic">Liver-like</option><option value="renal">Kidney-like</option></select></label><label><input type="checkbox" id="drill"> Complication drill</label><b hidden id="monitor"></b><span id="alert" role="status"></span></div>
+<div id="loads" hidden><span>SIMULATED LOAD</span><label>Left <meter id="leftLoad" min="0" max="1" high=".85" optimum="0"></meter> <b id="leftPct"></b></label><label>Right <meter id="rightLoad" min="0" max="1" high=".85" optimum="0"></meter> <b id="rightPct"></b></label></div>
+<section><div id="field"><canvas></canvas><div id="lens" hidden></div><div id="tag"></div><div id="bottom"></div><div id="profile"></div></div>
+<aside><small id="phase"></small><h2 id="task"></h2><p id="guide"></p>
+<div id="controls"><button id="blade" class="on">Blade</button> <button id="probe">Probe</button> <button id="grip">Forceps</button>
+<div hidden id="vascular"><div hidden id="leftHand" style="color:#85eddb;margin:6px 0">Left · WASD move · F grip</div><button hidden id="withdraw">Withdraw</button> <div id="clearance"></div><button hidden id="prepare">Clip prep</button> <button hidden id="wipe">Clean lens</button><div class="row"><button id="pull">Traction</button> <button id="sealSite">Seal</button></div><button hidden id="irrigate">Irrigate</button> <button hidden id="drain">Suction</button><div id="strain"></div><div id="visibility" style="color:#82e3da;margin-top:6px"></div><div id="thermal"></div><div id="flow" role="status"></div></div>
+<div class="row"><label for="depth">Cut depth</label><b id="amount"></b></div><input type="range" min="1" max="16" value="5" id="depth"></div>
+<div id="deflection" hidden class="row">Current deflection <b id="nowMM">0.00 mm</b></div><div id="tensile" hidden>
+<label class="row">Cut guide <select id="plane"><option value="0">Vertical</option><option value="90">Horizontal</option><option value="45">Diagonal ↘</option><option value="-45">Diagonal ↗</option></select></label>
+<div class="row"><label for="force">Tensile load</label><b id="strength">100%</b></div>
+<input type="range" id="force" min="0" max="100" value="100">
+<button id="stress" style="touch-action:none">Hold to stretch</button>
+<p id="failure"></p></div>
+<div id="thread"><button hidden id="mechanicalNeedle">Mechanical needle</button> <div hidden id="poseRead" style="color:#ffe0a6;line-height:1.5;margin:6px 0"></div><button hidden id="spatialNeedle">Spatial needle</button> <div id="jawDepth" hidden>
+<div id="heightGoal"></div>
+<label>Left · R/V <span><i></i></span><b></b></label>
+<label>Right · T/B <span><i></i></span><b></b></label>
+</div><button hidden id="precisionNeedle">Precision needle</button> <button hidden id="runningSuture">Running suture</button><div id="runRead" hidden style="color:#82e4d1;line-height:1.45;margin:8px 0"></div><button hidden id="dynamicClosure">Dynamic closure</button> <button id="freePlace" hidden>Free placement</button> <div hidden id="dynamicRead" style="color:#a9ddf3;line-height:1.45"></div><div id="biteStatus" hidden></div><button hidden id="untangle">Withdraw crossed strand</button><button hidden id="replacePair">Remove damaged pair</button><div hidden id="strandGap"></div><button id="support" hidden>Two-hand closure</button><div id="edgeGap" hidden></div><div hidden id="tails"><div class="row"><label for="balance">Tail pull · L / R</label><b id="share"></b></div>
+<input type="range" id="balance" min="10" max="90" step="5" value="50"></div><div id="bite"><div id="arcBox" hidden>
+<div class="row">Tip below surface <b id="arcRead"></b></div>
+<svg viewBox="0 0 200 64" style="width:100%;max-height:74px;background:#091c29;border-radius:6px" role="img" aria-label="Needle depth profile">
+<path d="M12 10H188" stroke="#90aabb" stroke-dasharray="4 4"/>
+<path id="trajectory" fill="none" stroke="#72e5d4" stroke-width="2"/>
+<circle id="arcTip" r="4.5" cx="12" cy="10" fill="#ffbe54"/></svg></div>
+<div id="rotationBox" hidden>
+<label for="rotation" class="row">Needle roll <b id="rollRead"></b></label>
+<input style="width:100%" type="range" id="rotation" min="-60" max="60" step="5" value="0">
+</div><label><input type="checkbox" id="manualDepth"> Manual needle depth</label>
+<div class="row"><label for="needle">Depth / target</label><b id="depthRead"></b></div>
+<input id="needle" type="range" min="0" max="8" step=".5" value="2" disabled>
+</div><button hidden id="proof">Test loops · load 1.45</button><div class="row"><label for="takeup">Thread take-up</label><b id="shorten">60%</b></div><input type="range" id="takeup" min="0" max="100" value="60"></div>
+<div class="row"><span id="reading"></span><b id="value"></b></div><meter id="gauge" min="0" max="4" high="3" optimum="1"></meter><div id="stats"></div><p id="info" role="status"></p></aside></section>
+<footer id="help"></footer></main>
+<script>/*THREE*/</script><script>/*MODEL*/</script><script>/*VIEW*/</script></html>

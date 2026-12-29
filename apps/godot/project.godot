@@ -1,0 +1,13 @@
+config_version=5
+
+[application]
+config/name="Omega Virtual OT | Diagnostic Review"
+run/main_scene="res://review.tscn"
+
+[display]
+window/size/viewport_width=1120
+window/size/viewport_height=700
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

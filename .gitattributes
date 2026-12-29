@@ -1,0 +1,5 @@
+Live.cmd -text whitespace=cr-at-eol
+Depth.cmd -text whitespace=cr-at-eol
+FEM.cmd -text whitespace=cr-at-eol
+Dashboard.cmd -text whitespace=cr-at-eol
+Anatomy.cmd -text whitespace=cr-at-eol

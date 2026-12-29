@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {"name":"win64-release-offline","generator":"Visual Studio 17 2022","architecture":"x64","binaryDir":"${sourceDir}/out/windows","cacheVariables":{"FETCHCONTENT_FULLY_DISCONNECTED":"ON"}},
+    {"name":"portable","generator":"Unix Makefiles","binaryDir":"${sourceDir}/out/portable","cacheVariables":{"CMAKE_BUILD_TYPE":"Release"}}
+  ],
+  "buildPresets":[{"name":"win64-release","configurePreset":"win64-release-offline","configuration":"Release"},{"name":"portable","configurePreset":"portable"}],
+  "testPresets":[{"name":"win64-contract","configurePreset":"win64-release-offline","configuration":"Release","output":{"outputOnFailure":true}},{"name":"portable","configurePreset":"portable","output":{"outputOnFailure":true}}]
+}
