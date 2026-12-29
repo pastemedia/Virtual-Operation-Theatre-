@@ -50,6 +50,19 @@ The Pulse build deliberately excludes data generation. Provision matching review
 
 Run Test-Compatibility.ps1 with -Python, -SofaRoot, -PulseWorker, -PulseData, -Baseline and a fresh -Output folder. Review the two inventories, worker logs and hardware metadata. A pre-install developer run cannot close W01.
 
+### Select a W03 reference
+
+The default comparison uses the bundled engineering fixture at 1e-12 m. For a qualification run supply all four additional arguments to `Test-Compatibility.ps1` from the approved comparison record.
+
+| Argument | Required value |
+|---|---|
+| `-Reference` | Independent SOFA trace JSON in the same fixture format |
+| `-ExpectedHash` | SHA-256 recorded before execution |
+| `-Reviewer` | Reviewer identifier from the approval record |
+| `-Tolerance` | Preapproved finite nonnegative tolerance in metres, for example in scientific notation |
+
+`Resolve-Comparator.ps1` rejects incomplete metadata, the bundled digest supplied as external, invalid tolerance and a digest mismatch. The runner records the selection in `windows.json` and checks the hash reported by the probe. A matching digest establishes file identity only. Verify provenance, reviewer approval and the selected tolerance separately. Keep both scripts together in the source checkout. The PowerShell tests in `tests/comparator.ps1` cover metadata handling with fixtures.
+
 ## 3. Stage both workers and sign the diagnostic package
 
 Use the same built PulseWorker.exe for inventory generation and native installation. The physiology builder accepts a directory of matching Pulse JSON resources and the lab-authorized synthetic zero-second state. It selects the config, ecg, substances, environments and nutrition folders plus PulseConfiguration.json. The runtime snapshot must include a version 4.4.1 state for StandardMale. The validator accepts a version suffix and records the actual state hash. The state name and version checks alone cannot establish provenance.

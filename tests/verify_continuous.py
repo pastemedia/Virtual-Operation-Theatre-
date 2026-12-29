@@ -1,0 +1,49 @@
+"""Verify exported scripted runs independently of the browser code."""
+import json
+import math
+from pathlib import Path
+import sys
+
+
+def verify(path, mode):
+    run = json.loads(path.read_text())
+    assert run['mode'] == mode and run['continuous'] and run['ended']
+    a = run['anatomy']
+    d = a['repair']
+    assert a['completed'] and a['landmarks']['found'] == 3 and a['cuts'] == 9
+    assert d['retries'] == 1 and d['loops'] == 2 and len(d['paths']) == 4
+    events = [e['name'] for e in a['events']]
+    expected = ['cut '+str(i) for i in range(1, 10)] + ['release', 'Direct closure',
+                'Repair retry', 'Organ stitch 1', 'Organ stitch 2']
+    if mode == 'renal':
+        expected.append('Resume direct closure')
+    expected += ['Organ stitch 3', 'Organ stitch 4', 'Organ loop 1', 'Organ loop 2', 'complete']
+    assert events[events.index('cut 1'):] == expected
+    times = [s[0] for s in run['samples']]
+    assert times == sorted(times) and times[-1] == run['seconds']
+    assert len(d['history']) == 7 and len(d['widths']) == 9
+    for i, (stitch, depth) in enumerate(zip(d['paths'], [2, 4, 6, 3])):
+        centre = i*12-18
+        assert stitch['x'] == centre and stitch['depth'] == depth
+        assert all(0 < row < 1 for row in stitch['rows'])
+        points = stitch['points']
+        assert math.isclose(min(p[2] for p in points), -depth, abs_tol=.01)
+        for x,y,z in points:
+            mid = 3.5 * math.sin(x/7) if mode == 'renal' else 0
+            assert math.isclose(math.hypot(x-centre, y-mid), 6, abs_tol=.01)
+    for i, state in enumerate(d['history']):
+        gaps = []
+        for k, half in enumerate(d['widths']):
+            x = 5*k-20
+            load = sum(math.exp(-(x-s['x'])**2/62) for s in d['paths'][:i])
+            gaps.append(2*half*math.exp(-load*(1.65+.5*max(i-4,0))))
+        assert math.isclose(state['mean'], sum(gaps)/9)
+        if i:
+            assert state['mean'] < d['history'][i-1]['mean']
+    assert all(math.isclose(x,y) for x,y in zip(gaps,d['gaps'],strict=True))
+    print(f"PASS {mode} event order, depths, projected paths, seven gap states and timeline")
+
+
+if __name__ == '__main__':
+    for organ in ['renal','liver']:
+        verify(Path(sys.argv[1]) / f'{organ}-repair.json', organ)

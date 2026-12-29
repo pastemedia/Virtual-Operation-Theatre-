@@ -29,7 +29,19 @@ function caseAction(c){
  if(c.next==='closure')return c.attempts.at(-1)?.mode==='closure'?'Retry closure':'Continue to closure';
  return c.attempts.length?'Retry identification & release':'Start guided case';
 }
+ui('continuous').onclick=()=>{
+ const mode=ui('caseOrgan').value;
+ openScene(mode,{caseOrgan:mode,continuous:true});
+};
 function renderCase(){
+ const lastRepair=selectedRuns().find(r=>r.mode===ui('caseOrgan').value&&r.continuous);
+ ui('resumeOrgan').hidden=hosted||!repairCheckpoint(lastRepair);
+ ui('resumeOrgan').onclick=()=>{
+  if(!hosted&&repairCheckpoint(lastRepair))openScene(lastRepair.mode,{continuous:true,caseOrgan:lastRepair.mode},lastRepair);
+ };
+ const lastData=lastRepair?.anatomy?.repair;
+ ui('repairSummary').textContent=lastData?.paths?
+  (lastRepair.ended&&lastRepair.anatomy.completed?'Complete':'Partial')+' · '+lastData.paths.length+'/4 stitches · '+lastData.loops+'/2 loops':'One organ · Four stitches · Two loops';
  const c=activeCase(), a=c.release?.anatomy,b=c.closure?.anatomy;
  const labels=['Identify landmarks',c.organ==='renal'?'Curved release':'Linear release','Close a separate pad'];
  const details=[a?a.landmarks.attempts+' picks · '+a.landmarks.hints+' highlighted':'Find three structures',
@@ -335,6 +347,7 @@ function report(r){
  ui('nextRun').hidden=!next||!runs.includes(r)||!r.ended||!r.anatomy?.completed;
  ui('nextRun').textContent='Next · '+(names[next]||'');
  ui('nextRun').onclick=()=>{ui('report').close();ui(next).click()};
+ if(r.continuous)ui('nextRun').hidden=true;
  if(r.caseId&&runs.includes(r)){
   const c=trainingCase(runs,r.slot,r.caseOrgan);
   ui('nextRun').hidden=c.caseId!==r.caseId;
@@ -407,7 +420,12 @@ function report(r){
   for(const action of skill.actions.slice(0,50))if(action)ui('details').textContent+='\nInstructor · '+action.kind+' · '+action.start+' s to '+(action.end===null?'unfinished':action.end+' s');
  }
  if(Number.isFinite(skill?.peakLateral))ui('details').textContent+='\nPeak lateral retraction '+skill.peakLateral.toFixed(2)+' mm · exchanges '+skill.exchanges;
- if(r.caseId&&skill?.landmarks)ui('details').textContent+='\nHighlighted targets '+skill.landmarks.hints;
+ if(skill?.repair&&Array.isArray(skill.repair.history)){
+  const d=skill.repair;
+  ui('details').textContent+='\nDirect closure · '+d.paths.length+'/4 stitches · '+d.loops+'/2 loops · '+d.retries+' retries';
+  if(d.history.length)ui('details').textContent+='\nMean gap '+Number(d.history[0].mean).toFixed(2)+' → '+Number(d.history.at(-1).mean).toFixed(2)+' model mm';
+ }
+ if((r.caseId||r.continuous)&&skill?.landmarks)ui('details').textContent+='\nHighlighted targets '+skill.landmarks.hints;
  if(skill?.landmarks?.attempts)ui('details').textContent+='\nLandmarks '+skill.landmarks.found+'/3 · '+skill.landmarks.attempts+' attempts';
  if(['paired','extended','flow'].includes(skill?.course)){
   const required=skill.clipGoal??(skill.course==='paired'?4:6);
@@ -484,6 +502,12 @@ function measure(tips,placed,hit,indent,pairs,stats){
  const r=current;
  if(!r)return;
  if(stats)r.anatomy=stats;
+ if(!previous&&r.steps>0&&r.continuous){
+  previous=tips;
+  runs=[r,...runs.filter(x=>x.start!==r.start||x.slot!==r.slot||x.mode!==r.mode)];
+  ui('status').textContent='Resumed · '+r.seconds.toFixed(2)+' s simulated';
+  return;
+ }
  if(previous){
   tips.forEach((p,i)=>r.mm[i]+=Math.hypot(...p.map((v,j)=>v-previous[i][j])));
   r.steps++;
@@ -555,20 +579,21 @@ async function engineStep(tick,tips,level){
  lastSurface=reply;
  return reply;
 }
-async function openScene(mode,plan=null){
- window.drillOptions=Object.freeze(plan?{caseOrgan:plan.caseOrgan,arc:mode==='closure',needleLevel:0,course:'standard',scenario:'none',leakAt:0}:{detail:ui('detail').checked,organLab:ui('organLab').value,perfused:ui('perfused').checked,arc:ui("arc").checked,needleLevel:!ui("arc").checked&&ui("adaptive").checked?needleLevel(selectedRuns()):0,course:ui('course').value,layered:ui('layered').checked,scenario:ui('scenario').value,constrained:ui('constrained').checked,manual:ui('manual').checked,leakAt:+ui('leak').value,assessment:ui('assessment').checked,balanced:ui('balanced').checked,fine:ui('fine').checked,proof:ui('assessment').checked||ui('proof').checked});
+async function openScene(mode,plan=null,saved=null){
+ const checkpoint=saved?structuredClone(saved):null;
+ window.drillOptions=Object.freeze(plan?{checkpoint,continuous:!!plan.continuous,caseOrgan:plan.caseOrgan,arc:mode==='closure',needleLevel:0,course:'standard',scenario:'none',leakAt:0}:{detail:ui('detail').checked,organLab:ui('organLab').value,perfused:ui('perfused').checked,arc:ui("arc").checked,needleLevel:!ui("arc").checked&&ui("adaptive").checked?needleLevel(selectedRuns()):0,course:ui('course').value,layered:ui('layered').checked,scenario:ui('scenario').value,constrained:ui('constrained').checked,manual:ui('manual').checked,leakAt:+ui('leak').value,assessment:ui('assessment').checked,balanced:ui('balanced').checked,fine:ui('fine').checked,proof:ui('assessment').checked||ui('proof').checked});
  const replay=mode==='review';
  const anatomyMode=mode==='volume'?({renal:'renal',hepatic:'liver'})[window.drillOptions.organLab]:mode;
  if(hosted&&['liver','renal'].includes(anatomyMode)){
   ui('storage').textContent='Starting SOFA and Pulse…';
-  ['caseStart','slot','caseOrgan',...Object.keys(names)].forEach(k=>ui(k).disabled=true);
+  ['continuous','caseStart','slot','caseOrgan',...Object.keys(names)].forEach(k=>ui(k).disabled=true);
   try{
    lastSurface=null;
    window.engineUID=(await exchange({op:'start',mode:anatomyMode})).uid;
    ui('storage').textContent='';
   }catch{
    ui('storage').textContent='Could not start the engines. Check host logs or close another trial.';return;
-  }finally{['caseStart','slot','caseOrgan',...Object.keys(names)].forEach(k=>ui(k).disabled=false)}
+  }finally{['continuous','caseStart','slot','caseOrgan',...Object.keys(names)].forEach(k=>ui(k).disabled=false)}
  }
  ui('library').hidden=true;
  ui('stage').hidden=false;
@@ -579,6 +604,10 @@ async function openScene(mode,plan=null){
   stride=mode==='depth'?24:5;
   current={...plan,mode,slot:ui('slot').value,start:Date.now(),ended:false,hz:stride*10,steps:0,seconds:0,mm:[0,0],blocks:0,peak:0,pairs:0,placed:0,
    columns:'seconds, left x y z mm, right x y z mm',samples:[]};
+  if(checkpoint){
+   current=checkpoint;current.ended=false;
+   stride=current.sampleStride||5;
+  }
  }
  const source=new TextDecoder().decode(Uint8Array.from(atob(pages[['closure','volume'].includes(mode)?'skills':mode==='transfer'?'transfer':['renal','liver'].includes(mode)?'anatomy':'fem']),c=>c.charCodeAt(0)));
  frame=document.createElement('iframe');
@@ -596,7 +625,7 @@ window.takeVolume=()=>{
  const copy=pendingVolume;pendingVolume=null;return copy;
 };
 window.startVolume=cells=>{
- if(hosted||!current||current.caseId||!['renal','liver'].includes(current.mode)||!previous)return;
+ if(hosted||!current||current.continuous||current.caseId||!['renal','liver'].includes(current.mode)||!previous)return;
  pendingVolume=new Uint8Array(cells);
  finishRun(false);
  openScene('volume');
@@ -611,7 +640,7 @@ function finishRun(showReport){
  ui('stage').hidden=true;
  ui('library').hidden=false;
  if(current&&previous){
-  current.ended=true;
+  current.ended=true;current.sampleStride=stride;
   if(current.samples.at(-1)[0]!==current.seconds)sample();
   persist();render();if(showReport)report(current);
  }

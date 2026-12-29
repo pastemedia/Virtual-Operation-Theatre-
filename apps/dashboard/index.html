@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="omega-version" content="5.0.0">
+<meta name="omega-version" content="5.1.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:">
 <title>Omega Virtual OT · Simulation library</title>
@@ -33,13 +33,16 @@ input{accent-color:#58dbc3}#summary p{margin-top:20px}#summary .row{line-height:
 #caseCoach,#caseTotals{font-size:14px;color:#c1d8e6}#caseCoach{margin:12px 0 0}
 </style>
 <main id="library">
-<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.0</small></header>
+<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.1</small></header>
 <div class="row"><h1>Simulation library</h1><label>Trainee slot <select id="slot"><option>A</option><option>B</option><option>C</option><option>D</option></select></label></div><p>Choose an anatomy drill, keyboard exercise or inspect a recorded trial. All scenarios use synthetic models.</p>
 <div id="guided">
  <div class="row"><div><small>GUIDED CASE　 /　 SYNTHETIC</small><h2 id="caseTitle"></h2></div>
  <label>Model <select id="caseOrgan"><option value="renal">Kidney</option><option value="liver">Liver</option></select></label></div>
+ <div class="row" style="padding:14px 0"><button class="primary" id="continuous">Start continuous procedure</button><button hidden id="resumeOrgan">Resume saved closure</button><span id="repairSummary" aria-live="polite"></span></div>
+ <p>Identify three landmarks, retract and cut nine links, then release the grasper. Suture the same tissue before ending the run.</p>
+ <small>ALTERNATIVE　 /　 TWO EXERCISES WITH A SEPARATE PAD</small>
  <ol id="pathway" aria-live="polite"></ol>
- <div class="row"><div><button class="primary" id="caseStart"></button> <button id="caseExport">Export case JSON</button></div>
+ <div class="row"><div><button id="caseStart"></button> <button id="caseExport">Export case JSON</button></div>
  <span id="caseTotals"></span></div>
  <p id="caseCoach"></p>
 </div>

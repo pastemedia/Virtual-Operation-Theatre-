@@ -17,6 +17,99 @@ function shaftDistance([a,b],[c,d]){
  }
  return Math.min(gap(a,c,d),gap(b,c,d),gap(c,a,b),gap(d,a,b));
 }
+// Use the existing arc/loop solver in coordinates relative to the cut centreline.
+// Half-widths are material memory at the nine links, in synthetic model mm.
+class OrganRepair {
+ constructor(m,Closure){
+  this.m=m;this.needle=new Closure();this.active=false;
+  this.data=m.stats.repair={widths:[],paths:[],loops:0,retries:0,history:[]};
+ }
+ recordCut(){
+  this.data.widths.push(1.4+.06*this.m.pull+.3*this.m.stats.damage);
+ }
+ gap(x){
+  const d=this.data;
+  const u=clamp((x+20)/5,0,d.widths.length-1),i=Math.floor(u);
+  const rest=d.widths[i]+(u-i)*((d.widths[i+1]??d.widths[i])-d.widths[i]);
+  let support=0;
+  for(const {x:anchor} of d.paths)support+=Math.exp(-((x-anchor)**2)/62);
+  return rest*Math.exp(-support*(1.65+.5*d.loops));
+ }
+ snapshot(){
+  const d=this.data;
+  d.gaps=this.m.sites.map(([x])=>2*this.m.gap(x));
+  d.history.push({s:this.m.tick/50,mean:d.gaps.reduce((a,b)=>a+b,0)/9});
+ }
+ // Invert the same material-to-screen mapping as deform() at placement.
+ biteRows(x){
+  return [-1,1].map(side=>{
+   let lo=0,hi=1;
+   const width=this.m.width(x,side),gap=this.m.gap(x);
+   for(let i=0;i<16;i++){
+    const v=(lo+hi)/2;
+    if(width*v+gap*(1-v)**2<6)lo=v;else hi=v;
+   }
+   return hi;
+  });
+ }
+ restore(run){
+  const m=this.m,d=run.anatomy.repair;
+  this.data=d;this.active=true;
+  m.stats=run.anatomy;m.count=9;m.tick=run.steps;m.tips=d.tips.map(p=>p.slice());
+  m.poolSite=d.poolSite;m.peripheral=d.peripheral;
+  m.heldTicks=d.heldTicks;m.stable=d.stable;
+  m.over=Math.round(m.stats.overSeconds*50);
+  this.needle.pass=2*d.paths.length;this.needle.loops=d.loops;
+  m.event('Resume direct closure');
+ }
+ start(){
+  this.active=true;this.m.stats.tool='needle';
+  this.data.heldTicks=this.m.heldTicks;this.data.stable=this.m.stable;
+  this.snapshot();this.m.event('Direct closure');
+ }
+ local([x,y]){return [x,y-this.m.line(x)]}
+ world([x,y,z]){return [x,y+this.m.line(x),z]}
+ begin(p){
+  if(!this.active||this.drawing||this.m.done)return;
+  this.drawing=true;this.m.tips[1]=p.slice();
+  const n=this.needle;
+  this.previousLoops=n.loops;
+  if(n.target)n.beginArc(this.local(p),n.depthTarget);
+  else n.trace(p);
+ }
+ move(p){
+  if(!this.drawing)return;
+  const n=this.needle;
+  this.m.tips[1]=p.slice();
+  if(n.target)n.advanceArc(this.local(p));
+  else if(n.loops===this.previousLoops)n.trace(p);
+ }
+ end(cancel=false){
+  if(!this.drawing)return;
+  this.drawing=false;
+  const n=this.needle,d=this.data;
+  const before=d.paths.length+d.loops;
+  if(n.target){
+   const a=n.path;
+   if(n.finishArc(cancel)){
+    d.paths.push({x:a.x,depth:a.depth,rows:this.biteRows(a.x),points:a.points.map(p=>this.world(p))});
+    this.m.event('Organ stitch '+d.paths.length);
+   }else this.retry();
+  }else{
+   if(cancel&&n.loops>this.previousLoops){n.loops--;n.turns.pop()}
+   n.release();
+   if(n.loops===this.previousLoops)this.retry();
+   else {d.loops=n.loops;this.m.event('Organ loop '+d.loops)}
+  }
+  if(d.paths.length+d.loops>before)this.snapshot();
+  if(n.done){
+   this.m.done=this.m.stats.completed=true;
+   this.m.event('complete');
+  }
+ }
+ retry(){this.data.retries++;this.m.event('Repair retry')}
+}
+
 class Phantom {
  constructor(mode,options={}){
   this.renal=mode==='renal';
@@ -70,9 +163,12 @@ class Phantom {
    clearance:this.recovery||options.leakAt===37,pool:0,evacuated:0,peakPool:0,clears:0,collisions:0,spill:0,
    induced:0,tool:'shears',exchanges:0,wrongTool:0,strokes:this.statsPath,freeMM:0,seals:0,energySeconds:0,removedFaces:0,cuts:0,attempts:0,offTarget:0,blocked:0,grips:0,slips:0,
    assessment:!!this.branch,branchHits:0,trunkHits:0,activeBleed:false,accuracy:null,stablePercent:0,overSeconds:0,bleeds:0,bleedingSeconds:0,lossIndex:0,peakPull:0,controls:0,completed:false,events:[]};
+  if(options.continuous)this.repair=new OrganRepair(this,
+   typeof module==='undefined'?OrganNeedle:require('../skills/model.js').Closure);
   if(this.recheck)Object.assign(this.stats,{depthStops:0,separated:0,peakGap:0});
  }
  equip(tool){
+  if(this.repair?.active)return;
   if(this.done||!['shears','pad','bipolar','suction','probe','clip'].includes(tool))return;
   if(tool==='clip'&&!this.clipLinks.length)return;
   if(this.stats.tool===tool)return;
@@ -448,10 +544,11 @@ class Phantom {
   return true;
  }
  grasp(){
-  if(this.done)return;
+  if(this.done||this.repair?.active)return;
   if(this.held){
    this.held=false;this.event('release');
    if(!this.wound&&!this.clearing&&!this.target){
+    if(this.repair){this.repair.start();return}
     this.done=this.stats.completed=true;this.event('complete');
    }
   }else if(distance(this.tips[0],this.anchor)<=3){
@@ -521,7 +618,7 @@ class Phantom {
  }
  releaseLink(){
    const s=this.stats;
-   this.confirm=0;this.count++;s.cuts=this.count;
+   this.repair?.recordCut();this.confirm=0;this.count++;s.cuts=this.count;
    if(this.exposure&&this.count%3===0)this.aperture=0;
    this.event('cut '+this.count);
    if((s.scenario==='loss'&&!s.leakAt&&!s.clearance&&this.count===3)||this.count===s.leakAt||(!this.recovery&&s.clearance&&[3,7].includes(this.count))){
@@ -718,6 +815,7 @@ class Phantom {
    gap=Math.max(gap,.85*local*this.fibres[this.count]/6);
   }
   if(this.recovery&&this.target)gap=Math.max(gap,this.recoil*clamp(1-Math.abs(x-this.target[0])/4,0,1));
+  if(this.repair&&this.count)return gap*(this.repair.gap(x)+this.pull*.09);
   return gap*(1.6+this.pull*.13);
  }
 }

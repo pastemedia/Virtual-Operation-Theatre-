@@ -3,7 +3,7 @@ import csv, json, math
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results50')
+out = Path('out/results51')
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
         args=['--disable-dev-shm-usage','--enable-unsafe-swiftshader'])

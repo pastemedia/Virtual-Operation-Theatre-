@@ -1,5 +1,7 @@
 function start(mode){
  const m=new Phantom(mode,{...parent.drillOptions,live:!!parent.engineUID}),T=THREE,el=id=>document.getElementById(id);
+ const checkpoint=parent.drillOptions?.checkpoint;
+ if(checkpoint)m.repair.restore(checkpoint);
  window.lab=m;
  el('name').textContent=m.renal?'Kidney · Curved release':'Liver & gallbladder · Linear release';
  el('note').textContent=m.renal?'The curved seam sits below the red branch. Watch the middle bend.':'The green sac represents the gallbladder. Follow the straight seam above the red branch.';
@@ -325,7 +327,7 @@ function start(mode){
   [['gallbladder',0x709653],['smaller liver lobe',0x853541],['larger liver lobe',0x913843]];
  const ray=new T.Raycaster();ray.layers.set(1);
  const guided=!!parent.drillOptions?.caseOrgan;
- const mark=m.stats.landmarks={found:0,attempts:0,hints:0};
+ const mark=m.stats.landmarks??={found:0,attempts:0,hints:0};
  const highlighted=[];
  el('landmarkHint').onclick=()=>{
   if(!inspecting||mark.found>=3||highlighted.length)return;
@@ -643,11 +645,47 @@ function start(mode){
  const pad=oval(0,0,12,1.8,2.5,.78,0xc8dbe1);
  let feedKey='',feedDraws=0,nextRoomFrame=0;
  let lastMesh,shapeKey='',deformations=0,viewKey='',renders=0;
+ const repair=m.repair;
+ let repairKey='',repairPointer=null;
+ const sutures=[];
+ function drawRepair(){
+  if(!repair?.active)return;
+  handle.visible=false;
+  const n=repair.needle,d=repair.data;
+  const id=[n.pass,n.loops,n.tension,m.done].join('/');
+  if(id===repairKey)return;
+  repairKey=id;
+  for(const part of sutures){scene.remove(part);part.geometry.dispose();part.material.dispose()}
+  sutures.length=0;
+  for(const {x,rows} of d.paths){
+   // Bites stay at the same material row on both deforming sheets.
+   const y=m.line(x),g=m.gap(x);
+   const endpoints=[-1,1].map(side=>{
+    const width=m.width(x,side);
+    const hi=rows[side===-1?0:1];
+    return [x,y+side*(width*hi+g*(1-hi)**2),1.3];
+   });
+   sutures.push(tube([endpoints[0],[x+.45,y,2.8-.35*d.loops],endpoints[1]],.23,0x144047));
+   for(const p of endpoints)sutures.push(oval(...p,.45,.45,.4,0x18333f));
+  }
+  if(m.done){
+   sutures.push(tube([[-2,1,2],[0,0,2.5],[1,1,2],[0,2,2],[0,0,2.5],[2,-1,2]],.26,0x134856));
+   return;
+  }
+  const path=Array.from({length:49},(_,i)=>{
+   const t=i*Math.PI/48;
+   return n.target?repair.world([n.target[0]+6*Math.sin(t),6*Math.cos(t),6]):
+    [10*Math.cos(t*2),10*Math.sin(t*2)*n.direction,6];
+  });
+  const start=ring(1.4,amber),end=ring(1.25,mint);
+  start.position.set(...path[0]);end.position.set(...(n.target?path[48]:[18,0,6]));
+  sutures.push(start,end,tube(path,.105,n.tension?mint:amber));
+ }
  function draw(){
   // The section is drawn from the current mesh without a hidden WebGL pass.
   if(inspecting&&el('sectionMode').checked)return;
   // The membrane depends on traction and cut count, independently of scope and tool motion.
-  const key=[m.aperture,m.stats.middleLayers,m.stats.divided,m.probing,m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.count,m.held,...m.tips[0],m.dent,...m.dentSite].join('/');
+  const key=[repair?.data.paths.length,repair?.data.loops,m.aperture,m.stats.middleLayers,m.stats.divided,m.probing,m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.count,m.held,...m.tips[0],m.dent,...m.dentSite].join('/');
   if(m.recheck&&(shapeKey!==key||lastRevision!==m.seam.revision))updateBlocks();
   if(solution?.um!==lastMesh||shapeKey!==key){deform();lastMesh=solution?.um;shapeKey=key;canvas.dataset.deformations=++deformations}
   flex();incise();
@@ -771,6 +809,7 @@ function start(mode){
     j.position.set(0,-2,0).applyQuaternion(j.quaternion).add(joint.position);
    });
   });
+  drawRepair();
   quality.beforeDraw();canvas.dataset.renders=++renders;
   if(inRoom){
    renderRoom??=buildTheatre(T,renderer);
@@ -835,7 +874,7 @@ function start(mode){
   el('haze').textContent='Resistance · Haze '+Math.ceil(m.smoke*100)+'%';
   el('readout').textContent=state+'   ·   Load index '+m.load.toFixed(2)+'   ·   Damage '+(s.damage*100).toFixed(1)+'%';
   if(!live){
-   for(const [id,kind] of Object.entries(actions))el(id).disabled=paused||m.done||!!m.challenge||
+   for(const [id,kind] of Object.entries(actions))el(id).disabled=paused||m.done||repair?.active||!!m.challenge||
     s.actions.length>=50||(kind!=='desaturation'&&!!(m.wound||m.clearing));
    el('eventStatus').textContent=m.challenge?'Active · '+m.challenge.kind:
     s.actions.length+' triggered · '+(paused?'paused':m.done?'finished':'ready');
@@ -845,6 +884,7 @@ function start(mode){
  const keys=new Set();
  function toggle(flag){
   if((failed||inspecting)&&!flag)return;
+  if(flag){repair?.end(true);repairPointer=null}
   dirty=true;m.braced=false;m.cancelSlice();m.cancelGrip();paused=flag;keys.clear();drag=stroke=null;m.opening=0;m.probing=m.flushing=m.rinsing=m.suction=m.pressing=m.energy=false;
   alertDisplay();
   el('pause').textContent=paused?'Resume':'Pause';
@@ -903,6 +943,11 @@ function start(mode){
  canvas.onpointerdown=e=>{
   if(inRoom||paused||m.done||drag||e.button!==0)return;
   const p=point(e);
+  if(repair?.active){
+   if(repairPointer!==null)return;
+   repairPointer=e.pointerId;canvas.setPointerCapture(e.pointerId);
+   repair.begin(p);dirty=true;return;
+  }
   if(distance(p,m.held?m.tips[0]:m.anchor)<3){
    drag={id:e.pointerId,release:m.held,origin:p};
    canvas.setPointerCapture(e.pointerId);
@@ -925,6 +970,10 @@ function start(mode){
  canvas.onpointermove=e=>{
   if(paused||inRoom)return;
   const p=point(e);
+  if(repair?.active){
+   if(e.pointerId===repairPointer){repair.move(p);dirty=true}
+   return;
+  }
   if(stroke){
    m.stroke(stroke,p);stroke=p;
   }else if(drag&&drag.id===e.pointerId){
@@ -933,10 +982,14 @@ function start(mode){
   }else if(m.slicing||m.squeezing||m.probing||m.suction||m.energy||m.pressing)m.move(1,...p);
  };
  canvas.onpointerup=e=>{
+  if(e.pointerId===repairPointer){
+   repair.move(point(e));repair.end();repairPointer=null;dirty=true;
+   return;
+  }
   if(drag?.id===e.pointerId&&drag.release&&m.held)m.grasp();
   drag=stroke=null;m.cancelSlice();m.cancelGrip();m.endProbe();m.suction=m.energy=m.pressing=false;
  };
- canvas.onpointercancel=()=>{drag=stroke=null;m.cancelSlice();m.cancelGrip();m.endProbe();m.suction=m.energy=m.pressing=false};
+ canvas.onpointercancel=e=>{if(e.pointerId===repairPointer){repair.end(true);repairPointer=null;dirty=true}drag=stroke=null;m.cancelSlice();m.cancelGrip();m.endProbe();m.suction=m.energy=m.pressing=false};
  el('pressure').onpointerdown=e=>{
   if(!paused&&m.wound&&m.requireTool('pad')){
    if(!m.move(1,...m.wound))return;
@@ -950,6 +1003,7 @@ function start(mode){
   e.preventDefault();if(e.repeat)return;
   if(e.code==='Space'){toggle(!paused);return}
   if(paused||inRoom)return;
+  if(repair?.active)return;
   if(e.code==='KeyX'){swap();return}
   keys.add(e.code);
   if(e.code==='KeyE')m.grasp();
@@ -1123,6 +1177,16 @@ function start(mode){
   el('poolOuter').textContent=m.peripheral.toFixed(2);
   el('cuts').textContent=m.count+' / 9';
   el('state').textContent=m.wound?'Bleeding':m.stats.bleeds?'Controlled':'Intact';
+  if(repair?.active){
+   const d=repair.data,n=repair.needle;
+   el('tool').disabled=el('swap').disabled=true;
+   el('phase').textContent=m.done?'REPAIR COMPLETE':'DIRECT CLOSURE  /  '+d.paths.length+' of 4 stitches';
+   el('task').textContent=m.done?'Review the repaired seam':n.target?'Follow the amber arc':n.tension?'Pull right to tighten':'Tie loop '+(n.loops+1)+' of 2';
+   el('cue').textContent=m.done?'End & save to review the whole procedure.':n.target?
+    'Drag from amber to mint along the curve in one sweep. Assisted depth '+n.depthTarget+' mm.':
+    'Start at the right ring. Circle '+(n.direction===1?'counterclockwise':'clockwise')+' then drag right to mint without lifting.';
+   el('hint').textContent=paused?'Paused':d.history.at(-1).mean.toFixed(2)+' mm mean gap · '+d.retries+(d.retries===1?' retry':' retries');
+  }
   feedback();section();
   track.forEach((p,i)=>p.classList.toggle('on',i<m.count));
  }
@@ -1157,6 +1221,10 @@ function start(mode){
   el('rate').setAttribute('points',trend.map((row,i)=>[(60-trend.length+i)*2.32,26-24*(row[1]-low)/(high-low)].join(',')).join(' '));
  }
  function capture(){
+  if(repair?.active){
+   const d=repair.data;
+   d.tips=m.tips.map(p=>p.slice());d.peripheral=m.peripheral;d.poolSite=m.poolSite;
+  }
   parent.measure(m.tips.map(([x,y])=>[x,0,-y]),[],false,0,0,m.stats);
  }
  async function update(now){
@@ -1190,7 +1258,7 @@ function start(mode){
   }
   if(m.done&&!finished){alertDisplay();dirty=true;finished=true;parent.document.getElementById('status').textContent='Exercise complete · End & save for your report'}
   // Keep the simulation clock running even when a static view needs no GPU work.
-  const key=[m.seam?.revision,m.aperture,m.stats.middleLayers,m.stats.briefings,m.braced,m.stats.rinsePool,m.stats.sectors,m.rinsing,m.smoke,Math.round(m.leftLoad*100),Math.round(m.rightLoad*100),m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.sliceTicks,m.verify,m.stabilized,m.tick<m.scopeStopUntil,m.stats.clips.length,m.squeezing,m.confirm,m.depthBlocked,...m.tips[0],...m.tips[1],m.held,m.count,m.stats.tool,m.tick-lastCut<9,
+  const key=[repair?.active,repair?.data.paths.length,repair?.data.loops,m.seam?.revision,m.aperture,m.stats.middleLayers,m.stats.briefings,m.braced,m.stats.rinsePool,m.stats.sectors,m.rinsing,m.smoke,Math.round(m.leftLoad*100),Math.round(m.rightLoad*100),m.recoil,m.hold,m.opening,m.stats.surfaceLayers,m.stats.layers,m.sliceTicks,m.verify,m.stabilized,m.tick<m.scopeStopUntil,m.stats.clips.length,m.squeezing,m.confirm,m.depthBlocked,...m.tips[0],...m.tips[1],m.held,m.count,m.stats.tool,m.tick-lastCut<9,
    m.free,m.statsPath.length,m.marks.length,m.stats.controls,m.stats.bleeds,m.volume,Math.round(m.peripheral*100),m.flowRate,m.collision,m.shaftHit,m.dent,m.lateral,m.organShift,m.tick<m.stopUntil,inRoom?Math.floor(m.tick/20):0].join('/');
   // A new physiology observation can update the HTML without rerasterizing
   // unchanged geometry. Resume drawing immediately on a new mesh or action.
@@ -1204,7 +1272,9 @@ function start(mode){
   requestAnimationFrame(update);
  }
  new ResizeObserver(()=>{dirty=true;quality.resize()}).observe(canvas);
- if(guided){
+ if(checkpoint){
+  el('inspect').hidden=el('free').hidden=true;
+ }else if(guided){
   el('pair').hidden=el('exploreTools').hidden=true;
   el('surfaceFile').disabled=true;
   el('scopeHelp').textContent='Pick the requested structure. A highlight counts as help for that target.';

@@ -27,7 +27,7 @@ for module in ('anatomy','skills'):
             if module=='anatomy':
                 # Use the same solid validation and voxelization as the cutting scene.
                 grid=(root.parent/'skills/model.js').read_text(encoding='utf8')
-                script+='\nfunction prepareVolume(surface,fine=false){\n'+grid+'\nreturn new Solid(voxelize(surface,fine)).cells;\n}'
+                script+='\nconst {prepareVolume,OrganNeedle}=(()=>{\n'+grid+'\nreturn {OrganNeedle:Closure,prepareVolume:(surface,fine=false)=>new Solid(voxelize(surface,fine)).cells};\n})();'
         if tag=='VIEW':
             script=(root/'scope.js').read_text(encoding='utf8')+'\n'+script
             if module=='anatomy':

@@ -9,7 +9,7 @@ parser.add_argument('--liver', action='store_true')
 liver=parser.parse_args().liver
 prefix='liver-' if liver else ''
 links=(1,4,7) if liver else (2,5)
-out = Path('out/results50')
+out = Path('out/results51')
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True,
         args=['--disable-dev-shm-usage', '--enable-unsafe-swiftshader'])

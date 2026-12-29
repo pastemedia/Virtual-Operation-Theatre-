@@ -3,7 +3,7 @@ from pathlib import Path
 import json, csv
 from playwright.sync_api import sync_playwright, expect
 
-out=Path('out/results50')
+out=Path('out/results51')
 source=out/'renal-recheck.json'
 session=json.loads(source.read_text())
 events=session['anatomy']['events']

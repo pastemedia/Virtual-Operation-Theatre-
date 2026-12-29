@@ -8,7 +8,7 @@ $html = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Page).Path)
 $temp = [IO.Path]::GetTempFileName()
 $caseNumber=0
 try {
-    foreach ($bad in @($html.Replace('content="5.0.0"','content="3.1.0"'),
+    foreach ($bad in @($html.Replace('content="5.1.0"','content="3.1.0"'),
                        $html.Replace("skills:'","skills:'!"),
                        $html.Replace("anatomy:'","missing:'"),
                        $html.Replace('value="exposure"','value="missing"'),
@@ -16,6 +16,8 @@ try {
                        $html.Replace('id="perfused"','id="absent"'),
                        $html.Replace('id="organLab"','id="absent"'),
                        $html.Replace('id="detail"','id="absent"'),
+                       $html.Replace('id="continuous"','id="absent"'),
+                       $html.Replace('id="resumeOrgan"','id="absent"'),
                        $html.Replace('id="caseStart"','id="absent"'),
                        $html.Substring(0,$html.Length-50))) {
         $caseNumber++

@@ -6,7 +6,7 @@ organ=sys.argv[1] if len(sys.argv)>1 else "renal"
 name="kidney" if organ=="renal" else "liver"
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results50')
+out = Path('out/results51')
 if url:name='live-'+name
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True,

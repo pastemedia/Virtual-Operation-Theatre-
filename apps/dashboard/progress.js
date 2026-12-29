@@ -6,7 +6,7 @@ function recentPair(rows){
   const a=r.anatomy;
   if(!r.ended||!a?.completed||a.imported||a.actions?.length||a.freeMM>0)continue;
   const key=JSON.stringify([r.mode,r.slot||'A',!!a.live,a.scenario,!!a.layered,!!a.manual,
-   a.leakAt,!!a.clearance,!!a.constrained,a.material,!!a.challenge,!!a.proof,!!a.manualDepth,a.plane,!!a.assessment,a.layerMM??1,!!a.organAttempts,a.course||'standard',!!a.balanced,!!a.perfused,a.organ||null,a.needleLevel||0,!!a.arc,!!a.supported,!!a.freePlacement,!!a.dynamic,!!a.running,!!a.precision,!!a.spatial,!!a.mechanical]);
+   a.leakAt,!!a.clearance,!!a.constrained,a.material,!!a.challenge,!!a.proof,!!a.manualDepth,a.plane,!!a.assessment,a.layerMM??1,!!a.organAttempts,a.course||'standard',!!a.balanced,!!a.perfused,a.organ||null,a.needleLevel||0,!!a.arc,!!a.supported,!!a.freePlacement,!!a.dynamic,!!a.running,!!a.precision,!!a.spatial,!!a.mechanical,!!a.repair]);
   if(!groups.has(key))groups.set(key,[]);
   groups.get(key).push(r);
  }
@@ -115,6 +115,10 @@ function coachingEvents(events,seconds){
 }
 if(typeof module!=='undefined')module.exports.coachingEvents=coachingEvents;
 function practiceGoals(a){
+ if(a?.repair)return [
+  ['Unaided identification',a.landmarks?.found===3&&a.landmarks.attempts===3&&!a.landmarks.hints],
+  ['Clean release',a.cuts===9&&!a.offTarget&&!a.bleeds],
+  ['Direct closure without retries',a.completed&&a.repair.paths?.length===4&&a.repair.loops===2&&!a.repair.retries]];
  if(a?.spatial)return [
   ['Four passes and two loops',a.arcs===4&&a.completed&&a.parked],
   ['No height errors or missed grips',!a.heightErrors&&!a.exchangeErrors&&!a.pickupMisses&&a.parked],
@@ -208,3 +212,21 @@ function trainingCase(history,slot,organ,id){
   travel:attempts.reduce((n,r)=>n+r.mm[0]+r.mm[1],0)};
 }
 if(typeof module!=='undefined')module.exports.trainingCase=trainingCase;
+
+// Only committed offline closure boundaries can resume. Live engines have
+// independent state and an unfinished stroke must never become a stitch.
+function repairCheckpoint(r){
+ const a=r?.anatomy,d=a?.repair;
+ if(!r?.ended||!r.continuous||r.mode!==r.caseOrgan||!['renal','liver'].includes(r.mode)||
+    r.hz!==50||!Number.isSafeInteger(r.steps)||r.steps<1||a?.live||a?.activeBleed||
+    a?.completed||a?.landmarks?.found!==3||a?.cuts!==9||a?.tool!=='needle'||!d)return false;
+ const vector=p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=40);
+ return Array.isArray(d.widths)&&d.widths.length===9&&d.widths.every(w=>Number.isFinite(w)&&w>=1&&w<=4)&&
+  Array.isArray(d.paths)&&d.paths.length<=4&&d.paths.every((p,i)=>p?.x===-18+12*i&&
+   p.depth===[2,4,6,3][i]&&vector(p.rows)&&p.rows.every(v=>v>=0&&v<=1))&&
+  (d.loops===0||(d.loops===1&&d.paths.length===4))&&Array.isArray(d.history)&&
+  d.history.length===1+d.paths.length+d.loops&&d.history.every(h=>Number.isFinite(h?.mean))&&
+  Array.isArray(d.tips)&&d.tips.length===2&&d.tips.every(vector)&&
+  (!a.pool||vector(d.poolSite))&&Array.isArray(a.events)&&Array.isArray(a.vitals)&&Array.isArray(a.alarms);
+}
+if(typeof module!=='undefined')module.exports.repairCheckpoint=repairCheckpoint;
