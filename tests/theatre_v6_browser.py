@@ -465,11 +465,11 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/10 Specialties Autonomous before completing Sleeve, Airway, Colon, Neuro & OB/GYN
+                # Open Surgeon Log & Curriculum and verify 5/11 Specialties Autonomous before completing Sleeve, Airway, Colon, Neuro, OB/GYN & Ortho
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
-                assert "50% Autonomous (5/10 Specialties)" in curr_badge_5, f"Unexpected 5/10 curriculum badge: {curr_badge_5}"
+                assert "45% Autonomous (5/11 Specialties)" in curr_badge_5, f"Unexpected 5/11 curriculum badge: {curr_badge_5}"
                 page.wait_for_timeout(120)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
@@ -870,14 +870,85 @@ def main() -> int:
                 page.click("#closeReplayBtn")
                 page.click("#closeDebriefBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (10/10 Specialties) in crisp 5x2 grid!
+                # 16. Procedure #11 -> Orthopedic Trauma: Intramedullary Femoral Shaft Nailing (ORIF w/ Live C-Arm + Anesthesia Drugs)
+                page.select_option("#procedureSelect", "orthopedics")
+                page.select_option("#caseSelect", "midshaft_transverse_femur")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "30_ortho_carm_fluoro_preop.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                # Administer Intra-Operative Anesthesia Resuscitation Drugs (500 mL LR + IV TXA 1g)
+                page.click("#drugBolusBtn")
+                page.click("#drugTxaBtn")
+                anesthesia_txt = page.locator("#anesthesiaStatus").text_content() or ""
+                assert "TXA" in anesthesia_txt, f"Expected TXA status confirmation, got: {anesthesia_txt}"
+
+                # Toggle Live 3D C-Arm X-Ray Fluoroscopy Mode ON & perform reduction + guidewire + reaming + 4 interlocking bolts
+                page.click("#fluoroToggleBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.reductionSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.guidewireSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('suction');
+                      for (const site of sim.anatomy.reamingSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      for (const site of sim.anatomy.interlockSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#fluoroShotBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "31_ortho_live_carm_nail_bolts.png"))
+
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                ortho_score = page.locator("#debriefScore").text_content()
+                ortho_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in ortho_score, f"Unexpected Ortho OSATS score: {ortho_score}"
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (11/11 Specialties) cleanly!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (10/10 Specialties)" in curr_badge, f"Unexpected 10/10 curriculum badge: {curr_badge}"
+                assert "100% Autonomous (11/11 Specialties)" in curr_badge, f"Unexpected 11/11 curriculum badge: {curr_badge}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "29_curriculum_10_specialties.png"))
+                    page.screenshot(path=str(screenshot_dir / "32_curriculum_11_specialties.png"))
                 page.click("#closePortfolioBtn")
 
                 browser.close()
@@ -887,10 +958,11 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.9 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 7.0 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
             f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} + "
-            f"OB/GYN {ob_score} ({ob_tier}) + Attending Benchmark Replay + Curriculum ({curr_badge}), SQLite verified"
+            f"OB/GYN {ob_score} + Ortho {ortho_score} ({ortho_tier}) + Live C-Arm + Anesthesia Drugs + "
+            f"Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

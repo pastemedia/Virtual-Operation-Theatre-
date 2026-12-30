@@ -55,6 +55,14 @@
     placenta_delivered: { label: 'Placenta Delivered', severity: 'info' },
     hysterotomy_stitch_placed: { label: '0-Vicryl Kerr Suture', severity: 'info' },
     uterine_tone_confirmed: { label: 'Oxytocin+TXA Tone Firm', severity: 'good' },
+    reduction_guidewire_confirmed: { label: 'C-Arm Reduction & Wire', severity: 'good' },
+    canal_reamed: { label: 'IM Canal Reamed', severity: 'info' },
+    interlock_bolt_placed: { label: 'IM Interlock Bolt Seated', severity: 'info' },
+    fluoro_shot: { label: 'C-Arm Fluoro Shot', severity: 'info' },
+    fluoro_final_verified: { label: 'Final AP/Lat C-Arm Verified', severity: 'good' },
+    anesthesia_bolus: { label: '500 mL LR Fluid Bolus', severity: 'info' },
+    anesthesia_txa: { label: 'IV TXA 1 g Given', severity: 'good' },
+    anesthesia_pressor: { label: 'Phenylephrine 100 µg', severity: 'info' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -76,6 +84,8 @@
     cortical_plunge: { label: 'Temporal Cortex Drill Plunge', severity: 'critical' },
     bladder_injury: { label: 'Iatrogenic Cystotomy (Bladder)', severity: 'critical' },
     uterine_artery_injury: { label: 'Uterine Artery Pedicle Tear', severity: 'critical' },
+    femoral_vascular_injury: { label: 'Medial Femoral Artery Injury', severity: 'critical' },
+    sciatic_cortex_injury: { label: 'Sciatic Nerve / Cortex Blowout', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -88,6 +98,7 @@
     premature_colectomy_blocked: { label: 'Premature Colectomy Block', severity: 'warn' },
     premature_tackup_blocked: { label: 'Premature Tack-Up Block', severity: 'warn' },
     premature_delivery_blocked: { label: 'Premature Delivery Block', severity: 'warn' },
+    premature_nail_blocked: { label: 'Premature IM Nail Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -105,6 +116,7 @@
     colectomy: [[-3.5, -5.5], [2.5, -3.5], [-1, 3], [-6.5, -0.5], [-3, -1.9], [16.5, -8.5], [17, 1.5], [12.5, 11], [6, -10.5], [1.5, 12.5], [0, 3.5]],
     craniotomy: [[-4.5, 4.5], [0.5, 0.5], [4.5, -3.5], [-1.5, 1.5], [0.5, -0.5], [2.8, 1.8], [-4, -3], [0, 0], [4, 3], [-3.5, -1.5], [-0.5, 2.8], [3.2, -1], [-2, 6.5], [-6.5, -1], [4.5, -5.5]],
     cesarean: [[-5.5, -6.5], [0, -7.2], [5.5, -6.5], [0, -1.8], [-6, -0.5], [6, -0.5], [-4.5, 4], [0, 5.2], [4.5, 4], [-6.5, -0.6], [-2.2, -1.7], [2.2, -1.7], [6.5, -0.6]],
+    orthopedics: [[-4, 0.8], [0, 0], [4.5, -0.6], [-11.5, 0.5], [0, 0], [10.5, 0], [-8.5, 0.2], [0, 0], [8.5, 0], [-10, 1.4], [-7.2, -1], [7.8, 1], [10.4, -1]],
   };
 
   function benchmarkPathMm(procedureType) {
@@ -542,6 +554,48 @@
       ctx.fillText('CECUM', toX(-22), toY(11));
       ctx.fillText('APPENDIX', toX(4), toY(3.5));
       ctx.fillText('URETER', toX(-18), toY(-17));
+    } else if (pType === 'orthopedics') {
+      // AP Right Femur Shaft, Fracture Zone, Medial Femoral NV Bundle & Posterior Sciatic Zone
+      ctx.fillStyle = 'rgba(224,234,244,0.18)';
+      ctx.strokeStyle = 'rgba(224,238,248,0.65)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.roundRect(toX(-16), toY(3.5), toX(15) - toX(-16), toY(-3.5) - toY(3.5), 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Intramedullary canal line
+      ctx.strokeStyle = 'rgba(116,232,214,0.45)';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(toX(-14), toY(0));
+      ctx.lineTo(toX(14), toY(0));
+      ctx.stroke();
+
+      // Medial Femoral Neurovascular Hazard (inferior)
+      ctx.fillStyle = 'rgba(235,58,76,0.2)';
+      ctx.strokeStyle = 'rgba(255,104,120,0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(-11.5), 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Sciatic Nerve / Posterior Cortex Hazard (superior)
+      ctx.fillStyle = 'rgba(255,196,86,0.18)';
+      ctx.strokeStyle = 'rgba(255,204,102,0.8)';
+      ctx.beginPath();
+      ctx.arc(toX(-3.5), toY(11.5), 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(232,244,252,0.72)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('FEMORAL SHAFT / IM NAIL AXIS', toX(-14), toY(5.6));
+      ctx.fillStyle = 'rgba(255,134,148,0.85)';
+      ctx.fillText('MEDIAL FEMORAL NV BUNDLE', toX(-10), toY(-16.5));
+      ctx.fillStyle = 'rgba(255,214,120,0.85)';
+      ctx.fillText('SCIATIC / POST. CORTEX', toX(-12), toY(16.2));
     } else {
       // Cholecystectomy: Gallbladder, Cystic Duct/Artery, CBD danger zone
       ctx.fillStyle = 'rgba(84,158,112,0.18)';

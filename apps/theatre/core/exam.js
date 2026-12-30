@@ -89,6 +89,18 @@
       passingScore: 85,
       author: 'OB/GYN & Maternal-Fetal Medicine',
     },
+    {
+      id: 'osce_ortho_femur',
+      title: 'OSCE Station 8 — Comminuted Femoral Shaft IM Nailing & C-Arm',
+      procedureType: 'orthopedics',
+      caseId: 'comminuted_polytrauma_femur',
+      timeLimitS: 220,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'Orthopedic Trauma Fellowship',
+    },
   ];
 
   const DEFAULT_OSCE_CIRCUITS = [
@@ -221,6 +233,49 @@
         },
       ],
     },
+    {
+      id: 'circuit_polytrauma_ortho',
+      title: 'Polytrauma & Orthopedic Salvage Circuit (3 Stations)',
+      description: 'Multi-system trauma operative circuit: Femoral Vascular Repair → Acute EDH Craniotomy → Femoral Shaft IM Nailing (C-Arm).',
+      stations: [
+        {
+          id: 'poly_st1_vascular',
+          title: 'Station 1/3 — Femoral Arterial Laceration Repair',
+          procedureType: 'vascular',
+          caseId: 'femoral_laceration',
+          timeLimitS: 210,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Polytrauma Board Circuit',
+        },
+        {
+          id: 'poly_st2_neuro',
+          title: 'Station 2/3 — Acute Temporal EDH Burr Hole Craniotomy',
+          procedureType: 'craniotomy',
+          caseId: 'temporal_edh_lucid',
+          timeLimitS: 210,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Polytrauma Board Circuit',
+        },
+        {
+          id: 'poly_st3_ortho',
+          title: 'Station 3/3 — AO 32-A3 Femoral Shaft IM Nailing (C-Arm)',
+          procedureType: 'orthopedics',
+          caseId: 'midshaft_transverse_femur',
+          timeLimitS: 220,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Polytrauma Board Circuit',
+        },
+      ],
+    },
   ];
 
   function normalizeScenario(raw) {
@@ -235,6 +290,7 @@
       'colectomy',
       'craniotomy',
       'cesarean',
+      'orthopedics',
     ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {

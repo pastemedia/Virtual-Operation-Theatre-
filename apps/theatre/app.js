@@ -1,11 +1,10 @@
-// Omega Virtual OT 6.9 — Multi-Specialty Operating Theatre Controller
-// Supports 10 Specialties (30 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
+// Omega Virtual OT 7.0 — Multi-Specialty Operating Theatre Controller
+// Supports 11 Specialties (33 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
 // Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy,
 // Emergency Surgical Cricothyroidotomy (CICO), Laparoscopic Right Hemicolectomy (CME + ICG NIR),
-// Emergency Burr Hole Craniotomy (Acute EDH), and Emergency Cesarean Section & PPH Control
-// with 3D WebGL viewport, camera presets, axial CT/CTA/Head CT/OB Ultrasound, WHO Time-Out,
-// OSATS/GOALS debriefs, Timed OSCE Exam & Multi-Station Board Circuits, SQLite Custom Scenarios,
-// Clinical Reference Modal, Attending Benchmark Kinematic Replay, 10-Specialty Curriculum, and SQLite.
+// Emergency Burr Hole Craniotomy (Acute EDH), Emergency Cesarean Section & PPH Control, and
+// Orthopedic Trauma Intramedullary Femoral Shaft Nailing (ORIF w/ Live C-Arm Fluoroscopy)
+// with Anesthesia Resuscitation Drugs, Attending Benchmark Replay, OSCE Board Circuits & SQLite.
 (function () {
   'use strict';
 
@@ -19,6 +18,7 @@
   const { COLECTOMY_CASES, COLECTOMY_WHO_ITEMS, COLECTOMY_TOOLS, ColectomyCase } = window.OmegaColectomy;
   const { CRANIOTOMY_CASES, CRANIOTOMY_WHO_ITEMS, CRANIOTOMY_TOOLS, CraniotomyCase } = window.OmegaCraniotomy;
   const { CESAREAN_CASES, CESAREAN_WHO_ITEMS, CESAREAN_TOOLS, CesareanCase } = window.OmegaCesarean;
+  const { ORTHO_CASES, ORTHO_WHO_ITEMS, ORTHO_TOOLS, OrthopedicsCase } = window.OmegaOrthopedics;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
@@ -223,6 +223,25 @@
       ],
       create: (caseId) => new CesareanCase(caseId),
     },
+    orthopedics: {
+      title: 'Intramedullary Femoral Shaft Nailing (ORIF)',
+      cases: ORTHO_CASES,
+      whoItems: ORTHO_WHO_ITEMS,
+      tools: ORTHO_TOOLS,
+      ctHeading: 'Pre-Op AP / Lateral Femur C-Arm Fluoroscopy',
+      safetyHeading: 'Anatomic Reduction & Central Guidewire C-Arm View',
+      retractLabel: 'Lock Fracture Table Traction',
+      defaultCase: 'midshaft_transverse_femur',
+      phases: [
+        { id: 'briefing', label: '1. Ortho Time-Out' },
+        { id: 'fracture_reduction', label: '2. Closed Reduce' },
+        { id: 'entry_guidewire', label: '3. Entry & Wire' },
+        { id: 'canal_reaming', label: '4. IM Reaming' },
+        { id: 'nail_interlock', label: '5. Nail & 4 Bolts' },
+        { id: 'fluoro_verify', label: '6. Final C-Arm' },
+      ],
+      create: (caseId) => new OrthopedicsCase(caseId),
+    },
   };
 
   const DEFAULT_SURGEONS = [
@@ -237,6 +256,7 @@
   let activeExam = null;
   let activeCircuit = null; // { circuit, index, results: [] }
   let examCrisisTriggered = false;
+  let anesthesiaState = { bolusCount: 0, txaGiven: false, pressorCount: 0 };
   let activeSurgeonId = 'surg_1';
   let activeProcedure = 'cholecystectomy';
   let sim = PROCEDURES.cholecystectomy.create('standard_cholelithiasis');
@@ -431,7 +451,7 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed || record.metrics.bougieConfirmed || record.metrics.trachealConfirmed || record.metrics.retroperitonealConfirmed || record.metrics.cranialSafetyConfirmed || record.metrics.hysterotomySafeConfirmed),
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed || record.metrics.bougieConfirmed || record.metrics.trachealConfirmed || record.metrics.retroperitonealConfirmed || record.metrics.cranialSafetyConfirmed || record.metrics.hysterotomySafeConfirmed || record.metrics.reductionSafeConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
@@ -565,6 +585,28 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'orthopedics') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Orthopedic Trauma WHO Time-Out', 'Review AP/Lateral Femur C-Arm Fluoroscopy (fracture pattern, shortening, varus angulation, canal diameter) and complete all 5 Orthopedic WHO checks.'];
+        case 'fracture_reduction':
+          return ['Closed Fracture Table Reduction (3 Axes)', 'Lock Fracture Table Traction (WASD+G or Lock Traction button) and align all 3 cyan reduction targets (length, varus/valgus, rotation) using Reduction Clamp [1]. Toggle Live C-Arm X-Ray anytime!'];
+        case 'entry_guidewire':
+          return sim.metrics.guidewireCleared < 3
+            ? ['Trochanteric Entry Portal & Ball-Tip Guidewire', 'Select Entry Awl & Guidewire [2] and pass all 3 amber central-canal stations cleanly across the fracture line. Stay clear of Medial Femoral NV Bundle & Posterior Sciatic Nerve!']
+            : ['Confirm Anatomic Reduction & Guidewire C-Arm View', '0 mm shortening, 0° varus & center-center ball-tip guidewire achieved! Click "Confirm Reduction & Guidewire View" before reaming & nailing.'];
+        case 'canal_reaming':
+          return ['Sequential Flexible Intramedullary Canal Reaming', 'Select Flexible IM Reamer [3] and ream all 3 sky-blue medullary zones (9 → 11 → 12 mm) to prepare the diaphyseal isthmus for the titanium IM nail.'];
+        case 'nail_interlock':
+          return ['Titanium IM Nail Seating & 4 Interlocking Bolts', 'Select IM Nail & Lock Drill [4] and click all 4 cyan proximal & distal interlocking bolt targets (2 proximal + 2 distal freehand perfect-circle screws).'];
+        case 'fluoro_verify':
+          return !sim.fluoroConfirmed
+            ? ['Final AP / Lateral C-Arm Fluoroscopy Verification', '4/4 interlocking bolts seated! Click "Final C-Arm AP/Lat Shot" below the viewport to confirm anatomic length, rotation & bicortical bolt seating.']
+            : ['Femoral Shaft IM Nailing Complete', 'Anatomic reduction, 4/4 interlocking bolts & final C-Arm verification complete! Click "End Operation & OSATS Debrief".'];
+        default:
+          return ['Femoral Shaft IM Nailing Complete', 'Anatomic ORIF fixation verified on AP/Lat C-Arm fluoroscopy with intact neurovascular structures.'];
+      }
+    }
     if (activeProcedure === 'cesarean') {
       switch (sim.phase) {
         case 'briefing':
@@ -807,6 +849,7 @@
     const isCol = activeProcedure === 'colectomy';
     const isCranio = activeProcedure === 'craniotomy';
     const isCesarean = activeProcedure === 'cesarean';
+    const isOrtho = activeProcedure === 'orthopedics';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     const examPrefix = activeCircuit
@@ -822,17 +865,19 @@
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
     $('valRr').textContent = Math.round(sim.vitals.rr);
-    $('valCo2').textContent = isCesarean
-      ? `${Math.round(sim.vitals.etco2)} / FHR ${Math.round(sim.fhrBpm)}`
-      : isCranio
-        ? `${Math.round(sim.vitals.etco2)} / ${Math.round(sim.icpMmHg)} ICP`
-        : isCric
-          ? `${Math.round(sim.vitals.etco2)} / ${sim.ventilationConfirmed ? 'BVM' : 'CICO'}`
-          : isVasc
-            ? `${sim.vitals.etco2} / OPEN`
-            : isThor
-              ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
-              : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
+    $('valCo2').textContent = isOrtho
+      ? `${Math.round(sim.vitals.etco2)} / ${sim.fluoroDoseMgy.toFixed(1)} mGy`
+      : isCesarean
+        ? `${Math.round(sim.vitals.etco2)} / FHR ${Math.round(sim.fhrBpm)}`
+        : isCranio
+          ? `${Math.round(sim.vitals.etco2)} / ${Math.round(sim.icpMmHg)} ICP`
+          : isCric
+            ? `${Math.round(sim.vitals.etco2)} / ${sim.ventilationConfirmed ? 'BVM' : 'CICO'}`
+            : isVasc
+              ? `${sim.vitals.etco2} / OPEN`
+              : isThor
+                ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
+                : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
     $('valEbl').textContent = sim.vitals.eblMl.toFixed(0);
 
     const mins = Math.floor(sim.elapsedSeconds / 60);
@@ -861,7 +906,9 @@
     }
     $('autoRetractBtn').disabled = Boolean(activeExam && !activeExam.autoRetractAllowed);
 
-    if (isCesarean) {
+    if (isOrtho) {
+      $('hudTelemetry').textContent = `${sim.fluoroMode ? 'LIVE C-ARM X-RAY' : 'AP ORTHO VIEW'} · SHORT ${sim.shorteningMm.toFixed(0)}mm · VARUS ${sim.varusDeg.toFixed(0)}° · ${sim.fluoroShots} SHOTS (${sim.fluoroDoseMgy.toFixed(1)} mGy)`;
+    } else if (isCesarean) {
       $('hudTelemetry').textContent = `PFANNENSTIEL · ${sim.neonateDelivered ? `APGAR ${sim.apgar1Min}/${sim.apgar5Min}` : `FHR ${Math.round(sim.fhrBpm)} bpm`} · TONE ${sim.uterineToneLabel.toUpperCase()} · KERR ${sim.metrics.closurePlaced}/4`;
     } else if (isCranio) {
       $('hudTelemetry').textContent = `PTERION · ICP ${sim.icpMmHg.toFixed(1)} mmHg · CPP ${Math.round(sim.vitals.cppMmHg)} mmHg · SHIFT ${sim.midlineShiftMm.toFixed(1)} mm · PUPIL ${sim.pupilMm.toFixed(1)} mm`;
@@ -883,129 +930,141 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isCesarean
+    const items = isOrtho
       ? [
-          ['1. Vesicouterine peritoneal bladder flap reflected inferiorly (3/3)', cvs.calotCleared],
-          ['2. Kerr low-transverse hysterotomy opened safely across LUS (3/3)', cvs.plateCleared],
-          ['3. Urinary bladder dome & bilateral uterine arteries intact', cvs.twoStructuresOnly],
+          ['1. Closed traction reduction achieved across 3 axes (0 mm / 0°)', cvs.calotCleared],
+          ['2. Ball-tip guidewire center-center across fracture (3/3)', cvs.plateCleared],
+          ['3. Medial femoral NV bundle & posterior sciatic cortex intact', cvs.twoStructuresOnly],
         ]
-      : isCranio
+      : isCesarean
         ? [
-            ['1. Pterional burr hole opened (3/3) & EDH clot evacuated (3/3)', cvs.calotCleared],
-            ['2. All 3 lacerated Middle Meningeal Artery branches coagulated', cvs.plateCleared],
-            ['3. Superior Sagittal Sinus & temporal cortex intact', cvs.twoStructuresOnly],
+            ['1. Vesicouterine peritoneal bladder flap reflected inferiorly (3/3)', cvs.calotCleared],
+            ['2. Kerr low-transverse hysterotomy opened safely across LUS (3/3)', cvs.plateCleared],
+            ['3. Urinary bladder dome & bilateral uterine arteries intact', cvs.twoStructuresOnly],
           ]
-        : isCol
+        : isCranio
           ? [
-              ['1. Medial-to-lateral Toldt fascia swept off retroperitoneum (3/3)', cvs.calotCleared],
-              ['2. High ileocolic pedicle ligated w/ 3 Hem-o-lok clips off SMV', cvs.plateCleared],
-              ['3. SMV root, 2nd-portion duodenum & right ureter preserved', cvs.twoStructuresOnly],
+              ['1. Pterional burr hole opened (3/3) & EDH clot evacuated (3/3)', cvs.calotCleared],
+              ['2. All 3 lacerated Middle Meningeal Artery branches coagulated', cvs.plateCleared],
+              ['3. Superior Sagittal Sinus & temporal cortex intact', cvs.twoStructuresOnly],
             ]
-          : isCric
+          : isCol
             ? [
-                ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
-                ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
-                ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
+                ['1. Medial-to-lateral Toldt fascia swept off retroperitoneum (3/3)', cvs.calotCleared],
+                ['2. High ileocolic pedicle ligated w/ 3 Hem-o-lok clips off SMV', cvs.plateCleared],
+                ['3. SMV root, 2nd-portion duodenum & right ureter preserved', cvs.twoStructuresOnly],
               ]
-            : isGast
+            : isCric
               ? [
-                  ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
-                  ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
-                  ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
+                  ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
+                  ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
+                  ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
                 ]
-              : isThor
+              : isGast
                 ? [
-                    ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
-                    ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
-                    ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
+                    ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
+                    ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
+                    ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
                   ]
-                : isHernia
+                : isThor
                   ? [
-                      ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-                      ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-                      ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+                      ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+                      ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+                      ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
                     ]
-                  : isVasc
+                  : isHernia
                     ? [
-                        ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-                        ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-                        ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+                        ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+                        ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+                        ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
                       ]
-                    : isApp
+                    : isVasc
                       ? [
-                          ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-                          ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-                          ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                          ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+                          ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+                          ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
                         ]
-                      : [
-                          ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-                          ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-                          ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-                        ];
+                      : isApp
+                        ? [
+                            ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                            ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                            ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                          ]
+                        : [
+                            ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                            ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                            ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+                          ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isCesarean
-      ? sim.hysterotomySafeConfirmed
-      : isCranio
-        ? sim.cranialSafetyConfirmed
-        : isCol
-          ? sim.retroperitonealConfirmed
-          : isCric
-            ? sim.trachealConfirmed
-            : isGast
-              ? sim.bougieConfirmed
-              : isThor
-                ? sim.pleuralEntryConfirmed
-                : isHernia
-                  ? sim.mpoConfirmed
-                  : isVasc
-                    ? sim.edgesConfirmed
-                    : isApp
-                      ? sim.baseViewConfirmed
-                      : sim.cvsConfirmed;
+    const confirmed = isOrtho
+      ? sim.reductionSafeConfirmed
+      : isCesarean
+        ? sim.hysterotomySafeConfirmed
+        : isCranio
+          ? sim.cranialSafetyConfirmed
+          : isCol
+            ? sim.retroperitonealConfirmed
+            : isCric
+              ? sim.trachealConfirmed
+              : isGast
+                ? sim.bougieConfirmed
+                : isThor
+                  ? sim.pleuralEntryConfirmed
+                  : isHernia
+                    ? sim.mpoConfirmed
+                    : isVasc
+                      ? sim.edgesConfirmed
+                      : isApp
+                        ? sim.baseViewConfirmed
+                        : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isCesarean
+    cvsBtn.textContent = isOrtho
       ? confirmed
-        ? 'Safe Hysterotomy & Bladder View Confirmed ✓'
-        : 'Confirm Safe Hysterotomy View'
-      : isCranio
+        ? 'C-Arm Reduction & Guidewire Confirmed ✓'
+        : 'Confirm Reduction & Guidewire View'
+      : isCesarean
         ? confirmed
-          ? 'Cranial Hemostasis Safety View Confirmed ✓'
-          : 'Confirm Cranial Safety View'
-        : isCol
+          ? 'Safe Hysterotomy & Bladder View Confirmed ✓'
+          : 'Confirm Safe Hysterotomy View'
+        : isCranio
           ? confirmed
-            ? 'Retroperitoneal Safety View Confirmed ✓'
-            : 'Confirm Retroperitoneal View'
-          : isCric
+            ? 'Cranial Hemostasis Safety View Confirmed ✓'
+            : 'Confirm Cranial Safety View'
+          : isCol
             ? confirmed
-              ? 'Tracheal Bougie Confirmed ✓'
-              : 'Confirm Tracheal Entry'
-            : isGast
+              ? 'Retroperitoneal Safety View Confirmed ✓'
+              : 'Confirm Retroperitoneal View'
+            : isCric
               ? confirmed
-                ? 'Bougie Calibration Confirmed ✓'
-                : 'Confirm Bougie Calibration'
-              : isThor
+                ? 'Tracheal Bougie Confirmed ✓'
+                : 'Confirm Tracheal Entry'
+              : isGast
                 ? confirmed
-                  ? 'Pleural Entry Confirmed ✓'
-                  : 'Confirm Pleural Entry'
-                : isHernia
+                  ? 'Bougie Calibration Confirmed ✓'
+                  : 'Confirm Bougie Calibration'
+                : isThor
                   ? confirmed
-                    ? 'CV-MPO Confirmed ✓'
-                    : 'Confirm CV-MPO'
-                  : isVasc
+                    ? 'Pleural Entry Confirmed ✓'
+                    : 'Confirm Pleural Entry'
+                  : isHernia
                     ? confirmed
-                      ? 'Intimal Prep Confirmed ✓'
-                      : 'Confirm Intimal Edge Prep'
-                    : isApp
+                      ? 'CV-MPO Confirmed ✓'
+                      : 'Confirm CV-MPO'
+                    : isVasc
                       ? confirmed
-                        ? 'Cecal Base View Confirmed ✓'
-                        : 'Confirm Cecal Base View'
-                      : confirmed
-                        ? 'Critical View of Safety Confirmed ✓'
-                        : 'Confirm Critical View of Safety';
+                        ? 'Intimal Prep Confirmed ✓'
+                        : 'Confirm Intimal Edge Prep'
+                      : isApp
+                        ? confirmed
+                          ? 'Cecal Base View Confirmed ✓'
+                          : 'Confirm Cecal Base View'
+                        : confirmed
+                          ? 'Critical View of Safety Confirmed ✓'
+                          : 'Confirm Critical View of Safety';
 
     $('bagSpecimenBtn').hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
     $('deployMeshBtn').hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
@@ -1019,9 +1078,27 @@
     $('verifyDecompressionBtn').hidden = !(isCranio && sim.phase === 'tackup_closure' && sim.metrics.tackupsPlaced >= sim.metrics.tackupsTotal && !sim.decompressionVerified);
     $('deliverNeonateBtn').hidden = !(isCesarean && sim.phase === 'delivery_cord' && !sim.neonateDelivered);
     $('confirmToneBtn').hidden = !(isCesarean && sim.phase === 'pph_uterotonic' && !sim.uterineToneFirm);
+    $('fluoroToggleBtn').hidden = !(isOrtho && sim.phase !== 'briefing');
+    if (isOrtho) {
+      $('fluoroToggleBtn').textContent = `C-Arm X-Ray: ${sim.fluoroMode ? 'ON' : 'OFF'}`;
+      $('fluoroToggleBtn').classList.toggle('active-pill', !!sim.fluoroMode);
+    }
+    $('fluoroShotBtn').hidden = !(isOrtho && sim.phase === 'fluoro_verify' && !sim.fluoroConfirmed);
+    if ($('drugTxaBtn')) $('drugTxaBtn').disabled = anesthesiaState.txaGiven || sim.phase === 'briefing';
+    if ($('drugBolusBtn')) $('drugBolusBtn').disabled = sim.phase === 'briefing';
+    if ($('drugPressorBtn')) $('drugPressorBtn').disabled = sim.phase === 'briefing';
 
     const m = sim.metrics;
-    if (isCesarean) {
+    if (isOrtho) {
+      $('opMetrics').innerHTML = `
+        <span>Reduction / Wire</span><b>${m.reductionCleared}/3 · ${m.guidewireCleared}/3</b>
+        <span>Shortening / Varus</span><b style="color:${sim.shorteningMm <= 1 ? '#65f0d8' : '#ffbe5c'}">${sim.shorteningMm.toFixed(0)} mm · ${sim.varusDeg.toFixed(0)}°</b>
+        <span>IM Canal Reaming</span><b>${m.reamingCleared} / ${m.reamingTotal} (12 mm)</b>
+        <span>Interlocking Bolts</span><b>${m.interlocksPlaced} / ${m.interlocksTotal}</b>
+        <span>C-Arm ALARA Dose</span><b style="color:${m.fluoroConfirmed ? '#65f0d8' : '#9ad8ff'}">${m.fluoroShots} shots · ${m.fluoroDoseMgy.toFixed(1)} mGy</b>
+        <span>Femoral NV / Sciatic</span><b style="color:${m.femoralVascularInjury || m.sciaticCortexInjury ? '#ff6a78' : '#65f0d8'}">${m.femoralVascularInjury ? 'FEMORAL NV INJURY!' : m.sciaticCortexInjury ? 'SCIATIC/CORTEX!' : 'Protected ✓'}</b>
+      `;
+    } else if (isCesarean) {
       $('opMetrics').innerHTML = `
         <span>Bladder Flap / Kerr</span><b>${m.flapCleared}/3 · ${m.hysterotomyCleared}/3</b>
         <span>Neonate / APGAR</span><b style="color:${m.neonateDelivered ? '#65f0d8' : '#ffbe5c'}">${m.neonateDelivered ? `Delivered @ ${m.deliveryTimeS}s (${sim.apgar1Min}/${sim.apgar5Min}) ✓` : `FHR ${Math.round(sim.fhrBpm)} bpm`}</b>
@@ -1320,14 +1397,21 @@
                             `  Placenta & 0-Vicryl:     ${f.placentaAndHysterotomyClosure}`,
                             `  Uterine Tone / Safety:   ${f.uterineToneAndUterotonics} · Bladder ${f.bladderInjury ? 'INJURY!' : 'Intact ✓'} · Arteries ${f.uterineArteryInjury ? 'INJURY!' : 'Intact ✓'}`,
                           ]
-                        : [
-                            `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                            `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                            `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-                          ];
+                        : pType === 'orthopedics'
+                          ? [
+                              `  Reduction & Guidewire:   ${f.reductionAndGuidewire}`,
+                              `  Reaming & Interlocks:    ${f.canalReamingAndInterlocks}`,
+                              `  C-Arm Fluoroscopy ALARA: ${f.cArmFluoroscopyAlara}`,
+                              `  Femoral NV / Sciatic:    Femoral NV ${f.femoralVascularInjury ? 'INJURY!' : 'Intact ✓'} · Sciatic ${f.sciaticCortexInjury ? 'INJURY!' : 'Intact ✓'}`,
+                            ]
+                          : [
+                              `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                              `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                              `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                            ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.9 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 7.0 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1584,6 +1668,59 @@
     renderPortfolioTable();
   }
 
+  function administerAnesthesiaDrug(drugId) {
+    if (!sim || sim.phase === 'briefing' || sim.completed) return false;
+    if (drugId === 'bolus') {
+      anesthesiaState.bolusCount++;
+      sim.vitals.sys = Math.min(148, Math.round((sim.vitals.sys || 115) + 10));
+      sim.vitals.dia = Math.min(92, Math.round((sim.vitals.dia || 70) + 5));
+      sim.vitals.map = Math.round((sim.vitals.sys + 2 * sim.vitals.dia) / 3);
+      sim.vitals.hr = Math.max(58, Math.round((sim.vitals.hr || 80) - 4));
+      if (typeof sim.logEvent === 'function') {
+        sim.logEvent('anesthesia_bolus', `Anesthesia administered 500 mL LR crystalloid bolus (#${anesthesiaState.bolusCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}`);
+      }
+      if ($('anesthesiaStatus')) {
+        $('anesthesiaStatus').textContent = `500 mL LR bolus #${anesthesiaState.bolusCount} infused · MAP ${sim.vitals.map} mmHg`;
+      }
+      showAlarm({ level: 'ok', text: `Anesthesia: 500 mL LR fluid bolus given (#${anesthesiaState.bolusCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}` });
+      updateHud();
+      return true;
+    }
+    if (drugId === 'txa') {
+      if (anesthesiaState.txaGiven) return false;
+      anesthesiaState.txaGiven = true;
+      if (sim.bleed && !sim.bleed.controlled && Number.isFinite(sim.bleed.rateMlPerSec)) {
+        sim.bleed.rateMlPerSec = Number((sim.bleed.rateMlPerSec * 0.65).toFixed(2));
+      }
+      if (typeof sim.logEvent === 'function') {
+        sim.logEvent('anesthesia_txa', 'Anesthesia administered IV Tranexamic Acid (TXA) 1 g — antifibrinolytic hemorrhage reduction (-35%)');
+      }
+      if ($('anesthesiaStatus')) {
+        $('anesthesiaStatus').textContent = 'IV TXA 1 g infused ✓ · Antifibrinolytic hemostasis active (-35% bleed rate)';
+      }
+      showAlarm({ level: 'ok', text: 'Anesthesia: IV Tranexamic Acid (TXA) 1 g infused — bleeding rate reduced 35%!' });
+      updateHud();
+      return true;
+    }
+    if (drugId === 'pressor') {
+      anesthesiaState.pressorCount++;
+      sim.vitals.sys = Math.min(156, Math.round((sim.vitals.sys || 110) + 14));
+      sim.vitals.dia = Math.min(96, Math.round((sim.vitals.dia || 68) + 8));
+      sim.vitals.map = Math.round((sim.vitals.sys + 2 * sim.vitals.dia) / 3);
+      sim.vitals.hr = Math.max(54, Math.round((sim.vitals.hr || 82) - 5));
+      if (typeof sim.logEvent === 'function') {
+        sim.logEvent('anesthesia_pressor', `Anesthesia administered Phenylephrine 100 µg IV bolus (#${anesthesiaState.pressorCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}`);
+      }
+      if ($('anesthesiaStatus')) {
+        $('anesthesiaStatus').textContent = `Phenylephrine 100 µg #${anesthesiaState.pressorCount} given · BP ${sim.vitals.sys}/${sim.vitals.dia}`;
+      }
+      showAlarm({ level: 'ok', text: `Anesthesia: Phenylephrine 100 µg IV given — BP ${sim.vitals.sys}/${sim.vitals.dia} (MAP ${sim.vitals.map})` });
+      updateHud();
+      return true;
+    }
+    return false;
+  }
+
   function startNewCase(caseId, procedureId) {
     if (procedureId && PROCEDURES[procedureId]) {
       activeProcedure = procedureId;
@@ -1592,6 +1729,10 @@
     const meta = procMeta();
     const targetCase = caseId && meta.cases[caseId] ? caseId : meta.defaultCase;
     sim = meta.create(targetCase);
+    anesthesiaState = { bolusCount: 0, txaGiven: false, pressorCount: 0 };
+    if ($('anesthesiaStatus')) {
+      $('anesthesiaStatus').textContent = 'Anesthesia standby · Crystalloid, TXA & vasoactive rescue ready';
+    }
     lastDebriefRecord = null;
     lastSavedCaseId = null;
     audio.setCautery(false);
@@ -1799,6 +1940,22 @@
         updateHud();
       }
     });
+    $('fluoroToggleBtn').addEventListener('click', () => {
+      if (typeof sim.toggleFluoroOverlay === 'function') {
+        sim.toggleFluoroOverlay();
+        audio.playClip();
+        updateHud();
+      }
+    });
+    $('fluoroShotBtn').addEventListener('click', () => {
+      if (typeof sim.takeFluoroShot === 'function' && sim.takeFluoroShot()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
+    $('drugBolusBtn').addEventListener('click', () => administerAnesthesiaDrug('bolus'));
+    $('drugTxaBtn').addEventListener('click', () => administerAnesthesiaDrug('txa'));
+    $('drugPressorBtn').addEventListener('click', () => administerAnesthesiaDrug('pressor'));
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1829,7 +1986,7 @@
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
           sim.setJawAngle(0);
-        } else if (activeProcedure === 'cesarean') {
+        } else if (activeProcedure === 'cesarean' || activeProcedure === 'orthopedics') {
           sim.selectTool('suction');
           sim.setJawAngle(0);
         } else if (activeProcedure === 'colectomy' || activeProcedure === 'craniotomy') {
@@ -2191,6 +2348,17 @@
         'Bilateral uterine arteries & lateral venous plexuses (x ≤ -9.0 or x ≥ +9.0 mm) — avoid lateral extension of the low-transverse hysterotomy.',
       ],
     },
+    orthopedics: {
+      landmarks: [
+        'Lock fracture-table axial traction & reduce all 3 alignment axes (length, varus/valgus, rotation) using Reduction Clamp [1] while monitoring Live C-Arm X-Ray.',
+        'Open trochanteric portal & pass central ball-tip guidewire [2] across reduced fracture (3/3), confirm Reduction & Guidewire View on C-Arm, then sequentially ream IM canal (9→12 mm) [3].',
+        'Seat locked Titanium IM Nail & place 2 proximal + 2 distal interlocking bolts [4], then acquire Final AP/Lateral C-Arm verification (keeping ALARA dose < 18 mGy).',
+      ],
+      hazards: [
+        'Medial femoral artery / neurovascular bundle (inferior thigh margin) — errant medial drill/wire plunge causes severe hemorrhage (pack with [6] & give IV TXA 1 g).',
+        'Posterior femoral cortex blowout & sciatic nerve (superior-posterior zone) — maintain central AP/Lateral C-Arm trajectory.',
+      ],
+    },
   };
 
   function openReferenceModal() {
@@ -2302,7 +2470,7 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
+      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
     }
 
@@ -2335,6 +2503,7 @@
     launchOsceCircuit,
     importCaseJsonObject,
     exitOsceExam,
+    administerAnesthesiaDrug,
     updateHud,
   };
 

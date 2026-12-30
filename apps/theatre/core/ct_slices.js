@@ -1421,6 +1421,153 @@
     ctx.restore();
   }
 
+  function drawFemurFluoroscopySlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'midshaft_transverse_femur';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#03060a';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.53;
+    const r = Math.min(w, h) * 0.43;
+    const isLateral = z >= 12;
+    const isSubtroch = caseId === 'subtrochanteric_proximal_femur';
+    const isComminuted = caseId === 'comminuted_polytrauma_femur';
+
+    ctx.save();
+    // Circular C-Arm Image Intensifier Field-of-View
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#0e161f';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+
+    // Soft-tissue thigh envelope
+    ctx.fillStyle = shade(48);
+    ctx.fillRect(cx - r, cy - 52, r * 2, 104);
+
+    // Proximal Femur Fragment (Left -> Fracture line)
+    const fxX = isSubtroch ? cx - 34 : cx - 4;
+    const varusOffset = isSubtroch ? -14 : -9;
+
+    // Femoral Head, Neck & Greater Trochanter on Left
+    ctx.fillStyle = shade(225);
+    ctx.beginPath();
+    ctx.arc(cx - r + 24, cy - 22, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(235);
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - r + 26, cy - 20);
+    ctx.lineTo(cx - r + 52, cy - 4);
+    ctx.stroke();
+
+    // Proximal cortical shaft (bright white bone cortices + darker medullary canal)
+    ctx.fillStyle = shade(232);
+    ctx.fillRect(cx - r + 42, cy - 16 + varusOffset * 0.35, fxX - (cx - r + 42), 26);
+    ctx.fillStyle = shade(105);
+    ctx.fillRect(cx - r + 48, cy - 9 + varusOffset * 0.35, fxX - (cx - r + 48), 12);
+
+    // Distal Femoral Shaft Fragment (displaced inferiorly/varus & shortened pre-op)
+    const distStart = fxX + 8;
+    const distY = cy - 16 - varusOffset * 0.65;
+    ctx.fillStyle = shade(232);
+    ctx.fillRect(distStart, distY, cx + r - 18 - distStart, 26);
+    ctx.fillStyle = shade(105);
+    ctx.fillRect(distStart, distY + 7, cx + r - 24 - distStart, 12);
+
+    // Butterfly comminuted fragment in Winquist III case
+    if (isComminuted) {
+      ctx.fillStyle = shade(218);
+      ctx.beginPath();
+      ctx.moveTo(fxX - 8, cy + 12);
+      ctx.lineTo(fxX + 18, cy + 20);
+      ctx.lineTo(fxX + 10, cy + 32);
+      ctx.lineTo(fxX - 12, cy + 24);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Radiolucent fracture gap line (jagged dark cortical break)
+    ctx.strokeStyle = '#ff6d7a';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(fxX + 2, cy - 28);
+    ctx.lineTo(fxX + 6, cy + 34);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Planned ideal intramedullary nail axis (subtle mint centerline)
+    ctx.strokeStyle = 'rgba(96,242,214,0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(cx - r + 44, cy - 3);
+    ctx.lineTo(cx + r - 16, cy - 3);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // C-Arm Crosshair Reticle
+    ctx.strokeStyle = 'rgba(130,210,245,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    ctx.restore(); // end C-Arm circular clip
+
+    // C-Arm collimator ring
+    ctx.strokeStyle = 'rgba(115,228,208,0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx - r + 48, cy - 16, 8, 38, 'Trochanteric Entry', '#60f2d6', false);
+      annotate(fxX + 4, cy - 12, w - 8, 40, isComminuted ? 'Winquist III Fracture' : isSubtroch ? 'Subtrochanteric Fx' : 'AO 32-A3 Fracture', '#ff7b89', true);
+      annotate(cx - 8, cy + 36, 8, h - 24, 'Medial Femoral NV Zone', '#ffd17a', false);
+      annotate(cx + 42, distY + 13, w - 8, h - 24, 'IM Canal (12 mm)', '#8eb6d8', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`C-ARM FLUOROSCOPY · ${isLateral ? 'LATERAL' : 'AP VIEW'} · FRAME ${String(z + 1).padStart(2, '0')}/24`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -1450,6 +1597,9 @@
     if (options.procedureType === 'cesarean') {
       return drawCesareanUltrasoundSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'orthopedics') {
+      return drawFemurFluoroscopySlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -1465,6 +1615,7 @@
     drawColectomyCTSlice,
     drawCraniotomyCTSlice,
     drawCesareanUltrasoundSlice,
+    drawFemurFluoroscopySlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

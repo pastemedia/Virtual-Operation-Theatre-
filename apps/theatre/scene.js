@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -310,6 +310,8 @@
         this._renderCraniotomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'cesarean') {
         this._renderCesareanField(sim, pulsePhase);
+      } else if (sim.procedureType === 'orthopedics') {
+        this._renderOrthopedicsField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -318,7 +320,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -353,7 +355,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean'].includes(sim.procedureType)) {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -361,6 +363,197 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderOrthopedicsField(sim, pulsePhase) {
+      const T = this.T;
+      const fluoro = !!sim.fluoroMode;
+      const redFrac = sim.anatomy.reductionSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.reductionSites.length);
+      const gwFrac = sim.anatomy.guidewireSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.guidewireSites.length);
+      const reamFrac = sim.anatomy.reamingSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.reamingSites.length);
+      const disp = 1 - redFrac; // 1 = shortened/varus displaced; 0 = anatomically reduced
+
+      // 1. Sterile Orthopedic Thigh Drape (or Dark C-Arm Image Intensifier X-Ray Backdrop!)
+      const drape = new T.Mesh(
+        new T.PlaneGeometry(78, 56),
+        new T.MeshStandardMaterial({ color: fluoro ? 0x050a10 : 0x102e42, roughness: 0.82 })
+      );
+      drape.position.set(0, 0, -5.0);
+      this.dynamicGroup.add(drape);
+
+      // Soft-tissue thigh envelope (semi-translucent radiograph shadow in C-Arm mode)
+      const thighGeo = new T.CapsuleGeometry(13.5, 42, 12, 24);
+      const thigh = new T.Mesh(
+        thighGeo,
+        new T.MeshStandardMaterial({
+          color: fluoro ? 0x1c2c3c : 0x994a48,
+          roughness: fluoro ? 0.9 : 0.56,
+          transparent: true,
+          opacity: fluoro ? 0.28 : 0.62,
+          depthWrite: false,
+        })
+      );
+      thigh.rotation.z = Math.PI / 2;
+      thigh.position.set(0, 0, -3.6);
+      thigh.renderOrder = 1;
+      this.dynamicGroup.add(thigh);
+
+      // C-Arm Circular Collimator Ring when Live Fluoroscopy is active
+      if (fluoro) {
+        this.guidesGroup.add(this._makeRing(0, 0, 2.8, 20.6, 21.3, 0x62f2d8, 0.72));
+      }
+
+      // 2. Proximal Femur Fragment (Femoral Head, Neck, Greater Trochanter & Proximal Shaft)
+      const boneColor = fluoro ? 0xd8ebff : 0xe9e1ce;
+      const boneMat = new T.MeshStandardMaterial({
+        color: boneColor,
+        roughness: fluoro ? 0.24 : 0.44,
+        emissive: fluoro ? 0x456b8a : 0x000000,
+        emissiveIntensity: fluoro ? 0.65 : 0,
+        transparent: fluoro,
+        opacity: fluoro ? 0.42 : 1.0,
+        depthWrite: !fluoro,
+      });
+
+      const proxShiftY = disp * 1.6;
+      const proxTilt = disp * 0.14;
+      const proxGroup = new T.Group();
+      proxGroup.position.set(-8.5 + disp * 0.8, proxShiftY, -0.8);
+      proxGroup.rotation.z = proxTilt;
+
+      const head = new T.Mesh(new T.SphereGeometry(3.5, 22, 18), boneMat);
+      head.position.set(-10.2, 4.8, 0);
+      head.renderOrder = 2;
+      const neck = this._makeTube([[-9.8, 4.4, 0], [-5.2, 1.4, 0]], 2.1, boneColor, {
+        roughness: 0.4,
+        transparent: fluoro,
+        opacity: fluoro ? 0.42 : 1.0,
+        depthWrite: !fluoro,
+      });
+      neck.renderOrder = 2;
+      const trochanter = new T.Mesh(new T.SphereGeometry(3.2, 18, 14), boneMat);
+      trochanter.scale.set(1.15, 0.95, 0.9);
+      trochanter.position.set(-4.8, 0.8, 0);
+      trochanter.renderOrder = 2;
+      const proxShaft = new T.Mesh(new T.CylinderGeometry(2.55, 2.45, 13.5, 20), boneMat);
+      proxShaft.rotation.z = Math.PI / 2;
+      proxShaft.position.set(1.8, 0, 0);
+      proxShaft.renderOrder = 2;
+      proxGroup.add(head, neck, trochanter, proxShaft);
+      this.dynamicGroup.add(proxGroup);
+
+      // 3. Distal Femur Fragment (Distal Diaphysis + Femoral Condyles — slides into anatomic alignment as reduced!)
+      const distGroup = new T.Group();
+      distGroup.position.set(8.5 - disp * 1.4, -disp * 2.2, -0.8);
+      distGroup.rotation.z = -disp * 0.16;
+
+      const distShaft = new T.Mesh(new T.CylinderGeometry(2.45, 2.65, 14.5, 20), boneMat);
+      distShaft.rotation.z = Math.PI / 2;
+      distShaft.position.set(-1.6, 0, 0);
+      distShaft.renderOrder = 2;
+      const condyleUp = new T.Mesh(new T.SphereGeometry(3.2, 18, 14), boneMat);
+      condyleUp.position.set(6.2, 1.6, 0);
+      condyleUp.renderOrder = 2;
+      const condyleDn = new T.Mesh(new T.SphereGeometry(3.2, 18, 14), boneMat);
+      condyleDn.position.set(6.2, -1.6, 0);
+      condyleDn.renderOrder = 2;
+      distGroup.add(distShaft, condyleUp, condyleDn);
+      this.dynamicGroup.add(distGroup);
+
+      // Fracture Gap Hematoma (shrinks to thin cortical line once reduced!)
+      if (disp > 0.08) {
+        const gap = new T.Mesh(
+          new T.BoxGeometry(1.4 * disp + 0.35, 6.2, 3.2),
+          new T.MeshStandardMaterial({ color: fluoro ? 0x09131c : 0x5c0c18, roughness: 0.4, transparent: true, opacity: 0.85 })
+        );
+        gap.position.set(0, 0, -0.4);
+        this.dynamicGroup.add(gap);
+      }
+
+      // 4. Medial Femoral Neurovascular Bundle (Inferior Red/Yellow Danger Zone) & Posterior Sciatic Nerve (Superior)
+      const nv = sim.anatomy.femoralVascularCenter;
+      const sc = sim.anatomy.sciaticNerveCenter;
+      this.dynamicGroup.add(
+        this._makeTube([[-22, nv[1], -1.6], [nv[0], nv[1], -1.2], [22, nv[1], -1.6]], 1.2 + 0.14 * pulsePhase, sim.femoralVascularInjury ? 0xff1c36 : fluoro ? 0x623a44 : 0xd22238, { roughness: 0.24 }),
+        this._makeTube([[-22, sc[1], -1.8], [sc[0], sc[1], -1.4], [18, sc[1] + 0.8, -1.8]], 1.0, sim.sciaticCortexInjury ? 0xff2842 : fluoro ? 0x5e5a40 : 0xead488, { roughness: 0.35 })
+      );
+      if (this.showGuides || sim.femoralVascularInjury) {
+        this.guidesGroup.add(this._makeRing(nv[0], nv[1], 1.8, sim.config.vascularDangerRadius - 0.5, sim.config.vascularDangerRadius, 0xff3b52, sim.femoralVascularInjury ? 0.92 : 0.45));
+      }
+      if (this.showGuides || sim.sciaticCortexInjury) {
+        this.guidesGroup.add(this._makeRing(sc[0], sc[1], 1.8, sim.config.sciaticDangerRadius - 0.5, sim.config.sciaticDangerRadius, 0xffbe55, sim.sciaticCortexInjury ? 0.92 : 0.45));
+      }
+
+      // 5. Ball-Tip Intramedullary Guidewire (advances along central canal in Phase 3)
+      if (gwFrac > 0.05 && sim.phase !== 'nail_interlock' && sim.phase !== 'fluoro_verify' && sim.phase !== 'complete') {
+        const endX = -12.5 + gwFrac * 24.5;
+        this.dynamicGroup.add(
+          this._makeTube([[-14.5, 0.4, 0.6], [endX, 0.0, 0.6]], 0.35, 0x76f5de, { metalness: 0.9, roughness: 0.14, emissive: fluoro ? 0x3ef0d0 : 0x104a40 })
+        );
+        const ball = new T.Mesh(
+          new T.SphereGeometry(0.65, 14, 12),
+          new T.MeshStandardMaterial({ color: 0xaafcf0, metalness: 0.9, roughness: 0.12 })
+        );
+        ball.position.set(endX, 0.0, 0.6);
+        this.dynamicGroup.add(ball);
+      }
+
+      // 6. Titanium Intramedullary Nail (appears once reaming completes / during interlocking & final C-Arm!)
+      if (reamFrac >= 0.99 || sim.phase === 'nail_interlock' || sim.phase === 'fluoro_verify' || sim.phase === 'complete') {
+        const nail = new T.Mesh(
+          new T.CylinderGeometry(1.15, 1.05, 25.0, 20),
+          new T.MeshStandardMaterial({
+            color: fluoro ? 0xffffff : 0xbdd4e8,
+            metalness: fluoro ? 0.3 : 0.88,
+            roughness: 0.16,
+            emissive: fluoro ? 0x8ad6ff : 0x142838,
+            emissiveIntensity: fluoro ? 0.75 : 0.25,
+          })
+        );
+        nail.rotation.z = Math.PI / 2;
+        nail.position.set(-0.6, 0.0, 0.65);
+        this.dynamicGroup.add(nail);
+      }
+
+      // 7. Phase Guide Targets (Reduction, Guidewire, Reaming, 4 Interlocking Bolts)
+      if (this.showGuides && sim.phase === 'fracture_reduction') {
+        for (const s of sim.anatomy.reductionSites) {
+          if (!s.cleared) this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.5, 2.0, 2.6, 0x62f2d8, 0.9));
+        }
+      }
+      if (this.showGuides && sim.phase === 'entry_guidewire') {
+        for (const s of sim.anatomy.guidewireSites) {
+          if (!s.cleared) this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.5, 1.9, 2.5, 0xffbe55, 0.92));
+        }
+      }
+      if (this.showGuides && sim.phase === 'canal_reaming') {
+        for (const s of sim.anatomy.reamingSites) {
+          if (!s.cleared) this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.5, 2.0, 2.6, 0x57c8ff, 0.92));
+        }
+      }
+      for (const bolt of sim.anatomy.interlockSites) {
+        if (bolt.placed) {
+          const screw = new T.Mesh(
+            new T.CylinderGeometry(0.45, 0.45, 4.4, 14),
+            new T.MeshStandardMaterial({
+              color: fluoro ? 0xffffff : 0x72f0dc,
+              metalness: 0.85,
+              roughness: 0.16,
+              emissive: fluoro ? 0x65f2d6 : 0x0b3a34,
+              emissiveIntensity: fluoro ? 0.8 : 0.35,
+            })
+          );
+          screw.position.set(bolt.pos[0], bolt.pos[1], 1.35);
+          this.dynamicGroup.add(screw);
+        } else if (this.showGuides && sim.phase === 'nail_interlock') {
+          this.guidesGroup.add(this._makeRing(bolt.pos[0], bolt.pos[1], 2.6, 1.5, 2.1, 0x62f2d8, 0.95));
+        }
+      }
+
+      if (this.showGuides && !sim.tractionOptimal && (sim.phase === 'fracture_reduction' || sim.phase === 'entry_guidewire')) {
+        const rg = sim.retractGoal;
+        this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.6, 2.8, 3.4, 0x58c7ff, 0.85));
+      }
     }
 
     _renderCesareanField(sim, pulsePhase) {

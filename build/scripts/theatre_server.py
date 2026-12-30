@@ -190,8 +190,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed") or metrics.get("cranialSafetyConfirmed") or metrics.get("hysterotomySafeConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury") or metrics.get("sinusInjury") or metrics.get("corticalPlunge") or metrics.get("bladderInjury") or metrics.get("uterineArteryInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed") or metrics.get("cranialSafetyConfirmed") or metrics.get("hysterotomySafeConfirmed") or metrics.get("reductionSafeConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury") or metrics.get("sinusInjury") or metrics.get("corticalPlunge") or metrics.get("bladderInjury") or metrics.get("uterineArteryInjury") or metrics.get("femoralVascularInjury") or metrics.get("sciaticCortexInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -241,6 +241,7 @@ class TheatreStore:
             "colectomy",
             "craniotomy",
             "cesarean",
+            "orthopedics",
         )
         proc = str(payload.get("procedureType") or "cholecystectomy")
         if proc not in valid_procs:
@@ -468,7 +469,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.9 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 7.0 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -484,7 +485,7 @@ def render_operative_note_html(row: dict) -> str:
 
   <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking/insertion/stapling/delivery)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking/insertion/stapling/delivery'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking/insertion/stapling/delivery/locking)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking/insertion/stapling/delivery/locking'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
   <p>{(
@@ -524,6 +525,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Placenta &amp; 0-Vicryl Closure:</b> {esc(str(findings.get('placentaAndHysterotomyClosure', '')))} · <b>Uterine Tone:</b> {esc(str(findings.get('uterineToneAndUterotonics', '')))}<br>"
       f"<b>Bladder Dome / Uterine Arteries:</b> {'INJURY!' if (findings.get('bladderInjury') or findings.get('uterineArteryInjury')) else 'Protected ✓'}<br>"
   ) if proc.get('type') == 'cesarean' else (
+      f"<b>Reduction &amp; Guidewire:</b> {esc(str(findings.get('reductionAndGuidewire', '')))} · <b>Reaming &amp; Bolts:</b> {esc(str(findings.get('canalReamingAndInterlocks', '')))}<br>"
+      f"<b>C-Arm Fluoroscopy (ALARA):</b> {esc(str(findings.get('cArmFluoroscopyAlara', '')))}<br>"
+      f"<b>Femoral NV / Sciatic Safety:</b> {'INJURY!' if (findings.get('femoralVascularInjury') or findings.get('sciaticCortexInjury')) else 'Protected ✓'}<br>"
+  ) if proc.get('type') == 'orthopedics' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -644,7 +649,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.9.0",
+                        "version": "7.0.0",
                         "dbPath": str(store.db_path),
                         "procedures": [
                             "cholecystectomy",
@@ -657,6 +662,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                             "colectomy",
                             "craniotomy",
                             "cesarean",
+                            "orthopedics",
                         ],
                         **engines,
                     }
@@ -781,7 +787,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Omega Virtual OT 6.9 Desktop Operating Theatre Server")
+    parser = argparse.ArgumentParser(description="Omega Virtual OT 7.0 Desktop Operating Theatre Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8760)
     parser.add_argument("--db", type=Path, default=None)
@@ -789,7 +795,7 @@ def main() -> int:
 
     server = create_server(args.host, args.port, args.db)
     addr, bound_port = server.server_address
-    print(f"Omega Virtual OT 6.9 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"Omega Virtual OT 7.0 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

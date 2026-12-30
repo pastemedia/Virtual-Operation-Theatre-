@@ -15,6 +15,7 @@
     { id: 'colectomy', short: 'Colon', label: 'Right Hemicolectomy', casePrefixes: ['cecal_adenocarcinoma', 'ascending_colon_mass', 'hepatic_flexure_tumor'] },
     { id: 'craniotomy', short: 'Neuro', label: 'Burr Hole Craniotomy', casePrefixes: ['temporal_edh_lucid', 'high_icp_herniation', 'sinus_adjacent_edh'] },
     { id: 'cesarean', short: 'OB/GYN', label: 'Emergency C-Section', casePrefixes: ['fetal_distress_stat', 'placenta_previa_pph', 'repeat_csection_adhesions'] },
+    { id: 'orthopedics', short: 'Ortho', label: 'Femur IM Nail (ORIF)', casePrefixes: ['midshaft_transverse_femur', 'comminuted_polytrauma_femur', 'subtrochanteric_proximal_femur'] },
   ];
 
   function inferSpecialty(caseRow) {
@@ -23,6 +24,7 @@
     for (const sp of SPECIALTIES) {
       if (sp.casePrefixes.includes(cid)) return sp.id;
     }
+    if (lbl.includes('fracture') || lbl.includes('femur') || lbl.includes('subtrochanteric') || lbl.includes('nail') || lbl.includes('orif')) return 'orthopedics';
     if (lbl.includes('append')) return 'appendectomy';
     if (lbl.includes('femoral') || lbl.includes('iliac') || lbl.includes('carotid') || lbl.includes('arterial')) return 'vascular';
     if (lbl.includes('hernia') || lbl.includes('inguinal') || lbl.includes('tapp')) return 'hernia';

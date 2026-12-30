@@ -1293,6 +1293,141 @@
     };
   }
 
+  function verifyOrthopedicsTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const safetyEv = firstOf('reduction_guidewire_confirmed');
+    const reamEvs = allOf('canal_reamed');
+    const boltEvs = allOf('interlock_bolt_placed');
+    const fluoroEv = firstOf('fluoro_final_verified');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed ORIF missing Orthopedic Trauma WHO Time-Out record');
+      if (!safetyEv) errors.push('Anatomic Reduction & Central Guidewire C-Arm verification missing');
+      if (reamEvs.length < 3) errors.push('Sequential IM canal reaming incomplete (<3 zones)');
+      if (boltEvs.length < 4) errors.push('Requires 4 proximal/distal interlocking bolts on titanium IM nail');
+      else if (safetyEv && boltEvs[0].tick < safetyEv.tick) {
+        errors.push('Interlocking bolts placed prior to C-Arm reduction & guidewire verification');
+      }
+      if (!fluoroEv) errors.push('Final AP/Lateral C-Arm implant verification missing');
+      if (metrics.activeBleed) errors.push('Case ended with active thigh vascular hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(safetyEv && boltEvs.length > 0 && boltEvs.every((b) => b.tick >= safetyEv.tick)),
+    };
+  }
+
+  function evaluateOrthopedicsOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyOrthopedicsTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const targetSeconds = record?.caseId === 'subtrochanteric_proximal_femur' ? 240 : 210;
+    const overtimePenalty = durationS > targetSeconds ? ((durationS - targetSeconds) / 70) * 0.7 : 0;
+    const alaraPenalty = (m.fluoroDoseMgy || 0) > 18 ? 0.5 : 0;
+    const efficiency = clamp(
+      Number((5.0 - overtimePenalty - alaraPenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.femoralVascularInjury ? 4.0 : 0) - (m.sciaticCortexInjury ? 3.4 : 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let orthoMastery = 5.0;
+    if (!m.reductionSafeConfirmed) orthoMastery -= 2.2;
+    if ((m.reductionCleared || 0) < 3 || (m.guidewireCleared || 0) < 3) orthoMastery -= 1.4;
+    if ((m.reamingCleared || 0) < 3 || (m.interlocksPlaced || 0) < 4) orthoMastery -= 1.2;
+    if (!m.fluoroConfirmed) orthoMastery -= 1.0;
+    if (m.prematureNailAttempts > 0) orthoMastery -= Math.min(2.0, 0.9 * m.prematureNailAttempts);
+    if (m.femoralVascularInjury || m.sciaticCortexInjury) orthoMastery = 1.0;
+    const anatomicalMastery = clamp(Number(orthoMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number.isFinite(m.eblMl) ? m.eblMl : 0;
+    let crisisScore = 5.0;
+    if (ebl > 300) crisisScore -= Math.min(2.2, ((ebl - 300) / 350) * 1.2);
+    if ((m.uncontrolledBleedSeconds || 0) > 6) crisisScore -= Math.min(1.5, ((m.uncontrolledBleedSeconds - 6) / 8) * 0.75);
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Fracture Reduction & Entry Alignment', score: depthPerception, detail: `Shortening ${m.finalShorteningMm ?? 0} mm · Varus ${m.finalVarusDeg ?? 0}°` },
+      { id: 'bimanual_dexterity', name: 'Traction Table Counter-Force & Control', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stable traction · ${m.instrumentCollisions || 0} collisions` },
+      { id: 'efficiency', name: 'Operative Flow & ALARA Fluoroscopy', score: efficiency, detail: `${durationS.toFixed(1)} s · ${m.fluoroShots || 0} C-Arm shots (${m.fluoroDoseMgy || 0} mGy)` },
+      { id: 'tissue_handling', name: 'Femoral NV Bundle & Sciatic Protection', score: tissueHandling, detail: `${m.femoralVascularInjury ? 'FEMORAL NV INJURY' : 'Femoral NV intact'} · ${m.sciaticCortexInjury ? 'SCIATIC/CORTEX INJURY' : 'Sciatic intact'}` },
+      { id: 'ortho_mastery', name: 'Guidewire, Reaming & 4-Bolt IM Nail', score: anatomicalMastery, detail: `Ream ${m.reamingCleared || 0}/3 · Bolts ${m.interlocksPlaced || 0}/4 · Final C-Arm ${m.fluoroConfirmed ? '✓' : 'Pending'}` },
+      { id: 'hemostasis', name: 'Hemostasis & Trauma Resuscitation', score: crisisManagement, detail: `EBL ${ebl.toFixed(0)} mL · ${m.bleedsControlled || 0} bleeds controlled` },
+    ];
+
+    const weights = [0.14, 0.12, 0.14, 0.22, 0.24, 0.14];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.femoralVascularInjury) {
+      criticalSafetyEvents.push('Medial Femoral Artery / Neurovascular Bundle Injury (Critical Vascular Event)');
+      composite = Math.min(composite, 30);
+    }
+    if (m.sciaticCortexInjury) {
+      criticalSafetyEvents.push('Posterior Cortical Blowout / Sciatic Nerve Injury (Critical Neurologic Event)');
+      composite = Math.min(composite, 36);
+    }
+    if (m.prematureNailAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted IM nail interlocking prior to C-Arm Reduction & Guidewire verification (${m.prematureNailAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.femoralVascularInjury || m.sciaticCortexInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / AO Orthopedic Trauma Rubric (Synthetic Femoral IM Nailing Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -1320,6 +1455,9 @@
     }
     if (record?.procedureType === 'cesarean') {
       return evaluateCesareanOSATS(record);
+    }
+    if (record?.procedureType === 'orthopedics') {
+      return evaluateOrthopedicsOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -1442,7 +1580,9 @@
                       ? 'craniotomy'
                       : record?.procedureType === 'cesarean'
                         ? 'cesarean'
-                        : 'cholecystectomy';
+                        : record?.procedureType === 'orthopedics'
+                          ? 'orthopedics'
+                          : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -1454,6 +1594,7 @@
       colectomy: 'Laparoscopic Right Hemicolectomy',
       craniotomy: 'Emergency Burr Hole Craniotomy (EDH)',
       cesarean: 'Emergency Cesarean Section & PPH Control',
+      orthopedics: 'Intramedullary Femoral Shaft Nailing (ORIF)',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -1466,6 +1607,7 @@
       colectomy: 'Retroperitoneal Duodenum, Right Ureter & SMV Root Safety View',
       craniotomy: 'Cranial Hemostasis Safety View (EDH Evacuated, MMA Controlled, Sinus Intact)',
       cesarean: 'Safe Kerr Low-Transverse Hysterotomy & Urinary Bladder Flap View',
+      orthopedics: 'Anatomic Fracture Reduction & Central Ball-Tip Guidewire C-Arm View',
     };
 
     const findings =
@@ -1576,19 +1718,29 @@
                             estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                             complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                           }
-                        : {
-                            arteryClipsApplied: m.arteryClips || 0,
-                            ductClipsApplied: m.ductClips || 0,
-                            arteryDivided: !!m.arteryDivided,
-                            ductDivided: !!m.ductDivided,
-                            gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                            estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                            complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                          };
+                        : pType === 'orthopedics'
+                          ? {
+                              reductionAndGuidewire: `Reduction ${m.reductionCleared || 0}/3 (0 mm / 0°) · Guidewire ${m.guidewireCleared || 0}/3`,
+                              canalReamingAndInterlocks: `Reamed ${m.reamingCleared || 0}/3 (12 mm) · Interlocking Bolts ${m.interlocksPlaced || 0}/4`,
+                              cArmFluoroscopyAlara: `${m.fluoroShots || 0} shots (${m.fluoroDoseMgy || 0} mGy) · Final AP/Lat ${m.fluoroConfirmed ? 'Confirmed ✓' : 'Pending'}`,
+                              femoralVascularInjury: !!m.femoralVascularInjury,
+                              sciaticCortexInjury: !!m.sciaticCortexInjury,
+                              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                            }
+                          : {
+                              arteryClipsApplied: m.arteryClips || 0,
+                              ductClipsApplied: m.ductClips || 0,
+                              arteryDivided: !!m.arteryDivided,
+                              ductDivided: !!m.ductDivided,
+                              gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                            };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.9.0',
+      version: '7.0.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1628,7 +1780,9 @@
                             ? !!m.cranialSafetyConfirmed
                             : pType === 'cesarean'
                               ? !!m.hysterotomySafeConfirmed
-                              : !!m.cvsConfirmed,
+                              : pType === 'orthopedics'
+                                ? !!m.reductionSafeConfirmed
+                                : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1652,6 +1806,7 @@
     verifyColectomyTimeline,
     verifyCraniotomyTimeline,
     verifyCesareanTimeline,
+    verifyOrthopedicsTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

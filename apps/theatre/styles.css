@@ -495,10 +495,27 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 .cue-chip.critical { border-color: #b53545; background: #2f1119; color: #ff949f; }
 .cue-chip.info { border-color: #2c628f; background: #0e2438; color: #9cd4ff; }
 
+.anesthesia-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.anesthesia-bar button {
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  border-color: #2f5b78;
+  background: #0d2538;
+  color: #bce4ff;
+}
+.anesthesia-bar button:hover:not(:disabled) {
+  border-color: var(--mint);
+  color: #65f2d6;
+}
 .curriculum-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
   margin-top: 8px;
 }
 .ref-grid {
@@ -519,8 +536,8 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
   background: #0a1b28;
   border: 1px solid #234054;
   border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 11px;
+  padding: 5px 6px;
+  font-size: 10.5px;
 }
 .milestone-card .m-title { font-weight: 700; color: #dcebf7; margin-bottom: 3px; }
 .milestone-card .m-level { display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; margin-bottom: 3px; }
