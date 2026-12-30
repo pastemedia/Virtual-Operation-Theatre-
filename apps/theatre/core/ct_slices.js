@@ -839,6 +839,142 @@
     ctx.restore();
   }
 
+  function drawCricothyroidotomyCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'facial_trauma_cico';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const isObese = caseId === 'obese_short_neck_cico';
+    const isEdema = caseId === 'anaphylactic_laryngeal_edema';
+    ctx.save();
+
+    // Anterior neck soft-tissue contour (thicker subcutaneous adipose in obese CICO)
+    const rx = isObese ? w * 0.36 : w * 0.29;
+    const ry = isObese ? h * 0.38 : h * 0.32;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(isObese ? 32 : 44);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = shade(78);
+    ctx.stroke();
+
+    // Deep cervical strap & sternocleidomastoid muscles
+    ctx.fillStyle = shade(74);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, rx * 0.74, ry * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cervical vertebra (C5/C6) + spinal canal posteriorly
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.12, 20, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shade(52);
+    ctx.beginPath();
+    ctx.arc(cx, cy + h * 0.14, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Esophagus immediately posterior to trachea
+    ctx.fillStyle = shade(60);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - h * 0.02, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Thyroid / Cricoid cartilage ring & tracheal lumen anteriorly
+    const airwayY = cy - h * 0.12;
+    const isMembraneSlice = z >= 8 && z <= 14;
+    const lumenRx = isEdema && z < 8 ? 5.5 : 13;
+    const lumenRy = isEdema && z < 8 ? 4.5 : 11;
+    // Calcified cartilage ring (absent anteriorly at cricothyroid membrane slices 8..14!)
+    ctx.strokeStyle = shade(210);
+    ctx.lineWidth = isMembraneSlice ? 2.5 : 4.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, airwayY, 16, 13, 0, isMembraneSlice ? 0.25 : 0, isMembraneSlice ? Math.PI - 0.25 : Math.PI * 2);
+    ctx.stroke();
+    // Airway lumen (air = dark HU)
+    ctx.fillStyle = '#070c12';
+    ctx.beginPath();
+    ctx.ellipse(cx, airwayY, lumenRx, lumenRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Anterior neck hematoma in obese/hematoma case
+    if (isObese && z >= 6 && z <= 16) {
+      ctx.fillStyle = shade(94);
+      ctx.beginPath();
+      ctx.ellipse(cx + 8, airwayY - 18, 22, 9, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bilateral Carotid Arteries (bright contrast) & Internal Jugular Veins
+    const carOffset = isObese ? 32 : 34;
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = shade(242);
+      ctx.beginPath();
+      ctx.arc(cx + side * carOffset, cy - 4, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = shade(152);
+      ctx.beginPath();
+      ctx.ellipse(cx + side * (carOffset + 12), cy - 2, 7.5, 5.5, side * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dashed green midline scalpel-bougie corridor on cricothyroid membrane slices
+    if (isMembraneSlice) {
+      ctx.strokeStyle = '#4ef0d0';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - ry - 4);
+      ctx.lineTo(cx, airwayY - 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx, airwayY - 12, 10, 34, isMembraneSlice ? 'Cricothyroid Membrane' : 'Thyroid / Cricoid Ring', '#57f2d6', false);
+      annotate(cx + carOffset, cy - 4, w - 10, 38, 'Carotid / IJV Sheath', '#ff7b89', true);
+      annotate(cx, cy - h * 0.02, 10, h - 24, 'Post. Tracheal Wall / Esoph.', '#ffd17a', false);
+      annotate(cx, cy + h * 0.12, w - 10, h - 24, 'C5-C6 Vertebra', '#8eb6d8', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`CERVICAL AIRWAY CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · CICO`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -856,6 +992,9 @@
     if (options.procedureType === 'gastrectomy') {
       return drawGastrectomyCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'cricothyroidotomy') {
+      return drawCricothyroidotomyCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -867,6 +1006,7 @@
     drawHerniaCTSlice,
     drawThoracostomyCTSlice,
     drawGastrectomyCTSlice,
+    drawCricothyroidotomyCTSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

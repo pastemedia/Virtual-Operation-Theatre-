@@ -1,6 +1,6 @@
 {
   "name": "omega-virtual-ot",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "private": true,
   "description": "Omega Virtual OT — Desktop-first multi-specialty surgical simulation & operating theatre suite",
   "scripts": {
@@ -12,7 +12,8 @@
     "test:hernia": "node tests/hernia63.cjs",
     "test:thoracostomy": "node tests/thoracostomy64.cjs",
     "test:gastrectomy": "node tests/gastrectomy65.cjs",
-    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/vascular62.cjs && node tests/hernia63.cjs && node tests/thoracostomy64.cjs && node tests/gastrectomy65.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
+    "test:cric": "node tests/cricothyroidotomy66.cjs",
+    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/vascular62.cjs && node tests/hernia63.cjs && node tests/thoracostomy64.cjs && node tests/gastrectomy65.cjs && node tests/cricothyroidotomy66.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
     "test:py": "python3 -m unittest discover -s tests -v"
   }
 }

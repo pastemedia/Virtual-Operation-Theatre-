@@ -190,8 +190,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -230,7 +230,15 @@ class TheatreStore:
             ]
 
     def add_scenario(self, payload: dict) -> dict:
-        valid_procs = ("cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy")
+        valid_procs = (
+            "cholecystectomy",
+            "appendectomy",
+            "vascular",
+            "hernia",
+            "thoracostomy",
+            "gastrectomy",
+            "cricothyroidotomy",
+        )
         proc = str(payload.get("procedureType") or "cholecystectomy")
         if proc not in valid_procs:
             proc = "cholecystectomy"
@@ -451,7 +459,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.5 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.6 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -491,6 +499,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Linear EndoGIA Stapler:</b> {esc(str(findings.get('stapleLoadsFired', '0/5')))} · <b>Methylene-Blue Leak Test:</b> {esc(str(findings.get('methyleneBlueLeakTest', '0/2')))}<br>"
       f"<b>Remnant Specimen:</b> {'Extracted ✓' if findings.get('specimenExtracted') else 'Pending'} · <b>Spleen / Incisura:</b> {'INJURY / STRICTURE!' if (findings.get('spleenInjury') or findings.get('strictureInjury')) else 'Intact &amp; Patent ✓'}<br>"
   ) if proc.get('type') == 'gastrectomy' else (
+      f"<b>Midline Skin &amp; Cricothyroid Membrane:</b> {esc(str(findings.get('midlineIncisionAndMembrane', '')))} · <b>Bougie Ring Clicks:</b> {'Confirmed ✓' if findings.get('bougieConfirmed') else 'Pending'}<br>"
+      f"<b>Airway Tube &amp; Fixation:</b> {esc(str(findings.get('ettPlacement', '')))} · <b>Flange Sutures:</b> {esc(str(findings.get('flangeFixationSutures', '0/2')))}<br>"
+      f"<b>BVM &amp; EtCO₂ Capnography:</b> {'Square-Wave EtCO2 Confirmed ✓' if findings.get('ventilationEtCO2Confirmed') else 'Pending'} · <b>Final SpO₂:</b> {esc(str(findings.get('finalSpo2Pct', 0)))}% · <b>Carotid / Trachea:</b> {'INJURY!' if (findings.get('carotidInjury') or findings.get('posteriorWallInjury')) else 'Intact ✓'}<br>"
+  ) if proc.get('type') == 'cricothyroidotomy' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -611,9 +623,17 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.5.0",
+                        "version": "6.6.0",
                         "dbPath": str(store.db_path),
-                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy"],
+                        "procedures": [
+                            "cholecystectomy",
+                            "appendectomy",
+                            "vascular",
+                            "hernia",
+                            "thoracostomy",
+                            "gastrectomy",
+                            "cricothyroidotomy",
+                        ],
                         **engines,
                     }
                 )

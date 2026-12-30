@@ -45,13 +45,14 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.5", body)
+        self.assertIn("Omega Virtual OT 6.6", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
         self.assertIn("OmegaHernia", body)
         self.assertIn("OmegaThoracostomy", body)
         self.assertIn("OmegaGastrectomy", body)
+        self.assertIn("OmegaCricothyroidotomy", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
@@ -59,10 +60,18 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.5.0")
+        self.assertEqual(data["version"], "6.6.0")
         self.assertEqual(
             data["procedures"],
-            ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy"],
+            [
+                "cholecystectomy",
+                "appendectomy",
+                "vascular",
+                "hernia",
+                "thoracostomy",
+                "gastrectomy",
+                "cricothyroidotomy",
+            ],
         )
         self.assertTrue(Path(data["dbPath"]).exists())
 
@@ -78,16 +87,16 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s0, 200)
         self.assertEqual(json.loads(body0), [])
 
-        # Persist a custom instructor OSCE scenario
+        # Persist a custom instructor OSCE scenario (including cricothyroidotomy!)
         s_post, created = self._post(
             "/api/scenarios",
             {
-                "title": "PGY-4 Blind Sleeve OSCE",
-                "procedureType": "gastrectomy",
-                "caseId": "standard_obesity",
-                "timeLimitS": 210,
+                "title": "PGY-4 Blind CICO Airway OSCE",
+                "procedureType": "cricothyroidotomy",
+                "caseId": "facial_trauma_cico",
+                "timeLimitS": 150,
                 "passingScore": 88,
-                "crisisAtS": 20,
+                "crisisAtS": 0,
                 "guidesAllowed": False,
                 "autoRetractAllowed": False,
                 "author": "Dr. A. Sharma",
@@ -95,7 +104,7 @@ class TheatreServerTests(unittest.TestCase):
         )
         self.assertEqual(s_post, 201)
         self.assertTrue(created["id"].startswith("scn_"))
-        self.assertEqual(created["procedureType"], "gastrectomy")
+        self.assertEqual(created["procedureType"], "cricothyroidotomy")
         self.assertEqual(created["guidesAllowed"], False)
 
         # Verify GET /api/scenarios returns persisted scenario
@@ -103,50 +112,50 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_list, 200)
         scenarios = json.loads(body_list)
         self.assertEqual(len(scenarios), 1)
-        self.assertEqual(scenarios[0]["title"], "PGY-4 Blind Sleeve OSCE")
-        self.assertEqual(scenarios[0]["timeLimitS"], 210)
-        self.assertEqual(scenarios[0]["crisisAtS"], 20)
+        self.assertEqual(scenarios[0]["title"], "PGY-4 Blind CICO Airway OSCE")
+        self.assertEqual(scenarios[0]["timeLimitS"], 150)
 
-        # Verify gastrectomy case + OSCE exam verdict renders in HTML operative note
+        # Verify cricothyroidotomy case + OSCE exam verdict renders in HTML operative note
         s_save, saved = self._post(
             "/api/cases",
             {
                 "surgeonId": "surg_1",
                 "record": {
-                    "version": "6.5.0",
-                    "procedureType": "gastrectomy",
-                    "caseId": "standard_obesity",
-                    "caseLabel": "Class III Obesity Sleeve Gastrectomy (BMI 44.2)",
+                    "version": "6.6.0",
+                    "procedureType": "cricothyroidotomy",
+                    "caseId": "facial_trauma_cico",
+                    "caseLabel": "Maxillofacial Trauma CICO Airway Rescue",
                     "completed": True,
-                    "durationS": 96.5,
+                    "durationS": 54.2,
                     "engineSource": "SYNTHETIC",
-                    "metrics": {"bougieConfirmed": True, "spleenInjury": False, "strictureInjury": False, "eblMl": 8.0},
+                    "metrics": {"trachealConfirmed": True, "carotidInjury": False, "posteriorWallInjury": False, "eblMl": 6.0},
                 },
-                "assessment": {"verified": True, "compositeScore": 96, "tier": "Attending Ready"},
+                "assessment": {"verified": True, "compositeScore": 98, "tier": "Attending Ready"},
                 "note": {
                     "surgeon": {"name": "Dr. A. Sharma", "role": "PGY-3 Resident", "institution": "Sim Lab"},
-                    "patient": {"id": "SIM-SG-8410", "ageSex": "39F", "asa": "ASA III"},
-                    "procedure": {"type": "gastrectomy", "title": "Laparoscopic Sleeve Gastrectomy", "caseLabel": "Class III Obesity"},
+                    "patient": {"id": "SIM-CR-5104", "ageSex": "34M", "asa": "ASA IV-E"},
+                    "procedure": {"type": "cricothyroidotomy", "title": "Emergency Surgical Cricothyroidotomy", "caseLabel": "Maxillofacial Trauma CICO"},
                     "osceExam": {
                         "verdict": "OSCE PASS",
-                        "title": "PGY-4 Blind Sleeve OSCE",
-                        "durationS": 96.5,
-                        "timeLimitS": 210,
+                        "title": "PGY-4 Blind CICO Airway OSCE",
+                        "durationS": 54.2,
+                        "timeLimitS": 150,
                         "passingScore": 88,
                         "reasons": ["All OSCE technical, safety & timing criteria met"],
                     },
                     "safetyChecklist": {
                         "whoTimeOutCompleted": True,
-                        "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True, "label": "36 Fr Bougie"},
+                        "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True, "label": "Intratracheal Bougie"},
                     },
                     "operativeFindings": {
-                        "greaterCurvatureMobilized": "4/4",
-                        "bougieCalibrated": True,
-                        "stapleLoadsFired": "5/5 (60 mm EndoGIA)",
-                        "methyleneBlueLeakTest": "2/2 Negative",
-                        "specimenExtracted": True,
-                        "spleenInjury": False,
-                        "strictureInjury": False,
+                        "midlineIncisionAndMembrane": "Skin 3/3 · Membrane 2/2",
+                        "bougieConfirmed": True,
+                        "ettPlacement": "2/2 (6.0 mm Cuffed ETT)",
+                        "ventilationEtCO2Confirmed": True,
+                        "flangeFixationSutures": "2/2 (2-0 Silk)",
+                        "finalSpo2Pct": 99,
+                        "carotidInjury": False,
+                        "posteriorWallInjury": False,
                         "complications": ["None recorded"],
                     },
                     "assessment": {"domains": []},
@@ -157,10 +166,10 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 6.5", note_html)
+        self.assertIn("Omega Virtual OT 6.6", note_html)
         self.assertIn("OSCE PASS", note_html)
-        self.assertIn("5/5 (60 mm EndoGIA)", note_html)
-        self.assertIn("2/2 Negative", note_html)
+        self.assertIn("2/2 (6.0 mm Cuffed ETT)", note_html)
+        self.assertIn("Square-Wave EtCO2 Confirmed", note_html)
 
     def test_surgeon_case_faculty_and_exports(self):
         # Add surgeon profile

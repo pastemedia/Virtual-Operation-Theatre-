@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -302,6 +302,8 @@
         this._renderThoracostomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'gastrectomy') {
         this._renderGastrectomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'cricothyroidotomy') {
+        this._renderCricothyroidotomyField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -310,7 +312,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -345,7 +347,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy'].includes(sim.procedureType)) {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -353,6 +355,208 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderCricothyroidotomyField(sim, pulsePhase) {
+      const T = this.T;
+      const carX = sim.anatomy.carotidMarginX;
+
+      // 1. Draped anterior neck surgical field (sterile surgical teal drape borders + deep strap muscle fascia)
+      for (const side of [-1, 1]) {
+        const drape = new T.Mesh(
+          new T.PlaneGeometry(24, 52),
+          new T.MeshStandardMaterial({ color: 0x0f3b4a, roughness: 0.72 })
+        );
+        drape.position.set(side * 25, 0, -2.5);
+        this.dynamicGroup.add(drape);
+      }
+
+      // Deep pretracheal muscular bed
+      const neckBed = new T.Mesh(
+        new T.PlaneGeometry(28, 42, 8, 8),
+        new T.MeshStandardMaterial({ color: 0x8e3c44, roughness: 0.5, bumpMap: this.tissueBump, bumpScale: 0.22 })
+      );
+      neckBed.position.set(0, 0, -3.8);
+      this.dynamicGroup.add(neckBed);
+
+      // 2. Bilateral Carotid Artery & Internal Jugular Vein Danger Sheaths
+      for (const side of [-1, 1]) {
+        const xC = side * (carX + 2.2);
+        const xV = side * (carX + 4.4);
+        this.dynamicGroup.add(
+          this._makeTube([[xC, 18, -1.6], [xC, 0, -1.2], [xC, -18, -1.6]], 1.45 + 0.14 * pulsePhase, sim.carotidInjury ? 0xff1e38 : 0xc62032, { roughness: 0.22 }),
+          this._makeTube([[xV, 18, -2.2], [xV, 0, -1.9], [xV, -18, -2.2]], 1.85, 0x354d8c, { roughness: 0.3 })
+        );
+        if (this.showGuides || sim.carotidInjury) {
+          const dangerBand = new T.Mesh(
+            new T.PlaneGeometry(4.5, 28),
+            new T.MeshBasicMaterial({ color: 0xff3048, transparent: true, opacity: sim.carotidInjury ? 0.36 : 0.14, side: T.DoubleSide })
+          );
+          dangerBand.position.set(side * (carX + 1.8), 1, 0.8);
+          this.guidesGroup.add(dangerBand);
+        }
+      }
+
+      // 3. Tracheal Cartilage Rings inferiorly (below cricoid) + dark patent subglottic airway lumen
+      const lumen = new T.Mesh(
+        new T.CylinderGeometry(3.8, 3.8, 12, 20),
+        new T.MeshStandardMaterial({ color: 0x160a10, roughness: 0.85 })
+      );
+      lumen.position.set(0, -1.5, -2.4);
+      this.dynamicGroup.add(lumen);
+
+      for (const yRing of [-11.5, -14.2, -16.8]) {
+        const ring = new T.Mesh(
+          new T.TorusGeometry(4.6, 0.72, 10, 24, Math.PI),
+          new T.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.36 })
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(0, yRing, -2.2);
+        this.dynamicGroup.add(ring);
+      }
+
+      // 4. Prominent Pearly-Ivory Thyroid Cartilage (Adam's apple) superiorly & Cricoid Cartilage Ring inferiorly
+      const thyroidGeo = new T.SphereGeometry(7.2, 24, 18);
+      thyroidGeo.scale(1.18, 0.82, 0.48);
+      const thyroid = new T.Mesh(
+        thyroidGeo,
+        new T.MeshStandardMaterial({ color: 0xebe4d4, roughness: 0.32, metalness: 0.04 })
+      );
+      thyroid.position.set(0, 9.5, -0.6);
+      this.dynamicGroup.add(thyroid);
+
+      const cricoid = new T.Mesh(
+        new T.TorusGeometry(5.2, 1.35, 12, 26, Math.PI),
+        new T.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.34, metalness: 0.04 })
+      );
+      cricoid.rotation.x = Math.PI / 2;
+      cricoid.position.set(0, -7.2, -0.8);
+      this.dynamicGroup.add(cricoid);
+
+      // 5. Cricothyroid Membrane (pale fibrous sheet spanning between thyroid & cricoid; opens as incised!)
+      const memOpen = sim.metrics.membraneCleared / Math.max(1, sim.metrics.membraneTotal);
+      const membrane = new T.Mesh(
+        new T.PlaneGeometry(9.6, 7.6),
+        new T.MeshStandardMaterial({
+          color: 0xd8c3b2,
+          roughness: 0.44,
+          transparent: true,
+          opacity: Math.max(0.22, 0.92 - 0.65 * memOpen),
+        })
+      );
+      membrane.position.set(0, -0.8, -0.5);
+      this.dynamicGroup.add(membrane);
+
+      // Transverse dark stoma opening in lower cricothyroid membrane once incised
+      if (memOpen > 0.1) {
+        const stoma = new T.Mesh(
+          new T.EllipseCurve ? new T.CircleGeometry(2.4 * memOpen + 0.6, 20) : new T.CircleGeometry(2.4 * memOpen + 0.6, 20),
+          new T.MeshBasicMaterial({ color: 0x090408 })
+        );
+        stoma.scale.set(1.35, 0.65, 1);
+        stoma.position.set(0, -1.8, -0.35);
+        this.dynamicGroup.add(stoma);
+      }
+
+      // Superior cricothyroid arterial arcade (stay in lower half of membrane!)
+      this.dynamicGroup.add(
+        this._makeTube([[-6.2, 3.2, -0.2], [0, 3.5, 0.1], [6.2, 3.2, -0.2]], 0.36 + 0.06 * pulsePhase, 0xc82436, { roughness: 0.22 })
+      );
+
+      // 6. Midline Skin & Subcutaneous Fascia Layer (Phase 2 — separates laterally as vertical incision clears!)
+      for (const site of sim.anatomy.skinSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const skinPad = new T.Mesh(
+          new T.BoxGeometry(11.5 * (0.35 + 0.65 * remain), 4.6, 0.75),
+          new T.MeshStandardMaterial({ color: 0xdba58c, roughness: 0.52, transparent: true, opacity: 0.58 + 0.38 * remain })
+        );
+        skinPad.position.set(site.pos[0], site.pos[1], 0.9);
+        this.dynamicGroup.add(skinPad);
+        if (this.showGuides && sim.phase === 'laryngeal_handshake') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.8, 2.35, 0xffbe55, 0.94));
+        }
+      }
+
+      // Phase 3: Cricothyroid Membrane incision & Trousseau dilation guides
+      for (const site of sim.anatomy.membraneSites) {
+        if (site.cleared) continue;
+        if (this.showGuides && sim.phase === 'membrane_incision') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.6, 2.15, 0x62f2d8, 0.94));
+        }
+      }
+
+      // 7. Gum-Elastic Bougie (vibrant sky-blue coudé introducer passing into trachea!)
+      if (sim.bougieInserted && !sim.ventilationConfirmed) {
+        const bougiePts = [
+          [7.5, 4.5, 5.2],
+          [1.8, -0.2, 2.2],
+          [0, -1.8, 0.1],
+          [0, -7.5, -1.6],
+          [0, -14.5, -2.0],
+        ];
+        this.dynamicGroup.add(this._makeTube(bougiePts, 0.55, 0x38b6ff, { roughness: 0.22, metalness: 0.12 }));
+      }
+
+      // 8. 6.0 mm Cuffed Endotracheal Tube (translucent PVC tube + inflated cuff + emerald EtCO2 capnography ring!)
+      const ettSeated = sim.metrics.ettSegmentsPlaced;
+      if (ettSeated >= 1) {
+        const ettPts =
+          ettSeated >= 2
+            ? [
+                [0, 3.0, 6.2],
+                [0, -1.0, 2.5],
+                [0, -2.4, 0.2],
+                [0, -7.8, -1.5],
+                [0, -12.8, -1.9],
+              ]
+            : [
+                [0, 3.5, 6.5],
+                [0, -0.8, 2.8],
+                [0, -2.0, 0.4],
+              ];
+        this.dynamicGroup.add(
+          this._makeTube(ettPts, 1.55, 0xc9effc, { transparent: true, opacity: 0.78, roughness: 0.16, metalness: 0.1 }),
+          this._makeTube(ettPts.map((p) => [p[0] + 0.55, p[1], p[2] + 0.25]), 0.2, 0x3ca8ff, { roughness: 0.2 })
+        );
+        // ETT flange plate at skin entry
+        const flange = new T.Mesh(
+          new T.BoxGeometry(11.5, 2.2, 0.65),
+          new T.MeshStandardMaterial({ color: 0xdfe9f2, roughness: 0.25, metalness: 0.15 })
+        );
+        flange.position.set(0, -1.8, 1.8);
+        this.dynamicGroup.add(flange);
+
+        // Inflated cuff & glowing emerald EtCO2 capnography adapter once ventilated!
+        if (sim.ventilationConfirmed) {
+          const etRing = new T.Mesh(
+            new T.TorusGeometry(2.1, 0.36, 12, 24),
+            new T.MeshStandardMaterial({ color: 0x3df0a8, emissive: 0x168058, emissiveIntensity: 0.9, roughness: 0.2 })
+          );
+          etRing.position.set(0, 2.8, 6.0);
+          this.dynamicGroup.add(etRing);
+        }
+      }
+      if (this.showGuides && sim.phase === 'tube_ventilation') {
+        const nextE = sim.anatomy.ettTargets[ettSeated];
+        if (nextE) {
+          this.guidesGroup.add(this._makeRing(nextE.pos[0], nextE.pos[1], 2.6, 2.0, 2.65, 0x5ef2d6, 0.96));
+        }
+      }
+
+      // 9. Bilateral 2-0 Silk ETT Flange Fixation Sutures (Phase 6)
+      for (const s of sim.anatomy.sutureSites) {
+        if (s.placed) {
+          const knot = new T.Mesh(
+            new T.TorusGeometry(0.95, 0.24, 10, 18),
+            new T.MeshStandardMaterial({ color: 0x182636, metalness: 0.25, roughness: 0.38 })
+          );
+          knot.position.set(s.pos[0], s.pos[1], 2.25);
+          this.dynamicGroup.add(knot);
+        } else if (this.showGuides && sim.phase === 'tube_fixation') {
+          this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.6, 1.7, 2.25, 0xa892ff, 0.95));
+        }
+      }
     }
 
     _renderGastrectomyField(sim, pulsePhase) {

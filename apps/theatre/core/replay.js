@@ -36,6 +36,10 @@
     bougie_confirmed: { label: 'Bougie Calibrated', severity: 'good' },
     leak_test_passed: { label: 'Leak Test Negative', severity: 'good' },
     specimen_extracted: { label: 'Remnant Extracted', severity: 'good' },
+    airway_bougie_inserted: { label: 'Airway Bougie Passed', severity: 'info' },
+    tracheal_confirmed: { label: 'Tracheal Rings Confirmed', severity: 'good' },
+    etco2_confirmed: { label: 'EtCO2 & BVM Confirmed', severity: 'good' },
+    flange_suture_placed: { label: 'ETT Flange Secured', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -49,6 +53,8 @@
     organ_injury: { label: 'Diaphragm / Organ Injury', severity: 'critical' },
     spleen_injury: { label: 'Splenic Hilum Injury', severity: 'critical' },
     stricture_injury: { label: 'Incisura Stricture / Bougie Violation', severity: 'critical' },
+    carotid_injury: { label: 'Carotid / IJV Sheath Injury', severity: 'critical' },
+    posterior_wall_injury: { label: 'Posterior Tracheal Wall Injury', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -57,6 +63,7 @@
     premature_tack_blocked: { label: 'Premature Tack Block', severity: 'warn' },
     premature_tube_blocked: { label: 'Premature Tube Block', severity: 'warn' },
     premature_staple_blocked: { label: 'Premature Stapler Block', severity: 'warn' },
+    premature_ett_blocked: { label: 'Premature ETT Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -155,7 +162,38 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'gastrectomy') {
+    if (pType === 'cricothyroidotomy') {
+      // Bilateral carotid/IJV danger zones
+      ctx.fillStyle = 'rgba(255,65,88,0.18)';
+      ctx.fillRect(toX(-24), toY(12), toX(-9) - toX(-24), toY(-10) - toY(12));
+      ctx.fillRect(toX(9), toY(12), toX(24) - toX(9), toY(-10) - toY(12));
+      // Thyroid cartilage superiorly
+      ctx.fillStyle = 'rgba(230,236,245,0.28)';
+      ctx.strokeStyle = 'rgba(220,232,245,0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(toX(0), toY(9.5), 44, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Cricothyroid membrane target window
+      ctx.fillStyle = 'rgba(84,240,214,0.18)';
+      ctx.strokeStyle = 'rgba(84,240,214,0.85)';
+      ctx.fillRect(toX(-5), toY(3.5), toX(5) - toX(-5), toY(-4.0) - toY(3.5));
+      ctx.strokeRect(toX(-5), toY(3.5), toX(5) - toX(-5), toY(-4.0) - toY(3.5));
+      // Cricoid cartilage ring
+      ctx.fillStyle = 'rgba(230,236,245,0.24)';
+      ctx.strokeStyle = 'rgba(220,232,245,0.85)';
+      ctx.beginPath();
+      ctx.ellipse(toX(0), toY(-7.5), 36, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(95,240,218,0.9)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('CRICOTHYROID MEMBRANE', toX(-7), toY(-1.5));
+      ctx.fillStyle = 'rgba(255,118,132,0.9)';
+      ctx.fillText('CAROTID SHEATH', toX(-22), toY(14));
+      ctx.fillText('CAROTID SHEATH', toX(11), toY(14));
+    } else if (pType === 'gastrectomy') {
       // Gastric silhouette, 36 Fr Bougie line, Staple Transection Plane & Splenic Hilum danger zone
       ctx.fillStyle = 'rgba(218,128,136,0.16)';
       ctx.strokeStyle = 'rgba(225,148,154,0.5)';

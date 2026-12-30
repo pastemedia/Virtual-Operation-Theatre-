@@ -1,9 +1,9 @@
-// Omega Virtual OT 6.5 — Multi-Specialty Operating Theatre Controller
-// Supports 6 Specialties (18 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
-// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, and Laparoscopic Sleeve Gastrectomy
-// with 3D WebGL viewport, axial CT/CTA, WHO Time-Out, OSATS/GOALS debriefs,
-// Timed OSCE Exam Mode & Custom Scenario Builder, Interactive Kinematic Replay,
-// 6-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
+// Omega Virtual OT 6.6 — Multi-Specialty Operating Theatre Controller
+// Supports 7 Specialties (21 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
+// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy, and
+// Emergency Surgical Cricothyroidotomy (CICO) with 3D WebGL viewport, axial CT/CTA, WHO Time-Out,
+// OSATS/GOALS debriefs, Timed OSCE Exam & Multi-Station Board Circuits, Interactive Kinematic
+// Replay + JSON Import, 7-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
 (function () {
   'use strict';
 
@@ -13,10 +13,11 @@
   const { HERNIA_CASES, HERNIA_WHO_ITEMS, HERNIA_TOOLS, HerniaTAPPCase } = window.OmegaHernia;
   const { THORACOSTOMY_CASES, THORACOSTOMY_WHO_ITEMS, THORACOSTOMY_TOOLS, ThoracostomyCase } = window.OmegaThoracostomy;
   const { GASTRECTOMY_CASES, GASTRECTOMY_WHO_ITEMS, GASTRECTOMY_TOOLS, GastrectomyCase } = window.OmegaGastrectomy;
+  const { CRIC_CASES, CRIC_WHO_ITEMS, CRIC_TOOLS, CricothyroidotomyCase } = window.OmegaCricothyroidotomy;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
-  const { DEFAULT_OSCE_PRESETS, normalizeScenario, evaluateOSCE } = window.OmegaExam;
+  const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
   const { LaparoscopicScene } = window.OmegaScene;
@@ -141,6 +142,25 @@
       ],
       create: (caseId) => new GastrectomyCase(caseId),
     },
+    cricothyroidotomy: {
+      title: 'Emergency Surgical Cricothyroidotomy',
+      cases: CRIC_CASES,
+      whoItems: CRIC_WHO_ITEMS,
+      tools: CRIC_TOOLS,
+      ctHeading: 'Emergency Cervical Airway Axial CT (CICO)',
+      safetyHeading: 'Laryngeal Handshake & Intratracheal Bougie',
+      retractLabel: 'Laryngeal Handshake (Thyroid)',
+      defaultCase: 'facial_trauma_cico',
+      phases: [
+        { id: 'briefing', label: '1. CICO Declared' },
+        { id: 'laryngeal_handshake', label: '2. Vertical Skin' },
+        { id: 'membrane_incision', label: '3. Membrane Stab' },
+        { id: 'bougie_confirmation', label: '4. Bougie Clicks' },
+        { id: 'tube_ventilation', label: '5. 6.0 ETT & EtCO2' },
+        { id: 'tube_fixation', label: '6. 2-0 Silk Fix' },
+      ],
+      create: (caseId) => new CricothyroidotomyCase(caseId),
+    },
   };
 
   const DEFAULT_SURGEONS = [
@@ -153,6 +173,7 @@
   let savedCases = [];
   let customScenarios = [];
   let activeExam = null;
+  let activeCircuit = null; // { circuit, index, results: [] }
   let examCrisisTriggered = false;
   let activeSurgeonId = 'surg_1';
   let activeProcedure = 'cholecystectomy';
@@ -466,6 +487,30 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'cricothyroidotomy') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['CICO Airway Rescue Declaration', 'Review Cervical Airway CT (thyroid/cricoid cartilage, carotid sheaths, tracheal lumen) and complete all 5 rapid CICO airway checks to begin immediately.'];
+        case 'laryngeal_handshake':
+          return ['Laryngeal Handshake & Vertical Midline Incision', 'Stabilize thyroid cartilage with Left Hand (WASD+G or Laryngeal Handshake) and incise all 3 amber midline skin zones with #10 Scalpel [1]. Stay strictly MIDLINE away from bilateral carotid sheaths!'];
+        case 'membrane_incision':
+          return ['Horizontal Lower Cricothyroid Membrane Stab & Dilate', 'Make a controlled horizontal stab across the lower cricothyroid membrane with #10 Scalpel [1] (avoid sub-cricoid posterior wall!) and spread with Trousseau Dilator [2].'];
+        case 'bougie_confirmation':
+          return sim.bougieInserted
+            ? ['Confirm Tracheal Ring Clicks on Bougie', 'Gum-elastic bougie passed with tactile tracheal ring clicks! Click "Confirm Tracheal Entry" to railroad the 6.0 mm cuffed ETT.']
+            : ['Insert Gum-Elastic Bougie', 'Click "Insert Airway Bougie" below the viewport to pass the coudé bougie into the trachea and verify ring clicks before tube advancement.'];
+        case 'tube_ventilation':
+          return sim.metrics.ettSegmentsPlaced < 2
+            ? ['Railroad 6.0 mm Cuffed ETT Over Bougie', 'Select 6.0 mm Cuffed ETT [3] and click both cyan tracheal entry/seating targets to railroad the tube into the lumen.']
+            : ['Inflate Cuff, Connect BVM & Verify Waveform EtCO2', '6.0 mm cuffed ETT seated! Click "Inflate Cuff & Verify EtCO2" below the viewport to confirm square-wave EtCO2 38 mmHg and reverse CICO hypoxemia!'];
+        case 'tube_fixation':
+          return sim.metrics.suturesPlaced < 2
+            ? ['Secure ETT Flange with 2-0 Silk Sutures', 'Airway oxygenated (EtCO2 confirmed)! Select 2-0 Silk Fixation [4] and place both bilateral violet flange anchor sutures.']
+            : ['Emergency Surgical Airway Complete', '6.0 mm cuffed ETT ventilated and secured with bilateral 2-0 silk sutures! Click "End Operation & OSATS Debrief".'];
+        default:
+          return ['Emergency Surgical Cricothyroidotomy Complete', 'Patent surgical airway established with waveform EtCO2 and full SpO2 recovery.'];
+      }
+    }
     if (activeProcedure === 'gastrectomy') {
       switch (sim.phase) {
         case 'briefing':
@@ -606,9 +651,15 @@
     const isHernia = activeProcedure === 'hernia';
     const isThor = activeProcedure === 'thoracostomy';
     const isGast = activeProcedure === 'gastrectomy';
+    const isCric = activeProcedure === 'cricothyroidotomy';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
-    $('hudPhase').textContent = `${activeExam ? '[OSCE] ' : ''}${title.toUpperCase()} · ${toolName}`;
+    const examPrefix = activeCircuit
+      ? `[CIRCUIT ${activeCircuit.index + 1}/${activeCircuit.circuit.stations.length}] `
+      : activeExam
+        ? '[OSCE] '
+        : '';
+    $('hudPhase').textContent = `${examPrefix}${title.toUpperCase()} · ${toolName}`;
     $('opPhaseTitle').textContent = title;
     $('opGuidance').textContent = guide;
 
@@ -616,11 +667,13 @@
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
     $('valRr').textContent = Math.round(sim.vitals.rr);
-    $('valCo2').textContent = isVasc
-      ? `${sim.vitals.etco2} / OPEN`
-      : isThor
-        ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
-        : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
+    $('valCo2').textContent = isCric
+      ? `${Math.round(sim.vitals.etco2)} / ${sim.ventilationConfirmed ? 'BVM' : 'CICO'}`
+      : isVasc
+        ? `${sim.vitals.etco2} / OPEN`
+        : isThor
+          ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
+          : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
     $('valEbl').textContent = sim.vitals.eblMl.toFixed(0);
 
     const mins = Math.floor(sim.elapsedSeconds / 60);
@@ -633,10 +686,15 @@
       const rem = Math.max(0, activeExam.timeLimitS - sim.elapsedSeconds);
       const rm = Math.floor(rem / 60);
       const rs = Math.floor(rem % 60);
+      $('osceTimerLabel').textContent = activeCircuit
+        ? `CIRCUIT ${activeCircuit.index + 1}/${activeCircuit.circuit.stations.length}`
+        : 'OSCE EXAM';
       $('valOsceTimer').textContent = `${String(rm).padStart(2, '0')}:${String(rs).padStart(2, '0')}`;
       $('valOsceTimer').style.color = rem <= 30 ? '#ff6470' : '#ffbe55';
       $('examBtn').classList.add('active-pill');
-      $('examBtn').textContent = 'OSCE: ACTIVE';
+      $('examBtn').textContent = activeCircuit
+        ? `CIRCUIT ${activeCircuit.index + 1}/${activeCircuit.circuit.stations.length}`
+        : 'OSCE: ACTIVE';
     } else {
       osceBox.hidden = true;
       $('examBtn').classList.remove('active-pill');
@@ -644,7 +702,9 @@
     }
     $('autoRetractBtn').disabled = Boolean(activeExam && !activeExam.autoRetractAllowed);
 
-    if (isGast) {
+    if (isCric) {
+      $('hudTelemetry').textContent = `CICO AIRWAY · SpO₂ ${sim.vitals.spo2.toFixed(0)}% · EtCO₂ ${Math.round(sim.vitals.etco2)} mmHg · ETT ${sim.metrics.ettSegmentsPlaced}/2`;
+    } else if (isGast) {
       $('hudTelemetry').textContent = `30° SCOPE · CO₂ 15 mmHg · 36 Fr ${sim.bougieInserted ? 'IN' : 'OUT'} · LOADS ${sim.metrics.staplesFired}/5`;
     } else if (isThor) {
       $('hudTelemetry').textContent = `5TH ICS · LUNG ${Math.round(sim.lungExpansionPct)}% · PLEURAL AIR ${Math.round(sim.pleuralAirPct)}% · FLUID ${Math.round(sim.pleuralBloodMl)} mL`;
@@ -658,90 +718,113 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isGast
+    const items = isCric
       ? [
-          ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
-          ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
-          ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
+          ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
+          ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
+          ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
         ]
-      : isThor
+      : isGast
         ? [
-            ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
-            ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
-            ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
+            ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
+            ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
+            ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
           ]
-        : isHernia
+        : isThor
           ? [
-              ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-              ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-              ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+              ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+              ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+              ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
             ]
-          : isVasc
+          : isHernia
             ? [
-                ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-                ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-                ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+                ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+                ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+                ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
               ]
-            : isApp
+            : isVasc
               ? [
-                  ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-                  ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-                  ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                  ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+                  ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+                  ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
                 ]
-              : [
-                  ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-                  ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-                  ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-                ];
+              : isApp
+                ? [
+                    ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                    ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                    ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                  ]
+                : [
+                    ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                    ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                    ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+                  ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isGast
-      ? sim.bougieConfirmed
-      : isThor
-        ? sim.pleuralEntryConfirmed
-        : isHernia
-          ? sim.mpoConfirmed
-          : isVasc
-            ? sim.edgesConfirmed
-            : isApp
-              ? sim.baseViewConfirmed
-              : sim.cvsConfirmed;
+    const confirmed = isCric
+      ? sim.trachealConfirmed
+      : isGast
+        ? sim.bougieConfirmed
+        : isThor
+          ? sim.pleuralEntryConfirmed
+          : isHernia
+            ? sim.mpoConfirmed
+            : isVasc
+              ? sim.edgesConfirmed
+              : isApp
+                ? sim.baseViewConfirmed
+                : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isGast
+    cvsBtn.textContent = isCric
       ? confirmed
-        ? 'Bougie Calibration Confirmed ✓'
-        : 'Confirm Bougie Calibration'
-      : isThor
+        ? 'Tracheal Bougie Confirmed ✓'
+        : 'Confirm Tracheal Entry'
+      : isGast
         ? confirmed
-          ? 'Pleural Entry Confirmed ✓'
-          : 'Confirm Pleural Entry'
-        : isHernia
+          ? 'Bougie Calibration Confirmed ✓'
+          : 'Confirm Bougie Calibration'
+        : isThor
           ? confirmed
-            ? 'CV-MPO Confirmed ✓'
-            : 'Confirm CV-MPO'
-          : isVasc
+            ? 'Pleural Entry Confirmed ✓'
+            : 'Confirm Pleural Entry'
+          : isHernia
             ? confirmed
-              ? 'Intimal Prep Confirmed ✓'
-              : 'Confirm Intimal Edge Prep'
-            : isApp
+              ? 'CV-MPO Confirmed ✓'
+              : 'Confirm CV-MPO'
+            : isVasc
               ? confirmed
-                ? 'Cecal Base View Confirmed ✓'
-                : 'Confirm Cecal Base View'
-              : confirmed
-                ? 'Critical View of Safety Confirmed ✓'
-                : 'Confirm Critical View of Safety';
+                ? 'Intimal Prep Confirmed ✓'
+                : 'Confirm Intimal Edge Prep'
+              : isApp
+                ? confirmed
+                  ? 'Cecal Base View Confirmed ✓'
+                  : 'Confirm Cecal Base View'
+                : confirmed
+                  ? 'Critical View of Safety Confirmed ✓'
+                  : 'Confirm Critical View of Safety';
 
     $('bagSpecimenBtn').hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
     $('deployMeshBtn').hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
     $('verifyWaterSealBtn').hidden = !(isThor && sim.phase === 'secure_verify' && sim.metrics.suturesPlaced >= sim.metrics.suturesTotal && !sim.waterSealVerified);
     $('insertBougieBtn').hidden = !(isGast && sim.phase === 'bougie_calibration' && !sim.bougieInserted);
     $('extractRemnantBtn').hidden = !(isGast && sim.phase === 'specimen_extract' && !sim.specimenExtracted);
+    $('insertAirwayBougieBtn').hidden = !(isCric && sim.phase === 'bougie_confirmation' && !sim.bougieInserted);
+    $('confirmVentilationBtn').hidden = !(isCric && sim.phase === 'tube_ventilation' && sim.metrics.ettSegmentsPlaced >= sim.metrics.ettSegmentsTotal && !sim.ventilationConfirmed);
 
     const m = sim.metrics;
-    if (isGast) {
+    if (isCric) {
+      $('opMetrics').innerHTML = `
+        <span>Skin / Membrane</span><b>${m.skinCleared}/3 · ${m.membraneCleared}/2</b>
+        <span>Airway Bougie</span><b style="color:${m.trachealConfirmed ? '#65f0d8' : '#ffbe5c'}">${m.trachealConfirmed ? 'Ring Clicks ✓' : m.bougieInserted ? 'Inserted' : 'Pending'}</b>
+        <span>6.0 mm Cuffed ETT</span><b>${m.ettSegmentsPlaced} / ${m.ettSegmentsTotal} seated</b>
+        <span>EtCO₂ / SpO₂</span><b style="color:${m.ventilationConfirmed ? '#65f0d8' : '#ff6a78'}">${m.ventilationConfirmed ? `38 mmHg · ${sim.vitals.spo2.toFixed(0)}% ✓` : `APNEIC · ${sim.vitals.spo2.toFixed(0)}%`}</b>
+        <span>2-0 Silk Flange</span><b>${m.suturesPlaced} / ${m.suturesTotal}</b>
+        <span>Carotid / Trachea</span><b style="color:${m.carotidInjury || m.posteriorWallInjury ? '#ff6a78' : '#65f0d8'}">${m.carotidInjury ? 'CAROTID INJURY!' : m.posteriorWallInjury ? 'POST. WALL INJURY!' : 'Protected ✓'}</b>
+      `;
+    } else if (isGast) {
       $('opMetrics').innerHTML = `
         <span>Short Gastrics</span><b>${m.mobilizationCleared} / ${m.mobilizationTotal}</b>
         <span>36 Fr Bougie</span><b style="color:${m.bougieConfirmed ? '#65f0d8' : '#ffbe5c'}">${m.bougieConfirmed ? 'Calibrated ✓' : m.bougieInserted ? 'Inserted' : 'Pending'}</b>
@@ -876,17 +959,36 @@
     tierEl.className = 'badge ' + (assessment.tier === 'Attending Ready' || assessment.tier === 'Proficient' ? 'live' : assessment.tier === 'Developing' ? 'warn' : 'critical');
 
     const osceBanner = $('debriefOsceBanner');
+    const nextBtn = $('nextCircuitBtn');
+    nextBtn.hidden = true;
+
     if (activeExam) {
       const osceRes = evaluateOSCE(record, assessment, activeExam);
       note.osceExam = osceRes;
       osceBanner.hidden = false;
       osceBanner.style.borderColor = osceRes.passed ? '#2f8b67' : '#b53545';
       osceBanner.style.background = osceRes.passed ? '#0b2621' : '#2b1017';
+
+      let circuitSummaryHtml = '';
+      if (activeCircuit) {
+        activeCircuit.results[activeCircuit.index] = osceRes;
+        const hasNext = activeCircuit.index + 1 < activeCircuit.circuit.stations.length;
+        if (hasNext) {
+          nextBtn.hidden = false;
+          nextBtn.textContent = `Next OSCE Station (${activeCircuit.index + 2}/${activeCircuit.circuit.stations.length}) →`;
+        } else {
+          const summary = evaluateOSCECircuit(activeCircuit.circuit, activeCircuit.results);
+          circuitSummaryHtml = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(120,210,190,0.28);font-size:12px;color:${summary.passed ? '#65f2d6' : '#ff98a3'}">
+            <b>${summary.verdict} — ${summary.title}:</b> ${summary.passedCount}/${summary.totalStations} stations passed · Mean OSATS ${summary.meanScore}/100 · Total time ${summary.totalDurationS}s
+          </div>`;
+        }
+      }
+
       osceBanner.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
         <div><h3 style="margin:0;color:${osceRes.passed ? '#65f2d6' : '#ff8b97'}">${osceRes.verdict} — ${osceRes.title}</h3>
         <div style="font-size:12px;color:#cfe4f2;margin-top:3px">${osceRes.reasons.join(' · ')}</div></div>
         <span class="badge ${osceRes.passed ? 'live' : 'critical'}">${osceRes.durationS}s / ${osceRes.timeLimitS}s</span>
-      </div>`;
+      </div>${circuitSummaryHtml}`;
     } else {
       osceBanner.hidden = true;
     }
@@ -957,14 +1059,21 @@
                     `  Methylene-Blue Leak:     ${f.methyleneBlueLeakTest} · Remnant ${f.specimenExtracted ? 'Extracted ✓' : 'Pending'}`,
                     `  Spleen / Incisura Safe:  Spleen ${f.spleenInjury ? 'INJURY!' : 'Intact ✓'} · Incisura ${f.strictureInjury ? 'STRICTURED!' : 'Patent ✓'}`,
                   ]
-                : [
-                    `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                    `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                    `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-                  ];
+                : pType === 'cricothyroidotomy'
+                  ? [
+                      `  Midline Skin / Membrane: ${f.midlineIncisionAndMembrane} · Bougie ${f.bougieConfirmed ? 'Ring Clicks ✓' : 'Pending'}`,
+                      `  Airway Tube & Fixation:  ${f.ettPlacement} · Flange ${f.flangeFixationSutures}`,
+                      `  BVM Ventilation / EtCO2: ${f.ventilationEtCO2Confirmed ? 'Square-Wave EtCO2 38 mmHg ✓' : 'Unconfirmed'} · Final SpO2 ${f.finalSpo2Pct}%`,
+                      `  Carotid / Post. Trachea: Carotids ${f.carotidInjury ? 'INJURY!' : 'Intact ✓'} · Post. Wall ${f.posteriorWallInjury ? 'INJURY!' : 'Intact ✓'}`,
+                    ]
+                  : [
+                      `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                      `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                      `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                    ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.5 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.6 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1384,6 +1493,20 @@
         updateHud();
       }
     });
+    $('insertAirwayBougieBtn').addEventListener('click', () => {
+      if (typeof sim.insertBougie === 'function' && sim.insertBougie()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
+    $('confirmVentilationBtn').addEventListener('click', () => {
+      if (typeof sim.confirmVentilation === 'function' && sim.confirmVentilation()) {
+        audio.playAlarm('ok');
+        sim.selectTool('shears');
+        renderToolTray();
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1403,7 +1526,12 @@
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
           sim.setJawAngle(0);
-        } else if (activeProcedure === 'hernia' || activeProcedure === 'thoracostomy' || activeProcedure === 'gastrectomy') {
+        } else if (
+          activeProcedure === 'hernia' ||
+          activeProcedure === 'thoracostomy' ||
+          activeProcedure === 'gastrectomy' ||
+          activeProcedure === 'cricothyroidotomy'
+        ) {
           sim.selectTool('clipper');
           sim.setJawAngle(0);
         } else {
@@ -1437,6 +1565,15 @@
     $('finishOpBtn').addEventListener('click', openDebrief);
 
     $('closeDebriefBtn').addEventListener('click', () => $('debriefDialog').close());
+    $('nextCircuitBtn').addEventListener('click', () => {
+      if (!activeCircuit) return;
+      const nextIdx = activeCircuit.index + 1;
+      if (nextIdx < activeCircuit.circuit.stations.length) {
+        activeCircuit.index = nextIdx;
+        $('debriefDialog').close();
+        launchOsceExam(activeCircuit.circuit.stations[nextIdx], true);
+      }
+    });
     $('openReplayBtn').addEventListener('click', () => {
       if (!lastDebriefRecord) return;
       openReplay(lastDebriefRecord);
@@ -1472,7 +1609,10 @@
     $('exportJsonBtn').addEventListener('click', () => {
       if (!lastDebriefRecord) return;
       const surgeon = surgeons.find((s) => s.id === activeSurgeonId) || surgeons[0];
-      const payload = buildOperativeNote(lastDebriefRecord, surgeon);
+      const payload = {
+        ...buildOperativeNote(lastDebriefRecord, surgeon),
+        record: lastDebriefRecord,
+      };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1518,6 +1658,18 @@
       renderPortfolioTable();
       $('portfolioDialog').showModal();
     });
+    $('importCaseJsonBtn').addEventListener('click', () => $('importCaseFile').click());
+    $('importCaseFile').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        importCaseJsonObject(parsed);
+      } catch (err) {
+        showAlarm({ level: 'high', text: `Invalid Case JSON file: ${err.message}` });
+      }
+      e.target.value = '';
+    });
     $('curriculumSurgeonFilter').addEventListener('change', renderCurriculumDashboard);
     $('closePortfolioBtn').addEventListener('click', () => $('portfolioDialog').close());
     $('addSurgeonBtn').addEventListener('click', () => {
@@ -1548,9 +1700,24 @@
     window.addEventListener('resize', () => scene && scene.resize());
   }
 
+  function importCaseJsonObject(parsed) {
+    const rec = parsed?.record && Array.isArray(parsed.record.replayFrames)
+      ? parsed.record
+      : Array.isArray(parsed?.replayFrames)
+        ? parsed
+        : null;
+    if (!rec) {
+      showAlarm({ level: 'warn', text: 'Imported JSON does not contain 5 Hz replayFrames telemetry.' });
+      return false;
+    }
+    if ($('portfolioDialog').open) $('portfolioDialog').close();
+    openReplay(rec);
+    return true;
+  }
+
   function populateCustomCases(procId) {
     const sel = $('customCase');
-    const meta = PROCEDURES[procId] || PROCEDURES.gastrectomy;
+    const meta = PROCEDURES[procId] || PROCEDURES.cricothyroidotomy;
     sel.innerHTML = '';
     for (const c of Object.values(meta.cases)) {
       const opt = document.createElement('option');
@@ -1560,7 +1727,8 @@
     }
   }
 
-  function launchOsceExam(scenario) {
+  function launchOsceExam(scenario, keepCircuit = false) {
+    if (!keepCircuit) activeCircuit = null;
     const cfg = normalizeScenario(scenario);
     activeExam = cfg;
     examCrisisTriggered = false;
@@ -1577,8 +1745,15 @@
     updateHud();
   }
 
+  function launchOsceCircuit(circuit) {
+    if (!circuit || !Array.isArray(circuit.stations) || !circuit.stations.length) return;
+    activeCircuit = { circuit, index: 0, results: [] };
+    launchOsceExam(circuit.stations[0], true);
+  }
+
   function exitOsceExam() {
     activeExam = null;
+    activeCircuit = null;
     examCrisisTriggered = false;
     if (scene) {
       scene.showGuides = true;
@@ -1590,6 +1765,26 @@
 
   function renderExamDialog() {
     $('exitOsceBtn').hidden = !activeExam;
+
+    const circBox = $('osceCircuitList');
+    if (circBox) {
+      circBox.innerHTML = '';
+      for (const circ of DEFAULT_OSCE_CIRCUITS) {
+        const card = document.createElement('div');
+        card.className = 'domain-card';
+        card.innerHTML = `
+          <div style="font-weight:700;font-size:12.5px;color:#65f2d6">${circ.title}</div>
+          <div style="font-size:11px;color:#93b3c8;margin:4px 0 8px">${circ.description}</div>
+          <button class="primary" style="width:100%;padding:5px 8px;font-size:11.5px">Start 3-Station Board Circuit</button>
+        `;
+        card.querySelector('button').addEventListener('click', () => {
+          launchOsceCircuit(circ);
+          $('examDialog').close();
+        });
+        circBox.appendChild(card);
+      }
+    }
+
     const allScenarios = [...customScenarios, ...DEFAULT_OSCE_PRESETS];
     const box = $('oscePresetList');
     box.innerHTML = '';
@@ -1656,7 +1851,7 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(!['vascular', 'thoracostomy'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
+      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
     }
 
@@ -1685,6 +1880,8 @@
     openDebrief,
     openReplay,
     launchOsceExam,
+    launchOsceCircuit,
+    importCaseJsonObject,
     exitOsceExam,
     updateHud,
   };

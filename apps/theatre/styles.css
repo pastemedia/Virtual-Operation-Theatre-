@@ -497,16 +497,16 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 
 .curriculum-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
   margin-top: 8px;
 }
 .milestone-card {
   background: #0a1b28;
   border: 1px solid #234054;
   border-radius: 8px;
-  padding: 7px 8px;
-  font-size: 11px;
+  padding: 6px 6px;
+  font-size: 10.5px;
 }
 .milestone-card .m-title { font-weight: 700; color: #dcebf7; margin-bottom: 3px; }
 .milestone-card .m-level { display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; margin-bottom: 3px; }

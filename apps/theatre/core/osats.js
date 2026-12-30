@@ -752,6 +752,138 @@
     };
   }
 
+  function verifyCricothyroidotomyTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const bougieEv = firstOf('airway_bougie_inserted');
+    const trachEv = firstOf('tracheal_confirmed');
+    const ettEvs = allOf('ett_advanced');
+    const etco2Ev = firstOf('etco2_confirmed');
+    const sutureEvs = allOf('flange_suture_placed');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed cricothyroidotomy missing CICO airway declaration');
+      if (!bougieEv || !trachEv) errors.push('Intratracheal gum-elastic bougie confirmation missing');
+      if (ettEvs.length < 2) errors.push('6.0 mm cuffed ETT railroad placement incomplete');
+      if (trachEv && ettEvs.some((e) => e.tick < trachEv.tick)) {
+        errors.push('6.0 mm ETT advanced prior to intratracheal bougie verification');
+      }
+      if (!etco2Ev) errors.push('BVM ventilation & waveform EtCO2 capnography confirmation missing');
+      if (sutureEvs.length < 2) errors.push('2-0 silk flange fixation sutures incomplete (requires 2)');
+      if (metrics.activeBleed) errors.push('Case ended with active neck hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(trachEv && ettEvs.length > 0 && ettEvs.every((e) => e.tick >= trachEv.tick)),
+    };
+  }
+
+  function evaluateCricothyroidotomyOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyCricothyroidotomyTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 1.8 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let efficiency = 5.0;
+    if (durationS > 120) efficiency -= Math.min(2.2, (durationS - 120) / 50);
+    efficiency -= 0.15 * Math.max(0, (m.toolExchanges || 0) - 9);
+    efficiency = clamp(Number(efficiency.toFixed(1)), 1.0, 5.0);
+
+    let neckSafety = 5.0;
+    if (m.carotidInjury) neckSafety = 1.0;
+    if (m.posteriorWallInjury) neckSafety = 1.0;
+    neckSafety -= 0.6 * (m.prematureTubeAttempts || 0);
+    neckSafety = clamp(Number(neckSafety.toFixed(1)), 1.0, 5.0);
+
+    let airwayMastery = 1.0;
+    if (m.whoTimeOutCompleted) airwayMastery += 0.5;
+    if (m.trachealConfirmed && verification.cvsConfirmedBeforeClipping) airwayMastery += 1.5;
+    if ((m.ettSegmentsPlaced || 0) >= 2 && m.ventilationConfirmed) airwayMastery += 1.2;
+    if ((m.suturesPlaced || 0) >= 2) airwayMastery += 0.8;
+    if (!verification.valid) airwayMastery = Math.min(airwayMastery, 2.0);
+    airwayMastery = clamp(Number(airwayMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number(m.eblMl || 0);
+    const finalSpo2 = Number(record?.vitals?.spo2 || 0);
+    let oxygenationControl = 5.0;
+    if (!m.ventilationConfirmed || finalSpo2 < 94) oxygenationControl -= 2.0;
+    if (ebl > 60) oxygenationControl -= Math.min(2.0, (ebl - 60) / 140);
+    if (m.activeBleed) oxygenationControl = 1.0;
+    oxygenationControl = clamp(Number(oxygenationControl.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Midline Anterior Neck Landmark Accuracy', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · cricothyroid membrane corridor` },
+      { id: 'bimanual_dexterity', name: 'Laryngeal Handshake & Controlled Incision', score: bimanualDexterity, detail: `Skin ${m.skinCleared || 0}/3 · Membrane ${m.membraneCleared || 0}/2` },
+      { id: 'efficiency', name: 'CICO Airway Rescue Time & Flow', score: efficiency, detail: `${durationS.toFixed(1)} s · ${m.toolExchanges || 0} instrument transitions` },
+      { id: 'neck_safety', name: 'Carotid Sheath & Posterior Tracheal Safety', score: neckSafety, detail: `${m.carotidInjury ? 'CAROTID INJURY' : 'Carotids intact ✓'} · ${m.posteriorWallInjury ? 'POST. WALL INJURY' : 'Trachea intact ✓'}` },
+      { id: 'airway_mastery', name: 'Bougie Ring Click, 6.0 mm ETT & 2-0 Silk', score: airwayMastery, detail: `${m.trachealConfirmed ? 'Bougie confirmed ✓' : 'Unverified'} · ETT ${m.ettSegmentsPlaced || 0}/2 · Silk ${m.suturesPlaced || 0}/2` },
+      { id: 'oxygenation', name: 'EtCO2 Capnography & SpO2 Recovery', score: oxygenationControl, detail: `${m.ventilationConfirmed ? 'EtCO2 38 mmHg ✓' : 'Apneic'} · SpO2 ${finalSpo2.toFixed(0)}% · EBL ${ebl.toFixed(0)} mL` },
+    ];
+
+    const weights = [0.14, 0.14, 0.14, 0.22, 0.20, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.carotidInjury) {
+      criticalSafetyEvents.push('Lateral Carotid / Internal Jugular Sheath Vascular Injury');
+      composite = Math.min(composite, 45);
+    }
+    if (m.posteriorWallInjury) {
+      criticalSafetyEvents.push('Posterior Tracheal Wall / Sub-Cricoid Perforation Injury');
+      composite = Math.min(composite, 45);
+    }
+    if (m.prematureTubeAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted 6.0 mm ETT insertion prior to gum-elastic bougie verification (${m.prematureTubeAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.carotidInjury || m.posteriorWallInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / DAS CICO (Synthetic Emergency Surgical Cricothyroidotomy Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -767,6 +899,9 @@
     }
     if (record?.procedureType === 'gastrectomy') {
       return evaluateGastrectomyOSATS(record);
+    }
+    if (record?.procedureType === 'cricothyroidotomy') {
+      return evaluateCricothyroidotomyOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -881,7 +1016,9 @@
               ? 'thoracostomy'
               : record?.procedureType === 'gastrectomy'
                 ? 'gastrectomy'
-                : 'cholecystectomy';
+                : record?.procedureType === 'cricothyroidotomy'
+                  ? 'cricothyroidotomy'
+                  : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -889,6 +1026,7 @@
       hernia: 'Laparoscopic Inguinal Hernia Repair (TAPP)',
       thoracostomy: 'Emergency Tube Thoracostomy',
       gastrectomy: 'Laparoscopic Sleeve Gastrectomy',
+      cricothyroidotomy: 'Emergency Surgical Cricothyroidotomy',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -897,6 +1035,7 @@
       hernia: 'Critical View of Myopectineal Orifice (CV-MPO)',
       thoracostomy: '360° Finger Thoracostomy & Pleural Entry Confirmation',
       gastrectomy: '36 Fr Bougie & Incisura Angularis Calibration View',
+      cricothyroidotomy: 'Laryngeal Handshake & Intratracheal Bougie Ring-Click Confirmation',
     };
 
     const findings =
@@ -958,19 +1097,32 @@
                     estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                     complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                   }
-                : {
-                    arteryClipsApplied: m.arteryClips || 0,
-                    ductClipsApplied: m.ductClips || 0,
-                    arteryDivided: !!m.arteryDivided,
-                    ductDivided: !!m.ductDivided,
-                    gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                    estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                    complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                  };
+                : pType === 'cricothyroidotomy'
+                  ? {
+                      midlineIncisionAndMembrane: `Skin ${m.skinCleared || 0}/3 · Membrane ${m.membraneCleared || 0}/2`,
+                      bougieConfirmed: !!m.trachealConfirmed,
+                      ettPlacement: `${m.ettSegmentsPlaced || 0}/${m.ettSegmentsTotal || 2} (6.0 mm Cuffed ETT)`,
+                      ventilationEtCO2Confirmed: !!m.ventilationConfirmed,
+                      flangeFixationSutures: `${m.suturesPlaced || 0}/${m.suturesTotal || 2} (2-0 Silk)`,
+                      finalSpo2Pct: Number((record?.vitals?.spo2 || 0).toFixed(0)),
+                      carotidInjury: !!m.carotidInjury,
+                      posteriorWallInjury: !!m.posteriorWallInjury,
+                      estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                      complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                    }
+                  : {
+                      arteryClipsApplied: m.arteryClips || 0,
+                      ductClipsApplied: m.ductClips || 0,
+                      arteryDivided: !!m.arteryDivided,
+                      ductDivided: !!m.ductDivided,
+                      gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                      estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                      complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                    };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.5.0',
+      version: '6.6.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1002,7 +1154,9 @@
                     ? !!m.pleuralEntryConfirmed
                     : pType === 'gastrectomy'
                       ? !!m.bougieConfirmed
-                      : !!m.cvsConfirmed,
+                      : pType === 'cricothyroidotomy'
+                        ? !!m.trachealConfirmed
+                        : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1022,6 +1176,7 @@
     verifyHerniaTimeline,
     verifyThoracostomyTimeline,
     verifyGastrectomyTimeline,
+    verifyCricothyroidotomyTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

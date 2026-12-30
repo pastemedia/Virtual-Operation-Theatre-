@@ -41,10 +41,119 @@
       passingScore: 85,
       author: 'MIS / Bariatric Fellowship',
     },
+    {
+      id: 'osce_cico_airway',
+      title: 'OSCE Station 4 — Maxillofacial Trauma CICO Airway Rescue',
+      procedureType: 'cricothyroidotomy',
+      caseId: 'facial_trauma_cico',
+      timeLimitS: 150,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'ATLS / Emergency Airway Faculty',
+    },
+  ];
+
+  const DEFAULT_OSCE_CIRCUITS = [
+    {
+      id: 'circuit_trauma_atls',
+      title: 'Trauma & ATLS Board Circuit (3 Stations)',
+      description: 'Sequential blind resuscitation circuit: CICO Surgical Airway → Tension Pneumothorax Chest Tube → Femoral Vascular Control.',
+      stations: [
+        {
+          id: 'trauma_st1_cico',
+          title: 'Station 1/3 — Maxillofacial Trauma CICO Airway Rescue',
+          procedureType: 'cricothyroidotomy',
+          caseId: 'facial_trauma_cico',
+          timeLimitS: 150,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'ATLS Board Circuit',
+        },
+        {
+          id: 'trauma_st2_thoracostomy',
+          title: 'Station 2/3 — Right Tension Pneumothorax Chest Tube',
+          procedureType: 'thoracostomy',
+          caseId: 'tension_pneumothorax',
+          timeLimitS: 180,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'ATLS Board Circuit',
+        },
+        {
+          id: 'trauma_st3_vascular',
+          title: 'Station 3/3 — Femoral Arterial Laceration & 5-0 Prolene Repair',
+          procedureType: 'vascular',
+          caseId: 'femoral_laceration',
+          timeLimitS: 210,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'ATLS Board Circuit',
+        },
+      ],
+    },
+    {
+      id: 'circuit_mis_board',
+      title: 'MIS & General Surgery Board Circuit (3 Stations)',
+      description: 'Sequential laparoscopic mastery circuit: Acute Cholecystitis → Indirect Inguinal Hernia TAPP → Sleeve Gastrectomy.',
+      stations: [
+        {
+          id: 'mis_st1_chole',
+          title: 'Station 1/3 — Acute Cholecystitis (CVS Verification)',
+          procedureType: 'cholecystectomy',
+          caseId: 'acute_cholecystitis',
+          timeLimitS: 240,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'MIS Board Circuit',
+        },
+        {
+          id: 'mis_st2_hernia',
+          title: 'Station 2/3 — Indirect Inguinal Hernia (TAPP CV-MPO)',
+          procedureType: 'hernia',
+          caseId: 'indirect_inguinal',
+          timeLimitS: 240,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'MIS Board Circuit',
+        },
+        {
+          id: 'mis_st3_sleeve',
+          title: 'Station 3/3 — Laparoscopic Sleeve Gastrectomy',
+          procedureType: 'gastrectomy',
+          caseId: 'standard_obesity',
+          timeLimitS: 240,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'MIS Board Circuit',
+        },
+      ],
+    },
   ];
 
   function normalizeScenario(raw) {
-    const validProcs = ['cholecystectomy', 'appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy'];
+    const validProcs = [
+      'cholecystectomy',
+      'appendectomy',
+      'vascular',
+      'hernia',
+      'thoracostomy',
+      'gastrectomy',
+      'cricothyroidotomy',
+    ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {
       id: String(raw?.id || 'custom_' + Date.now()),
@@ -93,10 +202,37 @@
     };
   }
 
+  function evaluateOSCECircuit(circuit, stationResults) {
+    const stations = Array.isArray(circuit?.stations) ? circuit.stations : [];
+    const results = Array.isArray(stationResults) ? stationResults : [];
+    const totalStations = stations.length;
+    const completedStations = results.length;
+    const passedCount = results.filter((r) => r && r.passed).length;
+    const scores = results.map((r) => (Number.isFinite(r?.achievedScore) ? r.achievedScore : 0));
+    const meanScore = scores.length ? Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)) : 0;
+    const totalDurationS = Number(results.reduce((a, r) => a + (Number(r?.durationS) || 0), 0).toFixed(1));
+    const allPassed = totalStations > 0 && completedStations === totalStations && passedCount === totalStations;
+
+    return {
+      circuitId: circuit?.id || 'custom_circuit',
+      title: circuit?.title || 'Multi-Station OSCE Circuit',
+      totalStations,
+      completedStations,
+      passedCount,
+      meanScore,
+      totalDurationS,
+      passed: allPassed,
+      verdict: allPassed ? 'BOARD CIRCUIT PASS' : 'BOARD CIRCUIT INCOMPLETE / FAIL',
+      results,
+    };
+  }
+
   const api = {
     DEFAULT_OSCE_PRESETS,
+    DEFAULT_OSCE_CIRCUITS,
     normalizeScenario,
     evaluateOSCE,
+    evaluateOSCECircuit,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
