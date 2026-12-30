@@ -45,18 +45,20 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.3", body)
+        self.assertIn("Omega Virtual OT 6.4", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
         self.assertIn("OmegaHernia", body)
+        self.assertIn("OmegaThoracostomy", body)
         self.assertIn("OmegaReplay", body)
+        self.assertIn("OmegaCurriculum", body)
 
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.3.0")
-        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular", "hernia"])
+        self.assertEqual(data["version"], "6.4.0")
+        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy"])
         self.assertTrue(Path(data["dbPath"]).exists())
 
         # When local Pulse binaries are not staged, /api/live/pulse/step returns 503 without mocking

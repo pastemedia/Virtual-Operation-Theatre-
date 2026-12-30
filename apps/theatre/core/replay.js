@@ -28,6 +28,10 @@
     base_view_confirmed: { label: 'Base & Ureter View', severity: 'good' },
     intimal_edges_confirmed: { label: 'Intimal Edges Ready', severity: 'good' },
     mpo_confirmed: { label: 'CV-MPO Verified', severity: 'good' },
+    pleural_entry_confirmed: { label: '360° Finger Sweep', severity: 'good' },
+    pleura_decompressed: { label: 'Tension Decompressed', severity: 'good' },
+    lung_reexpanded: { label: 'Lung 100% Re-Expanded', severity: 'good' },
+    water_seal_confirmed: { label: 'Water-Seal Tidaling', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -37,12 +41,15 @@
     nerve_vein_injury: { label: 'Nerve / Vein Injury', severity: 'critical' },
     doom_violation: { label: 'Triangle of Doom Violation', severity: 'critical' },
     pain_violation: { label: 'Triangle of Pain Violation', severity: 'critical' },
+    van_injury: { label: 'Intercostal VAN Injury', severity: 'critical' },
+    organ_injury: { label: 'Diaphragm / Organ Injury', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
     premature_clip_attempt: { label: 'Premature Clip Block', severity: 'warn' },
     premature_tack_attempt: { label: 'Premature Tack Block', severity: 'warn' },
     premature_tack_blocked: { label: 'Premature Tack Block', severity: 'warn' },
+    premature_tube_blocked: { label: 'Premature Tube Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -141,7 +148,39 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'hernia') {
+    if (pType === 'thoracostomy') {
+      // 4th Rib + VAN red neurovascular danger band
+      ctx.fillStyle = 'rgba(255,70,88,0.18)';
+      ctx.fillRect(toX(-24), toY(8.8), toX(24) - toX(-24), toY(5.0) - toY(8.8));
+      ctx.strokeStyle = 'rgba(240,234,218,0.85)';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(toX(-28), toY(9.5));
+      ctx.lineTo(toX(28), toY(9.5));
+      ctx.stroke();
+
+      // 5th Rib (safe superior border corridor)
+      ctx.beginPath();
+      ctx.moveTo(toX(-28), toY(-5.5));
+      ctx.lineTo(toX(28), toY(-5.5));
+      ctx.stroke();
+
+      // Diaphragm danger floor
+      ctx.strokeStyle = 'rgba(255,150,90,0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(toX(-28), toY(-13));
+      ctx.lineTo(toX(28), toY(-13));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255,118,132,0.85)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('4TH RIB + VAN NEUROVASCULAR DANGER ZONE', toX(-14), toY(6.4));
+      ctx.fillStyle = 'rgba(130,240,214,0.8)';
+      ctx.fillText('SAFE 5TH ICS CORRIDOR (SUPERIOR 5TH RIB)', toX(-14), toY(-3.2));
+      ctx.fillStyle = 'rgba(255,180,120,0.75)';
+      ctx.fillText('DIAPHRAGM / LIVER DOME', toX(-10), toY(-15.5));
+    } else if (pType === 'hernia') {
       // Triangle of Doom (crimson) & Triangle of Pain (amber)
       const fillTri = (pts, fill, stroke, label, lx, ly) => {
         ctx.beginPath();

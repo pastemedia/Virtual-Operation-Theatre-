@@ -176,8 +176,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -346,7 +346,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.3 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.4 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -360,7 +360,7 @@ def render_operative_note_html(row: dict) -> str:
 
   <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking/insertion)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking/insertion'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
   <p>{(
@@ -376,6 +376,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>15×10 cm Polypropylene Mesh:</b> {'Deployed ✓' if findings.get('meshDeployed') else 'Not deployed'} · <b>Safe Tacks:</b> {esc(str(findings.get('safeTacksPlaced', '0/4')))}<br>"
       f"<b>Peritoneal Closure:</b> {esc(str(findings.get('peritonealClosureStitches', '0/3')))} stitches · <b>No-Tack Zones:</b> Doom {'VIOLATED' if findings.get('triangleOfDoomViolation') else 'Spared ✓'} · Pain {'VIOLATED' if findings.get('triangleOfPainViolation') else 'Spared ✓'}<br>"
   ) if proc.get('type') == 'hernia' else (
+      f"<b>5th ICS Entry &amp; Blunt Kelly Dissection:</b> {esc(str(findings.get('skinIncisionAndKellyLayers', '')))}<br>"
+      f"<b>Chest Tube Placement &amp; Fixation:</b> {esc(str(findings.get('chestTubeAdvancement', '')))} · <b>0-Silk Stay Sutures:</b> {esc(str(findings.get('silkStaySutures', '0/2')))}<br>"
+      f"<b>Lung Re-Expansion &amp; Tidaling:</b> {esc(str(findings.get('lungExpansionPct', 0)))}% expanded · <b>Water-Seal:</b> {'Confirmed ✓' if findings.get('waterSealVerified') else 'Pending'} · <b>VAN / Diaphragm:</b> {'INJURY!' if (findings.get('vanInjury') or findings.get('organInjury')) else 'Protected ✓'}<br>"
+  ) if proc.get('type') == 'thoracostomy' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -496,9 +500,9 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.3.0",
+                        "version": "6.4.0",
                         "dbPath": str(store.db_path),
-                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia"],
+                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy"],
                         **engines,
                     }
                 )

@@ -389,6 +389,92 @@ def main() -> int:
                 page.click("#closeReplayBtn")
                 page.click("#closePortfolioBtn")
 
+                # 10. Switch Procedure -> Emergency Tube Thoracostomy (Right Tension Pneumothorax) + 5-Specialty Curriculum Progression
+                page.select_option("#procedureSelect", "thoracostomy")
+                page.select_option("#caseSelect", "tension_pneumothorax")
+                page.locator("#ctSlice").fill("12")
+                page.locator("#ctSlice").dispatch_event("input")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "12_thoracostomy_ct_ribs.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.incisionSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 45 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.dissectionSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('pad');
+                      for (const site of sim.anatomy.sweepSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      for (const t of sim.anatomy.tubeTargets) {
+                        sim.moveRight(t.pos[0], t.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 10; i++) sim.step();
+                      }
+                      sim.selectTool('suction');
+                      sim.rightActive = true;
+                      for (let i = 0; i < 120 && sim.phase === 'tube_insertion'; i++) sim.step();
+                      sim.rightActive = false;
+                      for (let i = 0; i < 50; i++) sim.step();
+                      sim.selectTool('shears');
+                      for (const s of sim.anatomy.sutureSites) {
+                        sim.moveRight(s.pos[0], s.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 10; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#verifyWaterSealBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "13_thoracostomy_reexpanded.png"))
+
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                thor_score = page.locator("#debriefScore").text_content()
+                thor_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
+                page.click("#closeDebriefBtn")
+
+                # Open Surgeon Log & Curriculum and verify 5/5 Specialties Autonomous progression chart!
+                page.click("#portfolioBtn")
+                page.wait_for_selector("#portfolioDialog[open]")
+                curr_badge = page.locator("#curriculumCompletionBadge").text_content()
+                assert "100% Autonomous (5/5 Specialties)" in curr_badge, f"Unexpected curriculum badge: {curr_badge}"
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
+                page.click("#closePortfolioBtn")
+
                 browser.close()
         finally:
             server.shutdown()
@@ -396,9 +482,9 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.3 Playwright E2E -> Chole {score_text} ({tier_text}) + "
-            f"Appendectomy {app_score} ({app_tier}) + Vascular {vasc_score} ({vasc_tier}) + "
-            f"Hernia TAPP {hernia_score} ({hernia_tier}) + Kinematic Replay ({cue_count} cues), SQLite + Faculty verified"
+            f"PASS Omega Virtual OT 6.4 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} ({thor_tier}) + "
+            f"Replay ({cue_count} cues) + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

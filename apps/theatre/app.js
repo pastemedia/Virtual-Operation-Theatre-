@@ -1,7 +1,8 @@
-// Omega Virtual OT 6.3 — Multi-Specialty Operating Theatre Controller
-// Supports Cholecystectomy, Appendectomy, Vascular Trauma, and Inguinal Hernia (TAPP)
-// with unified 3D WebGL viewport, axial CT/CTA viewer, WHO Time-Out, OSATS/GOALS debriefs,
-// Interactive Kinematic Replay, procedural OR audio, live waveforms, and SQLite persistence.
+// Omega Virtual OT 6.4 — Multi-Specialty Operating Theatre Controller
+// Supports Cholecystectomy, Appendectomy, Vascular Trauma, Inguinal Hernia (TAPP), and
+// Emergency Tube Thoracostomy with 3D WebGL viewport, axial CT/CTA, WHO Time-Out,
+// OSATS/GOALS debriefs, Interactive Kinematic Replay, 5-Specialty Curriculum Analytics,
+// procedural OR audio, live waveforms, and SQLite persistence.
 (function () {
   'use strict';
 
@@ -9,8 +10,10 @@
   const { APPENDECTOMY_CASES, APPENDECTOMY_WHO_ITEMS, APPENDECTOMY_TOOLS, AppendectomyCase } = window.OmegaAppendectomy;
   const { VASCULAR_CASES, VASCULAR_WHO_ITEMS, VASCULAR_TOOLS, VascularCase } = window.OmegaVascular;
   const { HERNIA_CASES, HERNIA_WHO_ITEMS, HERNIA_TOOLS, HerniaTAPPCase } = window.OmegaHernia;
+  const { THORACOSTOMY_CASES, THORACOSTOMY_WHO_ITEMS, THORACOSTOMY_TOOLS, ThoracostomyCase } = window.OmegaThoracostomy;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
+  const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
   const { LaparoscopicScene } = window.OmegaScene;
@@ -95,6 +98,25 @@
         { id: 'peritoneal_closure', label: '6. Flap Closure' },
       ],
       create: (caseId) => new HerniaTAPPCase(caseId),
+    },
+    thoracostomy: {
+      title: 'Emergency Tube Thoracostomy',
+      cases: THORACOSTOMY_CASES,
+      whoItems: THORACOSTOMY_WHO_ITEMS,
+      tools: THORACOSTOMY_TOOLS,
+      ctHeading: 'Pre-Op Thoracic Axial CT (Right Chest)',
+      safetyHeading: '360° Finger Thoracostomy & Pleural Safety',
+      retractLabel: 'Stabilize 5th ICS Wall',
+      defaultCase: 'tension_pneumothorax',
+      phases: [
+        { id: 'briefing', label: '1. ATLS Time-Out' },
+        { id: 'landmark_incision', label: '2. 5th Rib Incision' },
+        { id: 'blunt_dissection', label: '3. Kelly Pleura Pop' },
+        { id: 'finger_sweep', label: '4. 360° Finger Sweep' },
+        { id: 'tube_insertion', label: '5. 32 Fr & Re-Expand' },
+        { id: 'secure_verify', label: '6. Silk & Tidaling' },
+      ],
+      create: (caseId) => new ThoracostomyCase(caseId),
     },
   };
 
@@ -259,7 +281,7 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed),
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
@@ -393,6 +415,28 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'thoracostomy') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['ATLS Thoracic Trauma Time-Out', 'Review thoracic axial CT (mediastinal shift, collapsed right lung, fluid level) and verify all 5 ATLS Safety Time-Out checks before incision.'];
+        case 'landmark_incision':
+          return ['Skin Incision Over Superior 5th Rib Border', 'Use #10 Scalpel [2] over the 2 amber incision zones strictly along the SUPERIOR border of the 5th rib. NEVER incise under the 4th rib (red VAN neurovascular bundle)!'];
+        case 'blunt_dissection':
+          return ['Blunt Kelly Dissection & Parietal Pleura Pop', 'Switch to Kelly Hemostat [1] and bluntly dissect the 3 cyan tissue layers over the superior 5th rib border until you pop cleanly through the parietal pleura to decompress tension!'];
+        case 'finger_sweep':
+          return ['360° Finger Thoracostomy Sweep', 'Switch to Finger Sweep [6] and hold across both cyan intrapleural zones to confirm pleural entry & release adhesions, then click "Confirm Pleural Entry".'];
+        case 'tube_insertion':
+          return sim.metrics.tubeSegmentsPlaced < 2
+            ? ['Advance 32 Fr Chest Tube Apically', 'Select 32 Fr Chest Tube [3] and click the entry tract then the apical-posterior cyan target so the sentinel drainage hole sits inside the pleural cavity.']
+            : ['Water-Seal Pleur-evac Lung Re-Expansion', 'Hold Water-Seal Suction [5] (-20 cmH₂O) to evacuate pleural air/hemothorax fluid and watch the right lung re-expand to 100% with hemodynamic recovery!'];
+        case 'secure_verify':
+          return sim.metrics.suturesPlaced < 2
+            ? ['Anchor Chest Tube with 0-Silk Stay Sutures', 'Select 0-Silk Suture [4] and place both violet stay sutures around the skin incision to prevent accidental tube dislodgement.']
+            : ['Verify Water-Seal Tidaling & Finalize', 'Both 0-silk stay sutures are secure! Click "Confirm Water-Seal Tidaling" below the viewport, then finish for your ATLS OSATS debrief.'];
+        default:
+          return ['Emergency Tube Thoracostomy Complete', '32 Fr apical chest tube secured with 100% lung re-expansion and confirmed water-seal tidaling.'];
+      }
+    }
     if (activeProcedure === 'hernia') {
       switch (sim.phase) {
         case 'briefing':
@@ -487,6 +531,7 @@
     const isApp = activeProcedure === 'appendectomy';
     const isVasc = activeProcedure === 'vascular';
     const isHernia = activeProcedure === 'hernia';
+    const isThor = activeProcedure === 'thoracostomy';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     $('hudPhase').textContent = `${title.toUpperCase()} · ${toolName}`;
@@ -497,13 +542,19 @@
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
     $('valRr').textContent = Math.round(sim.vitals.rr);
-    $('valCo2').textContent = isVasc ? `${sim.vitals.etco2} / OPEN` : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
+    $('valCo2').textContent = isVasc
+      ? `${sim.vitals.etco2} / OPEN`
+      : isThor
+        ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
+        : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
     $('valEbl').textContent = sim.vitals.eblMl.toFixed(0);
 
     const mins = Math.floor(sim.elapsedSeconds / 60);
     const secs = Math.floor(sim.elapsedSeconds % 60);
     $('valTimer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    if (isVasc) {
+    if (isThor) {
+      $('hudTelemetry').textContent = `5TH ICS · LUNG ${Math.round(sim.lungExpansionPct)}% · PLEURAL AIR ${Math.round(sim.pleuralAirPct)}% · FLUID ${Math.round(sim.pleuralBloodMl)} mL`;
+    } else if (isVasc) {
       $('hudTelemetry').textContent = `CLAMP ${sim.clampTimeSeconds.toFixed(1)}s / ${sim.config.maxIschemiaS}s · POOL ${sim.poolMl.toFixed(0)} mL · ${sim.flowRestored ? 'FLOW RESTORED' : sim.vesselsClamped ? 'CLAMPED' : 'OPEN BLEED'}`;
     } else if (isHernia) {
       $('hudTelemetry').textContent = `30° SCOPE · CO₂ 12 mmHg · MESH ${sim.meshDeployed ? 'DEPLOYED' : 'PENDING'} · TACKS ${sim.metrics.tacksPlaced}/${sim.metrics.tacksTotal}`;
@@ -513,59 +564,88 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isHernia
+    const items = isThor
       ? [
-          ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-          ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-          ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+          ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+          ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+          ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
         ]
-      : isVasc
+      : isHernia
         ? [
-            ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-            ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-            ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+            ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+            ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+            ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
           ]
-        : isApp
+        : isVasc
           ? [
-              ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-              ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-              ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+              ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+              ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+              ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
             ]
-          : [
-              ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-              ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-              ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-            ];
+          : isApp
+            ? [
+                ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+              ]
+            : [
+                ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+              ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isHernia ? sim.mpoConfirmed : isVasc ? sim.edgesConfirmed : isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
+    const confirmed = isThor
+      ? sim.pleuralEntryConfirmed
+      : isHernia
+        ? sim.mpoConfirmed
+        : isVasc
+          ? sim.edgesConfirmed
+          : isApp
+            ? sim.baseViewConfirmed
+            : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isHernia
+    cvsBtn.textContent = isThor
       ? confirmed
-        ? 'CV-MPO Confirmed ✓'
-        : 'Confirm CV-MPO'
-      : isVasc
+        ? 'Pleural Entry Confirmed ✓'
+        : 'Confirm Pleural Entry'
+      : isHernia
         ? confirmed
-          ? 'Intimal Prep Confirmed ✓'
-          : 'Confirm Intimal Edge Prep'
-        : isApp
+          ? 'CV-MPO Confirmed ✓'
+          : 'Confirm CV-MPO'
+        : isVasc
           ? confirmed
-            ? 'Cecal Base View Confirmed ✓'
-            : 'Confirm Cecal Base View'
-          : confirmed
-            ? 'Critical View of Safety Confirmed ✓'
-            : 'Confirm Critical View of Safety';
+            ? 'Intimal Prep Confirmed ✓'
+            : 'Confirm Intimal Edge Prep'
+          : isApp
+            ? confirmed
+              ? 'Cecal Base View Confirmed ✓'
+              : 'Confirm Cecal Base View'
+            : confirmed
+              ? 'Critical View of Safety Confirmed ✓'
+              : 'Confirm Critical View of Safety';
 
     const bagBtn = $('bagSpecimenBtn');
     bagBtn.hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
     const meshBtn = $('deployMeshBtn');
     meshBtn.hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
+    const sealBtn = $('verifyWaterSealBtn');
+    sealBtn.hidden = !(isThor && sim.phase === 'secure_verify' && sim.metrics.suturesPlaced >= sim.metrics.suturesTotal && !sim.waterSealVerified);
 
     const m = sim.metrics;
-    if (isHernia) {
+    if (isThor) {
+      $('opMetrics').innerHTML = `
+        <span>Incision / Kelly</span><b>${m.incisionCleared}/2 · ${m.dissectionCleared}/3 layers</b>
+        <span>360° Finger Sweep</span><b>${m.sweepCleared}/2 · ${m.pleuralEntryConfirmed ? 'Confirmed ✓' : 'Pending'}</b>
+        <span>32 Fr Chest Tube</span><b>${m.tubeSegmentsPlaced} / ${m.tubeSegmentsTotal} apical</b>
+        <span>Lung Expansion</span><b style="color:${m.lungExpansionPct >= 92 ? '#65f0d8' : '#ffbe5c'}">${Math.round(m.lungExpansionPct)}%</b>
+        <span>0-Silk / Tidaling</span><b>${m.suturesPlaced}/2 · ${m.waterSealVerified ? 'Tidaling ✓' : 'Pending'}</b>
+        <span>VAN / Diaphragm</span><b style="color:${m.vanInjury || m.organInjury ? '#ff6a78' : '#65f0d8'}">${m.vanInjury ? 'VAN INJURY!' : m.organInjury ? 'ORGAN INJURY!' : 'Protected ✓'}</b>
+      `;
+    } else if (isHernia) {
       $('opMetrics').innerHTML = `
         <span>Peritoneal Flap</span><b>${m.flapCleared} / ${m.flapTotal}</b>
         <span>Sac &amp; Cord Prep</span><b>${m.sacCleared} / ${m.sacTotal}</b>
@@ -733,14 +813,21 @@
                 `  Peritoneal Flap Closure: ${f.peritonealClosureStitches} stitches`,
                 `  No-Tack Danger Zones:    Doom ${f.triangleOfDoomViolation ? 'VIOLATED!' : 'Spared ✓'} · Pain ${f.triangleOfPainViolation ? 'VIOLATED!' : 'Spared ✓'}`,
               ]
-            : [
-                `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-              ];
+            : pType === 'thoracostomy'
+              ? [
+                  `  5th ICS Entry / Kelly:   ${f.skinIncisionAndKellyLayers}`,
+                  `  Chest Tube Placement:    ${f.chestTubeAdvancement} · 0-Silk ${f.silkStaySutures}`,
+                  `  Lung Expansion / Seal:   ${f.lungExpansionPct}% expanded · Water-Seal ${f.waterSealVerified ? 'Tidaling Confirmed ✓' : 'Pending'}`,
+                  `  VAN / Diaphragm Safety:  VAN ${f.vanInjury ? 'INJURY!' : 'Intact ✓'} · Organ ${f.organInjury ? 'INJURY!' : 'Intact ✓'}`,
+                ]
+              : [
+                  `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                  `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                  `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.3 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.4 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -847,7 +934,36 @@
     renderReplayDisplay();
   }
 
+  function renderCurriculumDashboard() {
+    const sel = $('curriculumSurgeonFilter');
+    const prevVal = sel.value || 'ALL';
+    sel.innerHTML = '<option value="ALL">All Cohort Surgeons</option>';
+    for (const s of surgeons) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = `${s.name} (${s.role})`;
+      sel.appendChild(opt);
+    }
+    sel.value = Array.from(sel.options).some((o) => o.value === prevVal) ? prevVal : 'ALL';
+
+    const prog = computeProgression(savedCases, sel.value);
+    $('curriculumCompletionBadge').textContent = `${prog.curriculumCompletionPct}% Autonomous (${prog.autonomousCount}/${prog.totalSpecialties} Specialties)`;
+    renderCurriculumCharts($('curriculumChartCanvas'), prog);
+
+    $('curriculumGrid').innerHTML = prog.bySpecialty
+      .map((sp) => {
+        const cls = sp.entrustment.replace(/\s+/g, '');
+        return `<div class="milestone-card">
+          <div class="m-title">${sp.short}</div>
+          <span class="m-level ${cls}">${sp.entrustment}</span>
+          <div style="color:#9ab6ca">${sp.completedCount} done · Best ${sp.completedCount ? sp.bestScore : '—'}</div>
+        </div>`;
+      })
+      .join('');
+  }
+
   function renderPortfolioTable() {
+    renderCurriculumDashboard();
     const completed = savedCases.filter((c) => c.completed && Number.isFinite(c.compositeScore));
     const avgScore = completed.length
       ? (completed.reduce((s, c) => s + c.compositeScore, 0) / completed.length).toFixed(1)
@@ -1113,6 +1229,12 @@
         updateHud();
       }
     });
+    $('verifyWaterSealBtn').addEventListener('click', () => {
+      if (typeof sim.verifyWaterSeal === 'function' && sim.verifyWaterSeal()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1132,7 +1254,7 @@
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
           sim.setJawAngle(0);
-        } else if (activeProcedure === 'hernia') {
+        } else if (activeProcedure === 'hernia' || activeProcedure === 'thoracostomy') {
           sim.selectTool('clipper');
           sim.setJawAngle(0);
         } else {
@@ -1212,6 +1334,7 @@
       renderPortfolioTable();
       $('portfolioDialog').showModal();
     });
+    $('curriculumSurgeonFilter').addEventListener('change', renderCurriculumDashboard);
     $('closePortfolioBtn').addEventListener('click', () => $('portfolioDialog').close());
     $('addSurgeonBtn').addEventListener('click', () => {
       createSurgeonProfile($('newSurgeonName').value, $('newSurgeonRole').value, $('newSurgeonInst').value);
@@ -1281,7 +1404,7 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(activeProcedure !== 'vascular' && sim.rightActive && sim.rightTool === 'hook');
+      audio.setCautery(!['vascular', 'thoracostomy'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
     }
 

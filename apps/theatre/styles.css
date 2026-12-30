@@ -493,6 +493,27 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 .cue-chip.critical { border-color: #b53545; background: #2f1119; color: #ff949f; }
 .cue-chip.info { border-color: #2c628f; background: #0e2438; color: #9cd4ff; }
 
+.curriculum-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+.milestone-card {
+  background: #0a1b28;
+  border: 1px solid #234054;
+  border-radius: 8px;
+  padding: 7px 8px;
+  font-size: 11px;
+}
+.milestone-card .m-title { font-weight: 700; color: #dcebf7; margin-bottom: 3px; }
+.milestone-card .m-level { display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; margin-bottom: 3px; }
+.milestone-card .m-level.Autonomous { background: #0c3128; color: #65f2d6; border: 1px solid #2d8a6d; }
+.milestone-card .m-level.Proficient { background: #0e2940; color: #7cd4ff; border: 1px solid #2a6a99; }
+.milestone-card .m-level.Supervised { background: #2e230d; color: #ffd982; border: 1px solid #967222; }
+.milestone-card .m-level.Remediation { background: #31121a; color: #ff949f; border: 1px solid #a83242; }
+.milestone-card .m-level.NotStarted { background: #122230; color: #83a0b5; border: 1px solid #264054; }
+
 .disclaimer-bar {
   text-align: center;
   font-size: 11px;
@@ -506,4 +527,5 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
   .workspace { grid-template-columns: 1fr; }
   .tray-bar { grid-template-columns: repeat(3, 1fr); }
   .domain-grid { grid-template-columns: 1fr; }
+  .curriculum-grid { grid-template-columns: repeat(2, 1fr); }
 }

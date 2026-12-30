@@ -595,6 +595,141 @@
     ctx.restore();
   }
 
+  function drawThoracostomyCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'tension_pneumothorax';
+    const showLabels = options.showLabels !== false;
+    const isPneumo = caseId === 'tension_pneumothorax';
+    const isHemo = caseId === 'massive_hemothorax';
+    const isEmpyema = caseId === 'empyema_loculated';
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5;
+    const cy = h * 0.53;
+    ctx.save();
+
+    // Thoracic chest wall contour + rib cage
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.42, h * 0.34, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(42);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = shade(84);
+    ctx.stroke();
+
+    // Thoracic vertebra (posterior) & sternum (anterior)
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.22, 16, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - h * 0.29, 13, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bilateral thoracic cavities (image LEFT = patient RIGHT hemithorax!)
+    const shiftX = isPneumo ? 14 : isHemo ? 7 : 3;
+
+    // Patient LEFT normal lung (image RIGHT)
+    ctx.fillStyle = '#0c131a';
+    ctx.beginPath();
+    ctx.ellipse(cx + w * 0.19 + shiftX * 0.3, cy + 2, w * 0.16, h * 0.24, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Patient RIGHT hemithorax (image LEFT) — dark air (pneumothorax) or fluid-filled (hemothorax / empyema)
+    ctx.fillStyle = isPneumo ? '#05080c' : '#101820';
+    ctx.beginPath();
+    ctx.ellipse(cx - w * 0.19, cy + 2, w * 0.18, h * 0.25, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dependent hemothorax blood meniscus or loculated empyema pocket
+    if (isHemo || isEmpyema) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(cx - w * 0.19, cy + 2, w * 0.18, h * 0.25, -0.1, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = isHemo ? shade(98) : shade(74);
+      ctx.fillRect(cx - w * 0.4, cy - 8, w * 0.42, h * 0.4);
+      if (isEmpyema) {
+        // Thickened enhancing "split pleura" rim + septations
+        ctx.strokeStyle = shade(185);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(cx - w * 0.22, cy + 12, 30, 22, -0.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Collapsed RIGHT lung medially compressed against hilum
+    const lungR = isPneumo ? 14 : isHemo ? 20 : 24;
+    const rightLungX = cx - w * 0.09 + shiftX * 0.4;
+    const rightLungY = cy - 4;
+    ctx.fillStyle = shade(68);
+    ctx.beginPath();
+    ctx.ellipse(rightLungX, rightLungY, lungR, lungR * 1.15, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(145);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Heart & Mediastinum (shifted contralaterally in tension pneumothorax!)
+    const heartX = cx + 6 + shiftX;
+    const heartY = cy - 6;
+    ctx.fillStyle = shade(118);
+    ctx.beginPath();
+    ctx.ellipse(heartX, heartY, 24, 27, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Triangle of Safety 5th ICS lateral entry arrow (image FAR LEFT)
+    const entryX = cx - w * 0.39;
+    const entryY = cy - 2;
+    ctx.strokeStyle = '#5ef2d6';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(entryX - 10, entryY);
+    ctx.lineTo(entryX + 10, entryY);
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx - w * 0.26, cy - 16, 10, 34, isPneumo ? 'Tension Pneumothorax' : isHemo ? 'Massive Hemothorax' : 'Loculated Empyema', '#ffd17a', false);
+      annotate(rightLungX, rightLungY, 10, h - 24, 'Collapsed R. Lung', '#8fe6d6', false);
+      annotate(heartX, heartY, w - 10, 36, isPneumo ? 'Shifted Mediastinum' : 'Heart / Mediastinum', '#ff7b89', true);
+      annotate(entryX, entryY, 10, 52, '5th ICS Entry', '#5ef2d6', false);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`THORACIC AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · CHEST`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -606,10 +741,20 @@
     if (options.procedureType === 'hernia') {
       return drawHerniaCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'thoracostomy') {
+      return drawThoracostomyCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
-  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice, drawVascularCTASlice, drawHerniaCTSlice };
+  const api = {
+    WINDOWS,
+    drawCTSlice: renderSlice,
+    drawRLQCTSlice,
+    drawVascularCTASlice,
+    drawHerniaCTSlice,
+    drawThoracostomyCTSlice,
+  };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else {

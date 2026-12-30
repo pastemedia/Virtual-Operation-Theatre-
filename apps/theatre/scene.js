@@ -291,13 +291,15 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
         this._renderVascularField(sim, pulsePhase);
       } else if (sim.procedureType === 'hernia') {
         this._renderHerniaField(sim, pulsePhase);
+      } else if (sim.procedureType === 'thoracostomy') {
+        this._renderThoracostomyField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -306,7 +308,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -341,7 +343,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook') {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -349,6 +351,193 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderThoracostomyField(sim, pulsePhase) {
+      const T = this.T;
+      const breath = Math.sin(this.clock * 1.8) * 0.45;
+      const expandFrac = Math.max(0.22, Math.min(1.0, (sim.lungExpansionPct || 30) / 100));
+
+      // 1. Deep Intrathoracic Pleural Cavity Backdrop
+      const cavity = new T.Mesh(
+        new T.PlaneGeometry(78, 56),
+        new T.MeshStandardMaterial({ color: 0x1e0e14, roughness: 0.72 })
+      );
+      cavity.position.set(0, 0, -9.5);
+      this.dynamicGroup.add(cavity);
+
+      // 2. Right Lung Parenchyma (visibly inflates smoothly from collapsed state to 100% re-expansion!)
+      const lungGeo = new T.SphereGeometry(14.5, 32, 24);
+      lungGeo.scale(0.85 + 0.95 * expandFrac, 0.7 + 0.65 * expandFrac + breath * 0.03, 0.45);
+      const lungMesh = new T.Mesh(
+        lungGeo,
+        new T.MeshStandardMaterial({
+          color: expandFrac > 0.75 ? 0xd07484 : 0x9b5466,
+          roughness: 0.28,
+          bumpMap: this.tissueBump,
+          bumpScale: 0.18,
+        })
+      );
+      lungMesh.position.set(-14 + 10 * expandFrac, 5 - 3 * (1 - expandFrac), -5.8);
+      this.dynamicGroup.add(lungMesh);
+
+      // 3. Dependent Hemothorax / Empyema Fluid Layer inside Pleural Cavity (drains during Water-Seal Suction)
+      if ((sim.pleuralBloodMl || 0) > 15) {
+        const fluidRatio = Math.min(1, sim.pleuralBloodMl / 950);
+        const fluid = new T.Mesh(
+          new T.PlaneGeometry(66, 22 * fluidRatio + 3),
+          new T.MeshStandardMaterial({
+            color: sim.config.pathology === 'empyema' ? 0xb5aa5c : 0x7a0b17,
+            roughness: 0.15,
+            transparent: true,
+            opacity: 0.55 + 0.3 * fluidRatio,
+          })
+        );
+        fluid.position.set(0, -14 + 5 * fluidRatio, -4.6);
+        this.dynamicGroup.add(fluid);
+      }
+
+      // 4. Thoracic Chest Wall Fascia (superior & inferior muscular border around 5th ICS)
+      for (const [yPos, hWall] of [[17, 16], [-16, 17]]) {
+        const wall = new T.Mesh(
+          new T.PlaneGeometry(78, hWall, 10, 4),
+          new T.MeshStandardMaterial({
+            color: 0x8d414a,
+            roughness: 0.48,
+            bumpMap: this.tissueBump,
+            bumpScale: 0.22,
+          })
+        );
+        wall.position.set(0, yPos, -1.6);
+        this.dynamicGroup.add(wall);
+      }
+
+      // 5. Curved Bone 4th Rib (y = +9.5) and 5th Rib (y = -5.5)
+      for (const ribY of [sim.anatomy.rib4Y, sim.anatomy.rib5Y]) {
+        const ribPts = [
+          [-34, ribY - 1.2, -1.0],
+          [-14, ribY + 0.4, 0.2],
+          [0, ribY + 0.6, 0.4],
+          [14, ribY + 0.2, 0.2],
+          [34, ribY - 1.4, -1.0],
+        ];
+        this.dynamicGroup.add(this._makeTube(ribPts, 2.05, 0xeee6d4, { roughness: 0.34, metalness: 0.04 }));
+      }
+
+      // 6. Intercostal Neurovascular Bundle (VAN: Vein, Artery, Nerve tucked strictly UNDER 4th rib!)
+      const vanY = sim.anatomy.vanY;
+      const vanPts = [
+        [-30, vanY - 0.8, 0.2],
+        [0, vanY, 0.85],
+        [30, vanY - 0.8, 0.2],
+      ];
+      this.dynamicGroup.add(
+        this._makeTube(vanPts.map((p) => [p[0], p[1] + 0.45, p[2]]), 0.55, 0x3b4e8f, { roughness: 0.28 }),
+        this._makeTube(vanPts, 0.62 + 0.08 * pulsePhase, sim.vanInjury ? 0xff1e38 : 0xd02032, { roughness: 0.22 }),
+        this._makeTube(vanPts.map((p) => [p[0], p[1] - 0.48, p[2]]), 0.45, 0xf0df96, { roughness: 0.32 })
+      );
+      if (this.showGuides || sim.vanInjury) {
+        const dangerStrip = new T.Mesh(
+          new T.PlaneGeometry(36, 3.4),
+          new T.MeshBasicMaterial({ color: 0xff3048, transparent: true, opacity: sim.vanInjury ? 0.36 : 0.14, side: T.DoubleSide })
+        );
+        dangerStrip.position.set(0, vanY, 1.0);
+        this.guidesGroup.add(dangerStrip);
+      }
+
+      // 7. Diaphragm / Hepatic Dome Floor (inferior danger boundary)
+      const diaph = this._makeTube(
+        [
+          [-30, sim.anatomy.diaphragmY - 1.5, -1.5],
+          [0, sim.anatomy.diaphragmY + 0.8, -1.0],
+          [30, sim.anatomy.diaphragmY - 1.5, -1.5],
+        ],
+        2.6,
+        sim.organInjury ? 0xff3848 : 0x7d2930,
+        { roughness: 0.45 }
+      );
+      this.dynamicGroup.add(diaph);
+
+      // 8. Skin & Intercostal Muscle Layers (dissolve as scalpel incises & Kelly dissects!)
+      for (const site of sim.anatomy.incisionSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const pad = new T.Mesh(
+          new T.BoxGeometry(8.5 * (0.4 + 0.6 * remain), 4.2, 0.7),
+          new T.MeshStandardMaterial({ color: 0xdca58c, roughness: 0.52, transparent: true, opacity: 0.65 + 0.3 * remain })
+        );
+        pad.position.set(site.pos[0], site.pos[1], 1.3);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'landmark_incision') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.0, 2.55, 0xffbe55, 0.94));
+        }
+      }
+
+      for (const site of sim.anatomy.dissectionSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const geo = new T.IcosahedronGeometry(3.2 * (0.45 + 0.55 * remain), 2);
+        geo.scale(1.2, 0.85, 0.45);
+        const pad = new T.Mesh(
+          geo,
+          new T.MeshStandardMaterial({ color: 0xb95c62, roughness: 0.5, transparent: true, opacity: 0.58 + 0.34 * remain })
+        );
+        pad.position.set(site.pos[0], site.pos[1], 0.9);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'blunt_dissection') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 1.9, 2.45, 0x62f2d8, 0.92));
+        }
+      }
+
+      // 9. 360-Degree Finger Thoracostomy Sweep Guides (Phase 4)
+      for (const site of sim.anatomy.sweepSites) {
+        if (this.showGuides && sim.phase === 'finger_sweep' && !site.cleared) {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.2, 2.8, 0x62f2d8, 0.94));
+        }
+      }
+
+      // 10. 32 Fr Chest Tube (PVC translucent tube + white radiopaque sentinel stripe!)
+      const seated = sim.metrics.tubeSegmentsPlaced;
+      if (seated >= 1) {
+        const tubePts =
+          seated >= 2
+            ? [
+                [18, -11, 2.6],
+                [5, -2.5, 1.8],
+                [0, 0.8, 0.6],
+                [-6, 6.2, -1.8],
+                [-11.5, 11.5, -3.2],
+              ]
+            : [
+                [18, -11, 2.6],
+                [6, -3.0, 1.8],
+                [0, 0.8, 0.6],
+              ];
+        this.dynamicGroup.add(
+          this._makeTube(tubePts, 1.35, 0xbfe8f8, { transparent: true, opacity: 0.72, roughness: 0.18, metalness: 0.1 }),
+          this._makeTube(tubePts.map((p) => [p[0] + 0.55, p[1], p[2] + 0.3]), 0.22, 0xffffff, { roughness: 0.2 })
+        );
+      }
+      if (this.showGuides && sim.phase === 'tube_insertion') {
+        const nextT = sim.anatomy.tubeTargets[seated];
+        if (nextT) {
+          this.guidesGroup.add(this._makeRing(nextT.pos[0], nextT.pos[1], 2.6, 2.2, 2.85, 0x5ef2d6, 0.96));
+        }
+      }
+
+      // 11. 0-Silk Stay Sutures (Phase 6)
+      for (const s of sim.anatomy.sutureSites) {
+        if (s.sutured) {
+          const knot = new T.Mesh(
+            new T.TorusGeometry(0.9, 0.24, 10, 18),
+            new T.MeshStandardMaterial({ color: 0x1a2634, metalness: 0.25, roughness: 0.4 })
+          );
+          knot.position.set(s.pos[0], s.pos[1], 2.1);
+          this.dynamicGroup.add(knot);
+        } else if (this.showGuides && sim.phase === 'secure_verify') {
+          this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.6, 1.7, 2.25, 0xa892ff, 0.95));
+        }
+      }
     }
 
     _renderHerniaField(sim, pulsePhase) {

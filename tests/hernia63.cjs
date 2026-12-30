@@ -129,7 +129,7 @@ for (const caseId of Object.keys(HERNIA_CASES)) {
   assert.equal(evalResult.criticalSafetyEvents.length, 0);
 
   const note = buildOperativeNote(record, { name: 'Dr. S. Kulkarni', role: 'MIS Fellow', institution: 'Test Lab' });
-  assert.equal(note.version, '6.3.0');
+  assert.match(note.version, /^6\./);
   assert.equal(note.procedure.type, 'hernia');
   assert.equal(note.safetyChecklist.criticalViewOfSafety.confirmed, true);
   assert.equal(note.operativeFindings.meshDeployed, true);

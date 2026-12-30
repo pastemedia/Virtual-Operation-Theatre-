@@ -496,6 +496,135 @@
     };
   }
 
+  function verifyThoracostomyTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const entryEv = firstOf('pleural_entry_confirmed');
+    const tubeEvs = allOf('tube_advanced');
+    const sutureEvs = allOf('stay_suture_placed');
+    const sealEv = firstOf('water_seal_confirmed');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed thoracostomy missing ATLS Time-Out');
+      if (!entryEv) errors.push('360-degree Finger Thoracostomy pleural entry confirmation missing');
+      if (tubeEvs.length < 2) errors.push('32 Fr chest tube apical advancement incomplete');
+      if (entryEv && tubeEvs.some((t) => t.tick < entryEv.tick)) errors.push('Chest tube advanced prior to 360-degree finger sweep confirmation');
+      if (sutureEvs.length < 2) errors.push('Chest tube fixation incomplete (requires 2 0-silk stay sutures)');
+      if (!sealEv) errors.push('Water-seal tidaling & lung re-expansion check missing');
+      if (metrics.activeBleed) errors.push('Case ended with active intercostal hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(entryEv && tubeEvs.length > 0 && tubeEvs.every((t) => t.tick >= entryEv.tick)),
+    };
+  }
+
+  function evaluateThoracostomyOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyThoracostomyTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 1.8 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let efficiency = 5.0;
+    if (durationS > 180) efficiency -= Math.min(2.0, (durationS - 180) / 80);
+    efficiency -= 0.15 * Math.max(0, (m.toolExchanges || 0) - 9);
+    efficiency = clamp(Number(efficiency.toFixed(1)), 1.0, 5.0);
+
+    let tissueSafety = 5.0;
+    if (m.vanInjury) tissueSafety = 1.0;
+    if (m.organInjury) tissueSafety = 1.0;
+    tissueSafety -= 0.6 * (m.prematureTubeAttempts || 0);
+    tissueSafety = clamp(Number(tissueSafety.toFixed(1)), 1.0, 5.0);
+
+    let proceduralMastery = 1.0;
+    if (m.whoTimeOutCompleted) proceduralMastery += 0.5;
+    if (m.pleuralEntryConfirmed && verification.cvsConfirmedBeforeClipping) proceduralMastery += 1.5;
+    if ((m.tubeSegmentsPlaced || 0) >= 2) proceduralMastery += 1.0;
+    if ((m.suturesPlaced || 0) >= 2 && m.waterSealVerified) proceduralMastery += 1.0;
+    if (!verification.valid) proceduralMastery = Math.min(proceduralMastery, 2.0);
+    proceduralMastery = clamp(Number(proceduralMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number(m.eblMl || 0);
+    const expansion = Number(m.lungExpansionPct || 0);
+    let physiologyControl = 5.0;
+    if (expansion < 90) physiologyControl -= 2.0;
+    if (ebl > 60) physiologyControl -= Math.min(2.0, (ebl - 60) / 140);
+    if (m.activeBleed) physiologyControl = 1.0;
+    physiologyControl = clamp(Number(physiologyControl.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Triangle of Safety Landmark Accuracy', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · superior 5th rib corridor` },
+      { id: 'bimanual_dexterity', name: 'Chest Wall Control & Blunt Tunneling', score: bimanualDexterity, detail: `Incision ${m.incisionCleared || 0}/2 · Kelly layers ${m.dissectionCleared || 0}/3` },
+      { id: 'efficiency', name: 'ATLS Decompression Time & Flow', score: efficiency, detail: `${durationS.toFixed(1)} s · ${m.toolExchanges || 0} instrument transitions` },
+      { id: 'neurovascular_safety', name: 'Intercostal VAN & Lung/Diaphragm Safety', score: tissueSafety, detail: `${m.vanInjury ? 'VAN ARTERY INJURY' : 'VAN intact ✓'} · ${m.organInjury ? 'DIAPHRAGM INJURY' : 'Organs safe ✓'}` },
+      { id: 'thoracostomy_mastery', name: '360° Finger Sweep, 32 Fr Tube & Fixation', score: proceduralMastery, detail: `${m.pleuralEntryConfirmed ? 'Finger sweep ✓' : 'No sweep'} · Tube ${m.tubeSegmentsPlaced || 0}/2 · Silk ${m.suturesPlaced || 0}/2` },
+      { id: 'physiology', name: 'Lung Re-Expansion & Water-Seal Tidaling', score: physiologyControl, detail: `Lung ${expansion.toFixed(0)}% expanded · ${m.waterSealVerified ? 'Water-seal ✓' : 'Unverified'} · EBL ${ebl.toFixed(0)} mL` },
+    ];
+
+    const weights = [0.14, 0.14, 0.12, 0.22, 0.22, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.vanInjury) {
+      criticalSafetyEvents.push('Intercostal Neurovascular Bundle (VAN) Injury along Inferior 4th Rib Margin');
+      composite = Math.min(composite, 45);
+    }
+    if (m.organInjury) {
+      criticalSafetyEvents.push('Subdiaphragmatic / Diaphragm Laceration from Overly Low Chest Wall Entry');
+      composite = Math.min(composite, 45);
+    }
+    if (m.prematureTubeAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted chest tube advancement prior to 360° finger sweep (${m.prematureTubeAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.vanInjury || m.organInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / ATLS (Synthetic Emergency Tube Thoracostomy Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -505,6 +634,9 @@
     }
     if (record?.procedureType === 'hernia') {
       return evaluateHerniaOSATS(record);
+    }
+    if (record?.procedureType === 'thoracostomy') {
+      return evaluateThoracostomyOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -615,18 +747,22 @@
           ? 'vascular'
           : record?.procedureType === 'hernia'
             ? 'hernia'
-            : 'cholecystectomy';
+            : record?.procedureType === 'thoracostomy'
+              ? 'thoracostomy'
+              : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
       vascular: 'Vascular Trauma & Arterial Repair',
       hernia: 'Laparoscopic Inguinal Hernia Repair (TAPP)',
+      thoracostomy: 'Emergency Tube Thoracostomy',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
       appendectomy: 'Cecal-Appendiceal Base & Ureter Safety View',
       vascular: 'Vascular Control & Intimal Edge Preparation',
       hernia: 'Critical View of Myopectineal Orifice (CV-MPO)',
+      thoracostomy: '360° Finger Thoracostomy & Pleural Entry Confirmation',
     };
 
     const findings =
@@ -664,19 +800,31 @@
                 estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                 complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
               }
-            : {
-                arteryClipsApplied: m.arteryClips || 0,
-                ductClipsApplied: m.ductClips || 0,
-                arteryDivided: !!m.arteryDivided,
-                ductDivided: !!m.ductDivided,
-                gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-              };
+            : pType === 'thoracostomy'
+              ? {
+                  skinIncisionAndKellyLayers: `Incision ${m.incisionCleared || 0}/2 · Kelly ${m.dissectionCleared || 0}/3`,
+                  chestTubeAdvancement: `${m.tubeSegmentsPlaced || 0}/${m.tubeSegmentsTotal || 2} (32 Fr Apical)`,
+                  silkStaySutures: `${m.suturesPlaced || 0}/${m.suturesTotal || 2}`,
+                  lungExpansionPct: Number((m.lungExpansionPct || 0).toFixed(0)),
+                  waterSealVerified: !!m.waterSealVerified,
+                  vanInjury: !!m.vanInjury,
+                  organInjury: !!m.organInjury,
+                  estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                  complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                }
+              : {
+                  arteryClipsApplied: m.arteryClips || 0,
+                  ductClipsApplied: m.ductClips || 0,
+                  arteryDivided: !!m.arteryDivided,
+                  ductDivided: !!m.ductDivided,
+                  gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                  estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                  complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.3.0',
+      version: '6.4.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -704,7 +852,9 @@
                 ? !!m.edgesConfirmed
                 : pType === 'hernia'
                   ? !!m.mpoConfirmed
-                  : !!m.cvsConfirmed,
+                  : pType === 'thoracostomy'
+                    ? !!m.pleuralEntryConfirmed
+                    : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -722,6 +872,7 @@
     verifyAppendectomyTimeline,
     verifyVascularTimeline,
     verifyHerniaTimeline,
+    verifyThoracostomyTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };
