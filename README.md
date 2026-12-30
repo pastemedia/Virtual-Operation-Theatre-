@@ -1,6 +1,16 @@
-# Omega Virtual OT • Engineering diagnostics 5.5
+# Omega Virtual OT • Surgical Simulation & Engineering Diagnostics 6.0
 
-This repository implements the initial compatibility work for Windows 11 x64. Its scope is synthetic engineering evidence. The diagnostic runner launches the real SOFA and Pulse engines separately. It does not simulate a procedure, assess trainees or make treatment recommendations.
+This repository implements the Omega Virtual OT surgical training workstation and Windows 11 x64 compatibility suite. The diagnostic runner launches the real SOFA and Pulse engines separately. Synthetic simulation models and training rubrics have no clinical validation or credentialing approval.
+
+## 6.0 Laparoscopic Operating Theatre & Cholecystectomy Suite
+
+Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, faculty review, and print-ready Operative Notes:
+
+- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.0** inside the Godot 4 `Dashboard.cmd` desktop shell).
+- **Linux / macOS**: Run `python3 build/scripts/theatre_server.py --port 8760` and open `http://127.0.0.1:8760/`.
+- **Standalone offline HTML**: Run `python3 build/scripts/build_theatre.py` (uses SHA-256-verified vendored `three@0.160.0` with no external `evidence/` folder required).
+
+Includes three **Laparoscopic Cholecystectomy** cases (Symptomatic Cholelithiasis, Acute Calculous Cholecystitis, Short Cystic Duct Variant), pre-operative axial CT slice review, WHO Surgical Safety Time-Out, 3D wet-tissue Three.js laparoscopic viewport, Strasberg Critical View of Safety enforcement, 2+1 titanium clipping, CBD danger protection, crisis hemorrhage drills, procedural Web Audio OR monitor/tool cues, and verified OSATS/GOALS debriefs. See the [6.0 Operating Theatre guide](docs/Compatibility-60.md).
 
 ## 5.5 offline emergency response
 

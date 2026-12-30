@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="omega-version" content="6.0.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
+  <title>Omega Virtual OT 6.0 · Laparoscopic Operating Theatre</title>
+  <style>/*STYLES*/</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">Ω</div>
+      <div>
+        <div class="brand-title">Omega Virtual OT · Laparoscopic Operating Theatre</div>
+        <div class="brand-sub">Version 6.0 · Surgical Simulation Workstation</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <label>Surgeon
+        <select id="surgeonSelect" aria-label="Active surgeon profile"></select>
+      </label>
+      <label>Case
+        <select id="caseSelect" aria-label="Clinical case scenario"></select>
+      </label>
+      <span id="engineBadge" class="badge">SYNTHETIC ENGINE</span>
+      <button id="toggleGuides" class="active-pill" title="Toggle anatomical overlays">Guides: ON</button>
+      <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
+      <button id="pauseBtn" title="Pause simulation (P)">Pause</button>
+      <button id="portfolioBtn">Surgeon Log &amp; Faculty</button>
+      <button id="resetCaseBtn">New Case</button>
+    </div>
+  </header>
+
+  <section class="monitor-strip" aria-label="Live patient anesthesia monitor">
+    <canvas id="ecgCanvas" width="240" height="44" aria-label="Real-time ECG and plethysmograph waveforms"></canvas>
+    <div class="vitals-grid">
+      <div class="vital-cell"><span class="vital-label">HR (bpm)</span><span id="valHr" class="vital-val v-hr">74</span></div>
+      <div class="vital-cell"><span class="vital-label">NIBP (mmHg)</span><span id="valBp" class="vital-val v-bp">120/74</span></div>
+      <div class="vital-cell"><span class="vital-label">SpO₂ (%)</span><span id="valSpo2" class="vital-val v-spo2">99</span></div>
+      <div class="vital-cell"><span class="vital-label">RR (/min)</span><span id="valRr" class="vital-val v-etco2">14</span></div>
+      <div class="vital-cell"><span class="vital-label">EtCO₂ / Insuff</span><span id="valCo2" class="vital-val v-etco2">36 / 12</span></div>
+      <div class="vital-cell"><span class="vital-label">EBL (mL)</span><span id="valEbl" class="vital-val v-ebl">0</span></div>
+    </div>
+    <div style="text-align:right">
+      <div class="vital-label">OPERATIVE TIME</div>
+      <div id="valTimer" class="vital-val" style="color:#e9f4fc">00:00</div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <div class="stage-col">
+      <div id="phaseStepper" class="phase-stepper" role="list" aria-label="Operative phases"></div>
+
+      <div class="viewport-frame">
+        <canvas id="scopeCanvas" aria-label="3D laparoscopic surgical field"></canvas>
+        <div class="scope-vignette"></div>
+        <div id="hudPhase" class="hud-top-left">PRE-OP BRIEFING · Complete WHO Time-Out</div>
+        <div id="hudTelemetry" class="hud-top-right">30° SCOPE · CO₂ 12 mmHg · 50 Hz</div>
+        <div id="hudHint" class="hud-bottom-left">Mouse: Right Instrument · Hold Click/Space: Dissect/Cautery/Suction · Click: Clip/Cut · WASD+G: Left Grasper</div>
+        <div id="alarmBanner" class="alarm-banner" role="alert" hidden></div>
+      </div>
+
+      <div id="trayBar" class="tray-bar" role="toolbar" aria-label="Laparoscopic instrument tray"></div>
+
+      <div class="controls-strip">
+        <div class="slider-group">
+          <button id="autoRetractBtn" title="Position left atraumatic grasper on Hartmann's pouch">Lock Hartmann Retraction</button>
+          <button id="leftGraspBtn" title="Toggle left-hand grasper (G)">Left Grasp (G)</button>
+        </div>
+        <div class="slider-group">
+          <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
+          <input id="jawAngle" type="range" min="-45" max="45" step="5" value="0">
+          <label for="scopeTilt">Tilt <b id="scopeTiltVal">0°</b></label>
+          <input id="scopeTilt" type="range" min="-25" max="25" step="5" value="0">
+          <label for="scopeZoom">Zoom</label>
+          <input id="scopeZoom" type="range" min="0.85" max="1.65" step="0.05" value="1">
+        </div>
+        <div class="slider-group">
+          <button id="triggerBleedBtn" class="danger" title="Instructor crisis drill: induce cystic artery hemorrhage">Crisis Drill: Artery Bleed</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="tab-row">
+        <button id="tabBriefing" class="active-pill">Pre-Op Chart &amp; CT</button>
+        <button id="tabOperative">Operative HUD</button>
+      </div>
+
+      <div id="briefingPane">
+        <div class="card">
+          <h3>Patient Chart</h3>
+          <div id="patientSummary" class="kv-list"></div>
+          <p id="patientClinical" style="margin:8px 0 4px;font-size:12px;color:#cfe3f0"></p>
+          <p id="patientUS" style="margin:0;font-size:12px;color:#9bc0d6"></p>
+        </div>
+
+        <div class="card ct-box" style="margin-top:10px">
+          <h3>Pre-Op Hepatobiliary Axial CT</h3>
+          <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative axial CT slice"></canvas>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+            <label style="font-size:11.5px;color:#92afc4">Slice <b id="ctSliceVal">12</b>/24</label>
+            <input id="ctSlice" type="range" min="0" max="23" value="11" style="flex:1;accent-color:#4de8cf">
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;justify-content:space-between">
+            <select id="ctWindow" aria-label="CT window preset" style="flex:1;font-size:11.5px">
+              <option value="soft">Soft Tissue (W400/L40)</option>
+              <option value="liver">Liver (W150/L60)</option>
+              <option value="stone">Calcified Stones (W1500/L300)</option>
+            </select>
+            <label style="font-size:11.5px"><input id="ctLabels" type="checkbox" checked> Labels</label>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:10px">
+          <h3>WHO Surgical Safety Time-Out</h3>
+          <div id="whoList" class="checklist"></div>
+          <div style="display:flex;gap:8px">
+            <button id="checkAllWho" style="flex:1">Verify All</button>
+            <button id="startOpBtn" class="primary" style="flex:1.4" disabled>Begin Operation →</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="operativePane" hidden>
+        <div class="card">
+          <h3>Operative Guidance</h3>
+          <div id="opPhaseTitle" style="font-weight:700;font-size:14px;margin-bottom:4px"></div>
+          <p id="opGuidance" style="margin:0;font-size:12.5px;color:#c8dfed"></p>
+        </div>
+
+        <div class="card" style="margin-top:10px">
+          <h3>Strasberg Critical View of Safety</h3>
+          <div id="cvsList" class="cvs-list"></div>
+          <button id="confirmCvsBtn" class="primary" style="width:100%" disabled>Confirm Critical View of Safety</button>
+        </div>
+
+        <div class="card" style="margin-top:10px">
+          <h3>Anatomical Progress</h3>
+          <div id="opMetrics" class="kv-list"></div>
+        </div>
+
+        <div class="card" style="margin-top:10px">
+          <h3>Intra-Operative Event Log</h3>
+          <div id="eventFeed" class="event-feed"></div>
+        </div>
+
+        <button id="finishOpBtn" class="primary" style="width:100%;margin-top:10px;padding:10px">End Operation &amp; OSATS Debrief</button>
+      </div>
+    </aside>
+  </main>
+
+  <div class="disclaimer-bar">
+    Omega Virtual OT 6.0 · Surgical training &amp; engineering simulation platform. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
+  </div>
+
+  <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
+  <dialog id="debriefDialog">
+    <div class="debrief-head">
+      <div>
+        <div class="brand-sub">POST-OPERATIVE DEBRIEF · OSATS / GOALS</div>
+        <h2 id="debriefTitle" style="margin:4px 0 0">Laparoscopic Cholecystectomy</h2>
+        <div id="debriefMeta" style="font-size:12.5px;color:#92afc4;margin-top:3px"></div>
+      </div>
+      <div style="text-align:right">
+        <div id="debriefScore" class="score-hero">--</div>
+        <div id="debriefTier" class="badge">Incomplete</div>
+      </div>
+    </div>
+
+    <div id="debriefSafety" class="card" style="border-color:#b53545;background:#2b1017;margin-bottom:12px" hidden>
+      <h3 style="color:#ff8b97">Critical Safety Events</h3>
+      <ul id="debriefSafetyList" style="margin:4px 0 0 18px;padding:0;font-size:12.5px;color:#ffd7dc"></ul>
+    </div>
+
+    <div id="debriefDomains" class="domain-grid"></div>
+
+    <div class="card" style="margin-top:10px">
+      <h3>Simulated Operative Note Preview</h3>
+      <pre id="opNotePreview" style="white-space:pre-wrap;font:12px/1.45 ui-monospace,monospace;color:#cfe4f2;margin:6px 0 0;max-height:190px;overflow:auto"></pre>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px">
+      <span id="saveStatus" style="margin-right:auto;align-self:center;font-size:12px;color:#62ebd3"></span>
+      <button id="printNoteBtn">Print / Save PDF Note</button>
+      <button id="exportJsonBtn">Export JSON</button>
+      <button id="closeDebriefBtn" class="primary">Close &amp; Return</button>
+    </div>
+  </dialog>
+
+  <!-- Surgeon Portfolio & Faculty Review Modal -->
+  <dialog id="portfolioDialog">
+    <div class="debrief-head">
+      <div>
+        <div class="brand-sub">SURGEON PORTFOLIO &amp; FACULTY REVIEW</div>
+        <h2 style="margin:4px 0 0">Longitudinal Case Log</h2>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button id="exportCsvBtn">Export Cohort CSV</button>
+        <button id="closePortfolioBtn" class="primary">Close</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <h3>Add Surgeon Profile</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="newSurgeonName" type="text" placeholder="Dr. Maya Rao" style="flex:1.4;min-width:160px">
+        <select id="newSurgeonRole" style="flex:1;min-width:130px">
+          <option value="PGY-2 Resident">PGY-2 Resident</option>
+          <option value="PGY-3 Resident">PGY-3 Resident</option>
+          <option value="PGY-4 Resident">PGY-4 Resident</option>
+          <option value="Chief Resident (PGY-5)">Chief Resident (PGY-5)</option>
+          <option value="MIS Fellow">MIS Fellow</option>
+          <option value="Attending Surgeon">Attending Surgeon</option>
+        </select>
+        <input id="newSurgeonInst" type="text" placeholder="Institution" value="Surgical Simulation Center" style="flex:1.2;min-width:140px">
+        <button id="addSurgeonBtn" class="primary">Add Surgeon</button>
+      </div>
+    </div>
+
+    <div id="portfolioStats" class="vitals-grid" style="margin-bottom:10px;padding:10px 12px;background:#102436;border-radius:10px;border:1px solid #264257"></div>
+
+    <div style="overflow-x:auto">
+      <table class="portfolio-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Surgeon</th>
+            <th>Case</th>
+            <th>Score</th>
+            <th>Tier</th>
+            <th>CVS</th>
+            <th>EBL</th>
+            <th>Faculty</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="portfolioRows"></tbody>
+      </table>
+    </div>
+
+    <div id="facultyReviewBox" class="card" style="margin-top:12px" hidden>
+      <h3 id="facultyCaseHeading">Faculty Assessment Sign-off</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="facultyReviewer" type="text" placeholder="Attending Reviewer (e.g. Dr. K. Patel, FACS)" style="flex:1;min-width:180px">
+        <select id="facultyVerdict">
+          <option value="Approved">Approved — Autonomous</option>
+          <option value="Supervised">Pass — Direct Supervision</option>
+          <option value="Remediation">Remediation Required</option>
+        </select>
+      </div>
+      <textarea id="facultyNotes" rows="2" placeholder="Structured faculty debrief comments (CVS technique, traction ergonomics, thermal safety)..." style="width:100%;margin-top:8px"></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+        <button id="cancelFacultyBtn">Cancel</button>
+        <button id="saveFacultyBtn" class="primary">Save Faculty Sign-off</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script>/*THREE*/</script>
+  <script>/*APP*/</script>
+</body>
+</html>

@@ -8,13 +8,22 @@ root = Path(__file__).parent
 source, target = map(Path, sys.argv[1:])
 page = (root/'index.html').read_text(encoding='utf8')
 for name in ('transfer.html', 'fem.html', 'practice.png', 'angle.png', 'browser.png', 'lab.png'):
-    raw = (source/name).read_bytes()
+    asset = source/name
+    if not asset.exists():
+        page = page.replace('@'+name, '')
+        continue
+    raw = asset.read_bytes()
     if name.endswith('.html'):
         assert b'</html>' in raw and b'Content-Security-Policy' in raw
     page = page.replace('@'+name, base64.b64encode(raw).decode())
-# Reuse the reviewed offline distribution. Its MIT notice is also embedded in fem.html.
-three = (source/'fem.html').read_bytes().split(b'*/\nconsole.warn(',1)[1].split(b'</script>',1)[0]
-three = b'console.warn('+three
+# Reuse the reviewed offline three@0.160.0 distribution (from fem.html or vendored third_party/three).
+vendored = root.parents[1]/'third_party/three/three.min.js'
+if (source/'fem.html').exists():
+    three = b'console.warn('+(source/'fem.html').read_bytes().split(b'*/\nconsole.warn(',1)[1].split(b'</script>',1)[0]
+elif vendored.exists():
+    three = vendored.read_bytes()
+else:
+    raise FileNotFoundError('Missing three@0.160.0 in source/fem.html or third_party/three/three.min.js')
 if hashlib.sha256(three).hexdigest()!='170c6789f43217c96b3170f4b42fafe135de7f7cd48497a4218f9757ee1d49fa':
     raise ValueError('Expected three@0.160.0')
 procedures=(root/'procedure.js').read_text(encoding='utf8')+'\n'

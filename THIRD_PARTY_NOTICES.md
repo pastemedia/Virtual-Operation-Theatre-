@@ -10,5 +10,6 @@ All third-party software, data, scenes and assets require a distribution review.
 | [Godot](https://godotengine.org/) | Source viewer project | Include engine and third-party notices if exporting |
 | CPython, NumPy, Numba, llvmlite and SQLite | Diagnostic and research tooling | Interpreter, wheels and transitive components |
 | MSVC runtime, WiX, protobuf, Eigen | Build or runtime dependencies | Pin approved build and redistribution terms |
+| [Three.js r160](https://threejs.org/) | WebGL laparoscopic viewport (`third_party/three/three.min.js`) | MIT license bundled in `third_party/three/LICENSE` (SHA-256 pinned) |
 
 The source and archive candidates are listed in third_party.lock.json. W15 remains open pending a full SBOM, notices and rights ledger.

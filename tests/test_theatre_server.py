@@ -1,0 +1,138 @@
+"""Unit tests for Omega Virtual OT 6.0 SQLite desktop server and Operative Note export."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "build/scripts"))
+import theatre_server
+
+
+class TheatreServerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "theatre_test.db"
+        self.server = theatre_server.create_server("127.0.0.1", 0, self.db_path)
+        self.port = self.server.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def _get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=5) as resp:
+            return resp.status, resp.read().decode("utf-8"), resp.headers.get("Content-Type", "")
+
+    def _post(self, path, payload):
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+
+    def test_root_html_and_status(self):
+        status, body, ctype = self._get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", ctype)
+        self.assertIn("Omega Virtual OT 6.0", body)
+        self.assertIn("LaparoscopicScene", body)
+
+        s2, body2, _ = self._get("/api/status")
+        self.assertEqual(s2, 200)
+        data = json.loads(body2)
+        self.assertEqual(data["version"], "6.0.0")
+        self.assertTrue(Path(data["dbPath"]).exists())
+
+    def test_surgeon_case_faculty_and_exports(self):
+        # Add surgeon profile
+        status, surgeon = self._post(
+            "/api/surgeons",
+            {"name": "Dr. Priya Nair", "role": "Chief Resident (PGY-5)", "institution": "AIIMS Sim Lab"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(surgeon["name"], "Dr. Priya Nair")
+
+        # Save completed case
+        case_payload = {
+            "surgeonId": surgeon["id"],
+            "record": {
+                "caseId": "standard_cholelithiasis",
+                "caseLabel": "Symptomatic Cholelithiasis",
+                "completed": True,
+                "durationS": 112.4,
+                "engineSource": "SYNTHETIC",
+                "metrics": {"cvsConfirmed": True, "cbdInjury": False, "eblMl": 14.5},
+            },
+            "assessment": {"verified": True, "compositeScore": 94, "tier": "Attending Ready"},
+            "note": {
+                "surgeon": {"name": surgeon["name"], "role": surgeon["role"], "institution": surgeon["institution"]},
+                "patient": {"id": "SIM-CH-1042", "ageSex": "52F", "asa": "ASA II"},
+                "procedure": {"title": "Laparoscopic Cholecystectomy", "caseLabel": "Symptomatic Cholelithiasis"},
+                "safetyChecklist": {
+                    "whoTimeOutCompleted": True,
+                    "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True},
+                },
+                "operativeFindings": {
+                    "arteryClipsApplied": 3,
+                    "ductClipsApplied": 3,
+                    "arteryDivided": True,
+                    "ductDivided": True,
+                    "gallbladderBedCleared": "5/5",
+                    "complications": ["None recorded"],
+                },
+                "assessment": {
+                    "domains": [
+                        {"name": "Critical View of Safety & Anatomy", "score": 5.0, "detail": "CVS verified"}
+                    ]
+                },
+                "disclaimer": "Synthetic training record only.",
+            },
+        }
+        s_save, saved = self._post("/api/cases", case_payload)
+        self.assertEqual(s_save, 201)
+        cid = saved["id"]
+
+        # Submit faculty sign-off (including XSS characters to verify safe HTML escaping)
+        s_rev, rev = self._post(
+            f"/api/cases/{cid}/review",
+            {"reviewer": "Dr. R. Menon <FACS>", "verdict": "Approved", "notes": "Clean CVS & <script>alert(1)</script>"},
+        )
+        self.assertEqual(s_rev, 200)
+        self.assertTrue(rev["ok"])
+
+        # Verify cases list contains persisted faculty verdict
+        _, list_body, _ = self._get("/api/cases")
+        cases = json.loads(list_body)
+        self.assertEqual(len(cases), 1)
+        self.assertEqual(cases[0]["compositeScore"], 94)
+        self.assertEqual(cases[0]["facultyVerdict"], "Approved")
+
+        # Verify print-ready operative note HTML escapes untrusted characters
+        s_note, note_html, _ = self._get(f"/api/cases/{cid}/operative-note")
+        self.assertEqual(s_note, 200)
+        self.assertIn("Dr. Priya Nair", note_html)
+        self.assertIn("94/100", note_html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", note_html)
+        self.assertNotIn("<script>alert(1)</script>", note_html)
+
+        # Verify CSV export
+        s_csv, csv_body, ctype = self._get("/api/export/csv")
+        self.assertEqual(s_csv, 200)
+        self.assertIn("text/csv", ctype)
+        self.assertIn("Dr. Priya Nair", csv_body)
+        self.assertIn("Attending Ready", csv_body)
+
+
+if __name__ == "__main__":
+    unittest.main()

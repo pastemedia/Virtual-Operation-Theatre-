@@ -25,11 +25,12 @@ func _ready():
     box.size = Vector2(1008,610)
     box.add_theme_constant_override("separation",16)
     add_child(box)
-    label_for("OMEGA    /    VIRTUAL OT      5.5",16).modulate = Color("64eed8")
+    label_for("OMEGA    /    VIRTUAL OT      6.0",16).modulate = Color("64eed8")
     label_for("Simulation library",36)
-    label_for("Synthetic engineering exercises   /   Depth runs locally. Live modes record SOFA and Pulse.",17)
+    label_for("Laparoscopic Operating Theatre & engineering labs   /   Depth runs locally. Live modes record SOFA and Pulse.",17)
     var row := HBoxContainer.new()
     box.add_child(row)
+    action(row,"Operating Theatre · 6.0",open_theatre)
     for key in SCENES:
         action(row,key,launch.bind(SCENES[key]+".tscn"))
     action(row,"Skills · Browser",open_anatomy)
@@ -48,9 +49,31 @@ func _ready():
         print("DASHBOARD ", "PASS" if ok else "FAIL", " rows ",list.item_count)
         get_tree().quit(0 if ok else 1)
 
+func open_theatre():
+    var root := ProjectSettings.globalize_path("res://../../").simplify_path()
+    var python := OS.get_environment("OMEGA_PYTHON")
+    if OS.get_name() == "Windows" and FileAccess.file_exists(root.path_join("workers/mechanics/python/python.exe")):
+        python = root.path_join("workers/mechanics/python/python.exe")
+    elif python.is_empty():
+        python = "python" if OS.get_name() == "Windows" else "python3"
+    var server := root.path_join("build/scripts/theatre_server.py")
+    if FileAccess.file_exists(server):
+        var pid := OS.create_process(python, ["-B", server, "--port", "8760"])
+        if pid > 0:
+            OS.shell_open("http://127.0.0.1:8760/")
+            notes.text = "Started Omega Virtual OT 6.0 Operating Theatre at http://127.0.0.1:8760/ (SQLite case log active)."
+            return
+    for candidate in ["out/theatre/omega-theatre.html", "evidence/omega-theatre.html"]:
+        var path := root.path_join(candidate)
+        if FileAccess.file_exists(path):
+            OS.shell_open(path)
+            notes.text = "Opened standalone Omega Virtual OT 6.0 Operating Theatre."
+            return
+    notes.text = "Run Theatre.cmd or python build/scripts/theatre_server.py to start the Operating Theatre."
+
 func open_anatomy():
     var root := ProjectSettings.globalize_path("res://../../").simplify_path()
-    for candidate in ["evidence/dashboard.html","out/results54/dashboard.html"]:
+    for candidate in ["evidence/dashboard.html","out/results55/dashboard.html","out/results54/dashboard.html"]:
         var path := root.path_join(candidate)
         if FileAccess.file_exists(path):
             if OS.shell_open(path) == OK:
