@@ -17,6 +17,7 @@ three = (source/'fem.html').read_bytes().split(b'*/\nconsole.warn(',1)[1].split(
 three = b'console.warn('+three
 if hashlib.sha256(three).hexdigest()!='170c6789f43217c96b3170f4b42fafe135de7f7cd48497a4218f9757ee1d49fa':
     raise ValueError('Expected three@0.160.0')
+procedures=(root/'procedure.js').read_text(encoding='utf8')+'\n'
 for module in ('anatomy','skills'):
     lab = root.parent/module
     scene = (lab/'view.html').read_text(encoding='utf8').replace('/*THREE*/',three.decode())
@@ -25,6 +26,7 @@ for module in ('anatomy','skills'):
         if tag=='MODEL':
             script=(root/'surface.js').read_text(encoding='utf8')+'\n'+script
             if module=='anatomy':
+                script=procedures+script
                 # Use the same solid validation and voxelization as the cutting scene.
                 grid=(root.parent/'skills/model.js').read_text(encoding='utf8')
                 script+='\nconst {prepareVolume,OrganNeedle}=(()=>{\n'+grid+'\nreturn {OrganNeedle:Closure,prepareVolume:(surface,fine=false)=>new Solid(voxelize(surface,fine)).cells};\n})();'
@@ -34,4 +36,4 @@ for module in ('anatomy','skills'):
                 script=(lab/'section.js').read_text(encoding='utf8')+'\n'+(lab/'theatre.js').read_text(encoding='utf8')+'\n'+script
         scene = scene.replace('/*'+tag+'*/',script)
     page = page.replace('@'+module,base64.b64encode(scene.encode()).decode())
-target.write_text(page.replace('/*CLIENT*/', (root/'progress.js').read_text(encoding='utf8')+'\n'+(root/'client.js').read_text(encoding='utf8')), encoding='utf8')
+target.write_text(page.replace('/*CLIENT*/', procedures+(root/'progress.js').read_text(encoding='utf8')+'\n'+(root/'client.js').read_text(encoding='utf8')), encoding='utf8')

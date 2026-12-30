@@ -188,6 +188,11 @@ class OrganRepair {
 class Phantom {
  constructor(mode,options={}){
   this.renal=mode==='renal';
+  if(options.assessed){
+   const plans=typeof module==='undefined'?procedurePlans:require('../dashboard/procedure.js').procedurePlans;
+   this.plan=plans[mode];
+   options={continuous:true,course:'flow',leakAt:this.plan.leak,live:options.live};
+  }
   this.sites=Array.from({length:9},(_,i)=>[(i-4)*5,this.line((i-4)*5)]);
   this.anchor=[-12,9];
   this.tips=[this.anchor.slice(),[26,6]];
@@ -231,13 +236,17 @@ class Phantom {
   this.stabilized=false;this.verify=0;
   const courses={recheck:[],exposure:[],team:[],lavage:[],visibility:[],recovery:[],flow:this.renal?[3,6]:[2,5,8],paired:[3,6],extended:[2,5,8]};
   const course=Object.hasOwn(courses,options.course)?options.course:'standard';
-  this.clipLinks=courses[course]||[];
+  this.clipLinks=this.plan?.links||courses[course]||[];
   this.stats={course,divided:0,recurrences:0,responseTicks:null,flowTrace:[],flushTicks:0,rinseSpill:0,exposedTicks:0,lostView:0,peakMix:0,briefings:0,middleLayers:0,braceBreaks:0,rinseAdded:0,rinseOut:0,rinsePool:0,sectors:0,aimMisses:0,tearPeak:0,peakSmoke:0,hazeTicks:0,ventTicks:0,peakRight:0,peakLeft:0,partialCuts:0,scopeStops:0,maxInsertion:0,earlyEnergy:0,verified:0,peakRecoil:0,flowChecks:0,angleErrors:0,releases:0,clipGoal:this.clipLinks.length*2,clips:[],clipErrors:0,unsecuredCuts:0,depthErrors:0,interruptions:0,surfaceLayers:0,peakFlow:0,peakPeripheral:0,widths:[],peakLateral:0,trace:[],damage:0,peakLoadIndex:0,overloadTicks:0,actions:[],sections:0,layered:this.team||!!options.layered||this.clipLinks.length>0,layers:0,pairedTicks:0,earlyCuts:0,peakResponse:0,
    scenario:['rate','oxygen','loss'].includes(options.scenario)?options.scenario:'none',
    alarms:[],peakDent:0,probeTicks:0,leftDegrees:0,rightDegrees:0,constrained:this.exposure||!!options.constrained,stops:0,roomVisits:0,vitals:[],shaftContacts:0,shaftTicks:0,tearMM:0,peakShift:0,manual:!!options.manual,leakAt:this.recovery?(this.renal?4:6):[3,6,9].includes(options.leakAt)?options.leakAt:0,
    clearance:this.recovery||options.leakAt===37,pool:0,evacuated:0,peakPool:0,clears:0,collisions:0,spill:0,
    induced:0,tool:'shears',exchanges:0,wrongTool:0,strokes:this.statsPath,freeMM:0,seals:0,energySeconds:0,removedFaces:0,cuts:0,attempts:0,offTarget:0,blocked:0,grips:0,slips:0,
    assessment:!!this.branch,branchHits:0,trunkHits:0,activeBleed:false,accuracy:null,stablePercent:0,overSeconds:0,bleeds:0,bleedingSeconds:0,lossIndex:0,peakPull:0,controls:0,completed:false,events:[]};
+  if(this.plan){
+   this.stats.procedure={organ:mode,divisions:[],leakAt:null,clearAt:null};
+   this.stats.clearance=true;
+  }
   if(options.continuous)this.repair=new OrganRepair(this,
    typeof module==='undefined'?OrganNeedle:require('../skills/model.js').Closure);
   if(this.recheck)Object.assign(this.stats,{depthStops:0,separated:0,peakGap:0});
@@ -526,7 +535,7 @@ class Phantom {
  // Only the local phantom accepts instructor events. Each event uses simulation ticks.
  inject(kind){
   const s=this.stats;
-  if(this.live||this.done||this.challenge||s.actions.length>=50||
+  if(this.plan||this.live||this.done||this.challenge||s.actions.length>=50||
      !['leak','desaturation','combined'].includes(kind))return false;
   if(kind!=='desaturation'){
    if(this.wound||this.clearing)return false;
@@ -671,7 +680,7 @@ class Phantom {
   return true;
  }
  grasp(){
-  if(this.done||this.repair?.active)return;
+  if(this.done||this.repair?.active||(this.plan&&this.stats.landmarks?.found!==3))return;
   if(this.held){
    this.held=false;this.event('release');
    if(!this.wound&&!this.clearing&&!this.target){
@@ -719,7 +728,7 @@ class Phantom {
   }
  }
  cut(){
-  if(this.done||this.slicing)return;
+  if(this.done||this.slicing||this.repair?.active)return;
   if(!this.requireTool('shears'))return;
   const p=this.tips[1],s=this.stats;
   if(this.clearing||this.wound||!this.ready||!this.target||Math.abs(p[0])>28||Math.abs(p[1]-this.line(p[0]))>this.width(p[0],Math.sign(p[1]-this.line(p[0])))){
@@ -748,7 +757,12 @@ class Phantom {
    this.repair?.recordCut();this.confirm=0;this.count++;s.cuts=this.count;
    if(this.exposure&&this.count%3===0)this.aperture=0;
    this.event('cut '+this.count);
-   if((s.scenario==='loss'&&!s.leakAt&&!s.clearance&&this.count===3)||this.count===s.leakAt||(!this.recovery&&s.clearance&&[3,7].includes(this.count))){
+   if(this.plan){
+    s.procedure.divisions.push({link:this.count,tick:this.tick,checks:s.flowChecks,clips:s.clips.length});
+    if(this.count===s.leakAt)s.procedure.leakAt=this.tick/50;
+    if(this.count%3===0)this.event(this.plan.zones[this.count/3-1]+' complete');
+   }
+   if((s.scenario==='loss'&&!s.leakAt&&!s.clearance&&this.count===3)||this.count===s.leakAt||(!this.plan&&!this.recovery&&s.clearance&&[3,7].includes(this.count))){
     this.wound=this.vessel[s.clearance?(this.count===3?1:3):2].slice();s.induced++;s.bleeds++;s.activeBleed=true;
     if(this.recheck&&this.count===s.leakAt)this.pendingReturn=true;
     this.event('Scenario leak');
@@ -888,6 +902,7 @@ class Phantom {
      // A later instructor-triggered leak needs a fresh sweep.
      this.sectorTicks=0;s.sectors=0;
     }
+    if(this.plan&&!this.repair.active)this.verify=25;
     if(this.heat){s.seals++;this.event('simulated cautery');this.heat=0}
     else this.event('pressure complete');
     this.flushing=this.energy=false;
@@ -918,6 +933,7 @@ class Phantom {
     s.recurrences++;s.bleeds++;s.induced++;this.event('Flow returned');
    }else{
     s.verified++;this.event('Clear field verified');
+    if(this.plan&&s.procedure.leakAt!==null&&s.procedure.clearAt===null)s.procedure.clearAt=this.tick/50;
    }
   }
   this.peripheral=Math.min(this.peripheral,this.volume);

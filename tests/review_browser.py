@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results53')
+out = Path('out/results54')
 cases = ['monitor', 'fracture', 'closure', 'clearance', 'trial']
 runs = [json.loads((out / (name+'.json')).read_text()) for name in cases]
 with sync_playwright() as pw:

@@ -1,6 +1,10 @@
-# Omega Virtual OT • Engineering diagnostics 5.3
+# Omega Virtual OT • Engineering diagnostics 5.4
 
 This repository implements the initial compatibility work for Windows 11 x64. Its scope is synthetic engineering evidence. The diagnostic runner launches the real SOFA and Pulse engines separately. It does not simulate a procedure, assess trainees or make treatment recommendations.
+
+## 5.4 assessed kidney and liver cases
+
+Select a trainee slot and organ, then **Start assessed case**. Follow the route from identification through nine two-layer sites, paired clips, a simulated leak and direct closure on the same phantom. **End & save** opens the five-part scorecard. [Controls, assessment rules and verification](docs/Compatibility-54.md) cover both routes. These are synthetic engineering exercises. Native Windows 11 qualification remains open.
 
 ## 5.3 circulation during continuous procedures
 

@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="omega-version" content="5.3.0">
+<meta name="omega-version" content="5.4.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:">
 <title>Omega Virtual OT · Simulation library</title>
@@ -33,13 +33,16 @@ input{accent-color:#58dbc3}#summary p{margin-top:20px}#summary .row{line-height:
 #caseCoach,#caseTotals{font-size:14px;color:#c1d8e6}#caseCoach{margin:12px 0 0}
 </style>
 <main id="library">
-<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.3</small></header>
+<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.4</small></header>
 <div class="row"><h1>Simulation library</h1><label>Trainee slot <select id="slot"><option>A</option><option>B</option><option>C</option><option>D</option></select></label></div><p>Choose an anatomy drill, keyboard exercise or inspect a recorded trial. All scenarios use synthetic models.</p>
 <div id="guided">
  <div class="row"><div><small>GUIDED CASE　 /　 SYNTHETIC</small><h2 id="caseTitle"></h2></div>
  <label>Model <select id="caseOrgan"><option value="renal">Kidney</option><option value="liver">Liver</option></select></label></div>
  <div class="row" style="padding:14px 0"><button class="primary" id="continuous">Start continuous procedure</button><button hidden id="resumeOrgan">Resume saved closure</button><span id="repairSummary" aria-live="polite"></span></div>
  <p>Identify three landmarks, retract and cut nine links, then release the grasper. Suture the same tissue before ending the run.</p>
+ <div style="border-block:1px solid #355668;padding:15px 0;margin-bottom:20px">
+ <div class="row"><small>ASSESSED CASE　 /　 FIVE SKILLS</small><button id="assessed">Start assessed case</button></div>
+ <p id="assessmentPlan" style="margin:8px 0"></p><b id="assessmentLast"></b></div>
  <small>ALTERNATIVE　 /　 TWO EXERCISES WITH A SEPARATE PAD</small>
  <ol id="pathway" aria-live="polite"></ol>
  <div class="row"><div><button id="caseStart"></button> <button id="caseExport">Export case JSON</button></div>
@@ -75,7 +78,7 @@ Select settings before starting a run. Bridge and snag drills remain available i
 <div id="storage" role="status"></div><div id="history"></div>
 </main>
 <div id="stage" hidden><nav><b id="status" role="status"></b><button id="finish" class="primary">End &amp; save</button></nav></div>
-<dialog id="report"><small>OMEGA　/　SESSION REPORT</small><h2 id="title" tabindex="-1" autofocus></h2><p id="details"></p>
+<dialog id="report"><small>OMEGA　/　SESSION REPORT</small><h2 id="title" tabindex="-1" autofocus></h2><div id="scorecard" hidden></div><p id="details"></p>
 <svg viewBox="-68 -38 136 76" aria-label="Plan view of sampled instrument paths">
 <path stroke="#294458" stroke-width=".4" d="M-68 0H68M0 -38V38"/><g id="bladeMarks" fill="none" stroke="#ff7278" stroke-linecap="round"></g><path id="incision" fill="none" stroke="#ff7278" stroke-width="1.6" stroke-linecap="round"/><polyline fill="none" stroke="#63e5cf"/><polyline fill="none" stroke="#ffbc6f"/><circle fill="#63e5cf" r="1.7"/><circle fill="#ffbc6f" r="1.7"/></svg>
 <p id="travel"></p>

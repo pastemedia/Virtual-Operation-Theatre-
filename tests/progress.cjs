@@ -12,7 +12,7 @@ const ignore=[run(21,54,{completed:false}),run(22,51,{manual:true}),run(23,60,{i
 assert.equal(recentPair([first,...ignore]),null);
 assert.deepEqual(recentPair([last,first,...ignore]),{count:2,last:20,prior:10,seconds:-10,travel:-10});
 console.log('PASS settings, slot, partial, imported, free cut and instructor exclusions');
-const text=fs.readFileSync(process.argv[2]||'out/results53/kidney.obj','utf8');
+const text=fs.readFileSync(process.argv[2]||'out/results54/kidney.obj','utf8');
 const solid=new Solid(voxelize(readSurface(text)));
 assert.deepEqual(solid.cells,voxelize(text));
 const grid=new ElasticGrid(solid);

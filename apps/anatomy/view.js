@@ -5,6 +5,11 @@ function start(mode){
  window.lab=m;
  el('name').textContent=m.renal?'Kidney · Curved release':'Liver & gallbladder · Linear release';
  el('note').textContent=m.renal?'The curved seam sits below the red branch. Watch the middle bend.':'The green sac represents the gallbladder. Follow the straight seam above the red branch.';
+ const route=m.plan?['Identify',...m.plan.zones,'Repair','Review'].map((name,i)=>{
+  const part=document.createElement('span');
+  part.textContent=(i+1)+'  '+name;el('caseRoute').append(part);return part;
+ }):[];
+ if(m.plan){el('caseRoute').hidden=false;el('name').textContent=m.plan.name+' · Assessed case'}
  const live=!!parent.engineUID;
  let solution=null,sent=0,failed=false;
  const canvas=document.querySelector('canvas'),scene=new T.Scene();
@@ -919,7 +924,7 @@ function start(mode){
   }
  };
  el('seal').onlostpointercapture=()=>{m.energy=false;el('seal').blur()};
- el('events').hidden=live;
+ el('events').hidden=live||!!m.plan;
  const actions={leakEvent:'leak',oxygenEvent:'desaturation',combinedEvent:'combined'};
  for(const [id,kind] of Object.entries(actions))el(id).onclick=()=>{
   if(!live&&!paused&&!inRoom&&m.inject(kind))dirty=true;
@@ -1247,6 +1252,28 @@ function start(mode){
     'Start at the right ring. Circle '+(n.direction===1?'counterclockwise':'clockwise')+' then drag right to mint without lifting.';
    el('hint').textContent=paused?'Paused':d.history.at(-1).mean.toFixed(2)+' mm mean gap · '+d.retries+(d.retries===1?' retry':' retries');
    tissueView();
+  }
+  if(m.plan){
+   const stage=inspecting?0:m.done?5:repair.active?4:1+clamp(Math.floor((m.count-(m.wound||m.clearing?1:0))/3),0,2);
+   route.forEach((part,i)=>{
+    part.classList.toggle('passed',i<stage);
+    if(i===stage)part.setAttribute('aria-current','step');else part.removeAttribute('aria-current');
+   });
+   if(!repair.active&&!inspecting){
+    if(m.wound){
+     el('phase').textContent='COMPLICATION  /  FLOW ACTIVE';
+     el('task').textContent='Control the simulated leak';
+     el('cue').textContent='Hold pressure or simulated cautery until flow stops. Then hold suction to clear the pool.';
+    }else if(m.clearing){
+     el('phase').textContent='COMPLICATION  /  CHECK FIELD';
+     el('task').textContent=m.volume?'Clear the pool':'Verifying the field';
+     el('cue').textContent=m.volume?'Hold suction until the pool is empty.':'Keep the field clear for 0.5 simulated seconds.';
+    }else if(!m.target){
+     el('cue').textContent='Tap the mint grasper to start closure on this surface.';
+    }else if(!m.ready){
+     el('cue').textContent='Drag the mint grasper to the white guide. The guide moves after every three releases.';
+    }
+   }
   }
   feedback();section();
   track.forEach((p,i)=>p.classList.toggle('on',i<m.count));

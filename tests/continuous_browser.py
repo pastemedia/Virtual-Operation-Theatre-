@@ -13,7 +13,7 @@ def until(frame, condition):
     raise AssertionError((condition, frame.inner_text('#engine')))
 
 
-out=Path('out/results53')
+out=Path('out/results54')
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
         args=['--disable-dev-shm-usage','--enable-unsafe-swiftshader'])
