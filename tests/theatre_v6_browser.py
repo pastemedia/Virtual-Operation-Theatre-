@@ -465,11 +465,11 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/8 Specialties Autonomous before completing Sleeve, Airway & Colon
+                # Open Surgeon Log & Curriculum and verify 5/9 Specialties Autonomous before completing Sleeve, Airway, Colon & Neuro
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
-                assert "63% Autonomous (5/8 Specialties)" in curr_badge_5, f"Unexpected 5/8 curriculum badge: {curr_badge_5}"
+                assert "56% Autonomous (5/9 Specialties)" in curr_badge_5, f"Unexpected 5/9 curriculum badge: {curr_badge_5}"
                 page.wait_for_timeout(120)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
@@ -716,14 +716,93 @@ def main() -> int:
                 assert "/100" in col_score, f"Unexpected Right Hemicolectomy OSATS score: {col_score}"
                 page.click("#closeDebriefBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (8/8 Specialties) in crisp 4x2 grid!
+                # 14. Procedure #9 -> Neurosurgery: Emergency Burr Hole Craniotomy (Acute EDH) + Clinical Reference Modal
+                page.select_option("#procedureSelect", "craniotomy")
+                page.select_option("#caseSelect", "temporal_edh_lucid")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "22_craniotomy_head_ct_edh.png"))
+
+                # Open Clinical Reference & Keyboard Shortcuts modal for Craniotomy & verify content
+                page.click("#referenceBtn")
+                page.wait_for_selector("#referenceDialog[open]")
+                ref_title = page.locator("#refTitle").text_content() or ""
+                assert "Burr Hole Craniotomy" in ref_title, f"Unexpected Reference title: {ref_title}"
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "23_clinical_reference_modal.png"))
+                page.click("#closeRefBtn")
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.exposureSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 60 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.burrSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 70 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('suction');
+                      for (const site of sim.anatomy.clotSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 70 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      for (const site of sim.anatomy.mmaSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('shears');
+                      for (const site of sim.anatomy.tackupSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#verifyDecompressionBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "24_craniotomy_decompressed_field.png"))
+
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                neuro_score = page.locator("#debriefScore").text_content()
+                neuro_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in neuro_score, f"Unexpected Craniotomy OSATS score: {neuro_score}"
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (9/9 Specialties) in crisp 3x3 grid!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (8/8 Specialties)" in curr_badge, f"Unexpected 8/8 curriculum badge: {curr_badge}"
+                assert "100% Autonomous (9/9 Specialties)" in curr_badge, f"Unexpected 9/9 curriculum badge: {curr_badge}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "21_curriculum_8_specialties.png"))
+                    page.screenshot(path=str(screenshot_dir / "25_curriculum_9_specialties.png"))
                 page.click("#closePortfolioBtn")
 
                 browser.close()
@@ -733,10 +812,10 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.7 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 6.8 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
-            f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} ({col_tier}, ICG NIR) + "
-            f"Board Circuit + JSON Import + Curriculum ({curr_badge}), SQLite verified"
+            f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} ({neuro_tier}) + "
+            f"Ref Modal + Board Circuit + JSON Import + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

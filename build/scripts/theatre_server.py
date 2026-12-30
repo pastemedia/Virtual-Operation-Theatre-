@@ -190,8 +190,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed") or metrics.get("cranialSafetyConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury") or metrics.get("sinusInjury") or metrics.get("corticalPlunge")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -239,6 +239,7 @@ class TheatreStore:
             "gastrectomy",
             "cricothyroidotomy",
             "colectomy",
+            "craniotomy",
         )
         proc = str(payload.get("procedureType") or "cholecystectomy")
         if proc not in valid_procs:
@@ -291,6 +292,12 @@ class TheatreStore:
             "autoRetractAllowed": bool(auto_retract_allowed),
             "author": author,
         }
+
+    def delete_scenario(self, scenario_id: str) -> bool:
+        with closing(self._connect()) as db:
+            cur = db.execute("DELETE FROM custom_scenarios WHERE id=?", (scenario_id,))
+            db.commit()
+            return cur.rowcount > 0
 
     def list_cases(self, limit: int = 100) -> list[dict]:
         with closing(self._connect()) as db:
@@ -460,7 +467,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.7 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.8 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -508,6 +515,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Resection &amp; Anastomosis:</b> {esc(str(findings.get('stapledResectionAnastomosis', '')))} · <b>ICG NIR Perfusion:</b> {'Brisk Green Confirmed ✓' if findings.get('icgPerfusionVerified') else 'Pending'}<br>"
       f"<b>En-Bloc Specimen:</b> {'Extracted ✓' if findings.get('specimenExtracted') else 'Pending'} · <b>SMV / Duodenum / Ureter:</b> {'INJURY!' if (findings.get('smvInjury') or findings.get('duodenumUreterInjury')) else 'Protected ✓'}<br>"
   ) if proc.get('type') == 'colectomy' else (
+      f"<b>Pterion Exposure &amp; Burr Hole Craniotomy:</b> {esc(str(findings.get('pterionExposureAndBurrHole', '')))} · <b>EDH Evacuation:</b> {esc(str(findings.get('epiduralClotEvacuation', '')))}<br>"
+      f"<b>MMA Bipolar Control &amp; Dural Tack-Ups:</b> {esc(str(findings.get('mmaBipolarHemostasis', '')))} · <b>Tack-Ups:</b> {esc(str(findings.get('duralTackUpSutures', '0/3')))}<br>"
+      f"<b>Neuro-Physiology:</b> {esc(str(findings.get('finalIcpAndCppMmHg', '')))} · <b>Sinus / Cortex:</b> {'INJURY!' if (findings.get('sinusInjury') or findings.get('corticalPlunge')) else 'Protected ✓'}<br>"
+  ) if proc.get('type') == 'craniotomy' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -628,7 +639,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.7.0",
+                        "version": "6.8.0",
                         "dbPath": str(store.db_path),
                         "procedures": [
                             "cholecystectomy",
@@ -639,6 +650,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                             "gastrectomy",
                             "cricothyroidotomy",
                             "colectomy",
+                            "craniotomy",
                         ],
                         **engines,
                     }
@@ -748,11 +760,22 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 400)
 
+        def do_DELETE(self):
+            path = self.path.split("?", 1)[0]
+            if path.startswith("/api/scenarios/") and path.count("/") == 3:
+                sid = path.split("/")[3]
+                if not store.delete_scenario(sid):
+                    self._send_json({"error": "Scenario not found"}, 404)
+                    return
+                self._send_json({"ok": True, "deleted": sid})
+                return
+            self._send_json({"error": "Not found"}, 404)
+
     return ThreadingHTTPServer((host, port), Handler)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Omega Virtual OT 6.5 Desktop Operating Theatre Server")
+    parser = argparse.ArgumentParser(description="Omega Virtual OT 6.8 Desktop Operating Theatre Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8760)
     parser.add_argument("--db", type=Path, default=None)
@@ -760,7 +783,7 @@ def main() -> int:
 
     server = create_server(args.host, args.port, args.db)
     addr, bound_port = server.server_address
-    print(f"Omega Virtual OT 6.5 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"Omega Virtual OT 6.8 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

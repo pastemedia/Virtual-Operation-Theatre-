@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -306,6 +306,8 @@
         this._renderCricothyroidotomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'colectomy') {
         this._renderColectomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'craniotomy') {
+        this._renderCraniotomyField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -314,7 +316,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -349,7 +351,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy'].includes(sim.procedureType)) {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -357,6 +359,202 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderCraniotomyField(sim, pulsePhase) {
+      const T = this.T;
+      const burrFrac = sim.anatomy.burrSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.burrSites.length);
+      const clotFrac = sim.anatomy.clotSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.clotSites.length);
+      const icpPulse = 0.08 * pulsePhase * (sim.icpMmHg > 22 ? 0.3 : 1.0);
+
+      // 1. Sterile Neurosurgical Drape & Retracted Temporal Scalp Margin
+      const drape = new T.Mesh(
+        new T.PlaneGeometry(76, 56),
+        new T.MeshStandardMaterial({ color: 0x0e3346, roughness: 0.78 })
+      );
+      drape.position.set(0, 0, -4.6);
+      this.dynamicGroup.add(drape);
+
+      const scalpRing = new T.Mesh(
+        new T.TorusGeometry(19.5, 3.6, 16, 40),
+        new T.MeshStandardMaterial({ color: 0xc28a74, roughness: 0.52, bumpMap: this.tissueBump, bumpScale: 0.2 })
+      );
+      scalpRing.position.set(0, 0, -1.8);
+      this.dynamicGroup.add(scalpRing);
+
+      // 2. Pearlescent Dura Mater Bed deep inside craniotomy (visible once burr hole opens & clot evacuates)
+      const dura = new T.Mesh(
+        new T.CircleGeometry(13.5, 36),
+        new T.MeshStandardMaterial({
+          color: sim.decompressionVerified ? 0xe4e2f0 : 0xd5cfe0,
+          roughness: 0.28,
+          metalness: 0.05,
+        })
+      );
+      dura.position.set(0, 0, -2.5 + icpPulse);
+      this.dynamicGroup.add(dura);
+
+      // 3. Ivory Cranial Vault / Pterion Calvarium (with dynamic craniotomy opening!)
+      const craniotomyRadius = burrFrac > 0.05 ? 2.4 + 6.8 * burrFrac : 0.01;
+      const skullOuter = new T.Mesh(
+        new T.RingGeometry(craniotomyRadius, 18.2, 40),
+        new T.MeshStandardMaterial({
+          color: 0xe8dec9,
+          roughness: 0.38,
+          metalness: 0.04,
+          side: T.DoubleSide,
+        })
+      );
+      skullOuter.position.set(0, 0, -1.2);
+      this.dynamicGroup.add(skullOuter);
+
+      // Beveled diploic bone margin ring once craniotomy opens
+      if (burrFrac > 0.15) {
+        const boneRim = new T.Mesh(
+          new T.TorusGeometry(craniotomyRadius + 0.35, 0.55, 10, 36),
+          new T.MeshStandardMaterial({ color: 0xc99c8e, roughness: 0.45 })
+        );
+        boneRim.position.set(0, 0, -1.1);
+        this.dynamicGroup.add(boneRim);
+      }
+
+      // Linear temporal skull fracture line crossing the pterion (visible before full craniotomy widening)
+      if (burrFrac < 0.85) {
+        this.dynamicGroup.add(
+          this._makeTube(
+            [
+              [-9.5, 6.2, -0.95],
+              [-2.2, 1.8, -0.92],
+              [1.2, -0.8, -0.92],
+              [7.5, -5.2, -0.95],
+            ],
+            0.24,
+            0x6a141c,
+            { roughness: 0.6 }
+          )
+        );
+      }
+
+      // 4. Superior Sagittal Sinus & Venous Lakes Danger Zone (superior-left)
+      const sss = sim.anatomy.sinusCenter;
+      this.dynamicGroup.add(
+        this._makeTube(
+          [
+            [sss[0] - 8, sss[1] + 5, -0.6],
+            [sss[0], sss[1], -0.4],
+            [sss[0] + 9, sss[1] - 4, -0.6],
+          ],
+          1.75,
+          sim.sinusInjury ? 0xff1e38 : 0x2c5fb8,
+          { roughness: 0.25 }
+        )
+      );
+      if (this.showGuides || sim.sinusInjury) {
+        this.guidesGroup.add(
+          this._makeRing(sss[0], sss[1], 1.8, sim.config.sinusDangerRadius - 0.5, sim.config.sinusDangerRadius, sim.sinusInjury ? 0xff2842 : 0x5ca8ff, sim.sinusInjury ? 0.92 : 0.45)
+        );
+      }
+
+      // 5. Temporal Cortex Plunge Hazard Margin (inferior-right)
+      const ctxP = sim.anatomy.cortexCenter;
+      if (this.showGuides || sim.corticalPlunge) {
+        this.guidesGroup.add(
+          this._makeRing(ctxP[0], ctxP[1], 1.8, sim.config.cortexDangerRadius - 0.5, sim.config.cortexDangerRadius, 0xff4c62, sim.corticalPlunge ? 0.92 : 0.42)
+        );
+      }
+
+      // 6. Pericranium / Temporalis Muscle Exposure Pads (Phase 2 — clear as Periosteal Elevator strips pterion)
+      for (const site of sim.anatomy.exposureSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const padGeo = new T.IcosahedronGeometry(3.8 * (0.45 + 0.55 * remain), 2);
+        padGeo.scale(1.2, 0.9, 0.38);
+        const pad = new T.Mesh(
+          padGeo,
+          new T.MeshStandardMaterial({ color: 0xb85852, roughness: 0.55, transparent: true, opacity: 0.58 + 0.36 * remain })
+        );
+        pad.position.set(site.pos[0], site.pos[1], -0.4);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'scalp_exposure') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.9, 2.45, 0x62f2d8, 0.92));
+        }
+      }
+
+      // 7. Perforator Burr Hole Drill Guides (Phase 3)
+      for (const site of sim.anatomy.burrSites) {
+        if (site.cleared) continue;
+        if (this.showGuides && sim.phase === 'burr_craniotomy') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.7, 2.25, 0xffbe55, 0.95));
+        }
+      }
+
+      // 8. Tense Dark-Red Biconvex Epidural Hematoma Clot Lobes (visible after burr hole opens; shrink as aspirated!)
+      if (burrFrac > 0.25) {
+        for (const site of sim.anatomy.clotSites) {
+          if (site.cleared) continue;
+          const remain = 1 - site.progress;
+          const clotGeo = new T.SphereGeometry(3.9 * (0.38 + 0.62 * remain), 20, 14);
+          clotGeo.scale(1.15, 0.95, 0.42);
+          const clotMesh = new T.Mesh(
+            clotGeo,
+            new T.MeshStandardMaterial({
+              color: 0x640e18,
+              roughness: 0.18,
+              metalness: 0.08,
+              transparent: true,
+              opacity: 0.65 + 0.32 * remain,
+            })
+          );
+          clotMesh.position.set(site.pos[0], site.pos[1], -1.65);
+          this.dynamicGroup.add(clotMesh);
+          if (this.showGuides && sim.phase === 'clot_evacuation') {
+            this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.8, 2.35, 0x58c7ff, 0.92));
+          }
+        }
+      }
+
+      // 9. Lacerated Middle Meningeal Artery (MMA) Tree on Dura (visible as clot clears!)
+      if (clotFrac > 0.35 || sim.phase === 'mma_hemostasis' || sim.phase === 'tackup_closure' || sim.phase === 'complete') {
+        const mma = sim.anatomy.mmaSites;
+        const mmaColor = (s) => (s.coagulated ? 0x6a5b52 : 0xde1c32);
+        const mmaRad = (s) => (s.coagulated ? 0.38 : 0.65 + 0.09 * pulsePhase);
+        this.dynamicGroup.add(
+          this._makeTube([[-7.2, -3.5, -2.2], [mma[0].pos[0], mma[0].pos[1], -2.0], [mma[1].pos[0], mma[1].pos[1], -2.0]], mmaRad(mma[0]), mmaColor(mma[0]), { roughness: 0.22 }),
+          this._makeTube([[mma[0].pos[0], mma[0].pos[1], -2.0], [mma[2].pos[0], mma[2].pos[1], -2.0], [7.2, -0.5, -2.2]], mmaRad(mma[2]), mmaColor(mma[2]), { roughness: 0.22 })
+        );
+        for (const site of mma) {
+          if (site.coagulated) {
+            const charBead = new T.Mesh(
+              new T.SphereGeometry(0.9, 12, 10),
+              new T.MeshStandardMaterial({ color: 0x807266, roughness: 0.65, metalness: 0.25 })
+            );
+            charBead.position.set(site.pos[0], site.pos[1], -1.8);
+            this.dynamicGroup.add(charBead);
+          } else if (this.showGuides && sim.phase === 'mma_hemostasis') {
+            this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.5, 2.05, 0xff7e88, 0.95));
+          }
+        }
+      }
+
+      // 10. 4-0 Nurolon Dural Tack-Up (Tenting) Sutures (Phase 6)
+      for (const site of sim.anatomy.tackupSites) {
+        if (site.placed) {
+          const stitch = new T.Mesh(
+            new T.TorusGeometry(1.15, 0.24, 10, 20),
+            new T.MeshStandardMaterial({ color: 0x7b74ff, roughness: 0.3, metalness: 0.15 })
+          );
+          stitch.position.set(site.pos[0], site.pos[1], -0.75);
+          this.dynamicGroup.add(stitch);
+        } else if (this.showGuides && sim.phase === 'tackup_closure') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.3, 1.5, 2.05, 0x9b8cff, 0.95));
+        }
+      }
+
+      // 11. Weitlaner Self-Retaining Retractor Goal
+      if (this.showGuides && (sim.phase === 'scalp_exposure' || !sim.tractionOptimal)) {
+        const rg = sim.retractGoal;
+        this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.5, 3.0, 3.6, sim.tractionOptimal ? 0x5ef2d6 : 0x58c7ff, 0.85));
+      }
     }
 
     _renderColectomyField(sim, pulsePhase) {

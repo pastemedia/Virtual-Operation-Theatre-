@@ -13,6 +13,7 @@
     { id: 'gastrectomy', short: 'Sleeve', label: 'Sleeve Gastrectomy', casePrefixes: ['standard_obesity', 'hiatal_hernia_gerd', 'revisional_band_sleeve'] },
     { id: 'cricothyroidotomy', short: 'Airway', label: 'Cricothyroidotomy', casePrefixes: ['facial_trauma_cico', 'anaphylactic_laryngeal_edema', 'obese_short_neck_cico'] },
     { id: 'colectomy', short: 'Colon', label: 'Right Hemicolectomy', casePrefixes: ['cecal_adenocarcinoma', 'ascending_colon_mass', 'hepatic_flexure_tumor'] },
+    { id: 'craniotomy', short: 'Neuro', label: 'Burr Hole Craniotomy', casePrefixes: ['temporal_edh_lucid', 'high_icp_herniation', 'sinus_adjacent_edh'] },
   ];
 
   function inferSpecialty(caseRow) {
@@ -28,6 +29,7 @@
     if (lbl.includes('sleeve') || lbl.includes('gastrectomy') || lbl.includes('obesity') || lbl.includes('bariatric')) return 'gastrectomy';
     if (lbl.includes('cico') || lbl.includes('cricothyroid') || lbl.includes('airway') || lbl.includes('laryngeal')) return 'cricothyroidotomy';
     if (lbl.includes('cecal') || lbl.includes('colon') || lbl.includes('colectomy') || lbl.includes('hepatic flexure')) return 'colectomy';
+    if (lbl.includes('edh') || lbl.includes('epidural') || lbl.includes('craniotomy') || lbl.includes('burr hole') || lbl.includes('herniation')) return 'craniotomy';
     return 'cholecystectomy';
   }
 

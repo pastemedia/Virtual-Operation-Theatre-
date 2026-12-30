@@ -1112,6 +1112,151 @@
     ctx.restore();
   }
 
+  function drawCraniotomyCTSlice(canvas, sliceIndex, options = {}) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const t = z / 23; // 0 = vertex / superior sagittal sinus, 1 = skull base / temporal fossa
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'temporal_edh_lucid';
+    const showLabels = options.showLabels !== false;
+    const isHerniation = caseId === 'high_icp_herniation';
+    const isSinusAdj = caseId === 'sinus_adjacent_edh';
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const skullRx = w * (0.31 - Math.abs(t - 0.5) * 0.09);
+    const skullRy = h * (0.38 - Math.abs(t - 0.5) * 0.09);
+
+    ctx.save();
+    // Scalp soft tissue envelope
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, skullRx + 9, skullRy + 9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(42);
+    ctx.fill();
+
+    // Cranial vault (dense white calvarium bone)
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, skullRx + 4, skullRy + 4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(244);
+    ctx.fill();
+
+    // Brain parenchyma (cerebral hemispheres)
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, skullRx - 3, skullRy - 3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(84);
+    ctx.fill();
+
+    // Subtle cortical gyri shading
+    ctx.strokeStyle = shade(62);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, skullRx - 9, skullRy - 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Midline shift toward patient's LEFT (viewer RIGHT!)
+    const shiftPx = isHerniation ? 16 : isSinusAdj ? 13 : 10;
+    const sliceWeight = Math.sin(Math.max(0.05, Math.min(0.95, t)) * Math.PI);
+    const curShift = shiftPx * sliceWeight;
+
+    // Shifted Falx Cerebri / Interhemispheric fissure
+    ctx.strokeStyle = shade(128);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - skullRy + 4);
+    ctx.quadraticCurveTo(cx + curShift * 1.15, cy, cx, cy + skullRy - 4);
+    ctx.stroke();
+
+    // Lateral ventricles (right effaced/compressed, left displaced rightwards)
+    if (z >= 6 && z <= 18) {
+      ctx.fillStyle = shade(16);
+      // Left ventricle (viewer right, dilated/trapped)
+      ctx.beginPath();
+      ctx.ellipse(cx + curShift + 13, cy - 3, 6.5, 22 * sliceWeight, 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      // Right ventricle (viewer left, severely effaced by EDH mass effect)
+      ctx.beginPath();
+      ctx.ellipse(cx + curShift - 6, cy - 2, isHerniation ? 1.8 : 3.0, 14 * sliceWeight, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hyperdense Biconvex (Lentiform) Acute Epidural Hematoma on patient's RIGHT (viewer LEFT!)
+    const edhVisible = isSinusAdj ? z >= 3 && z <= 16 : z >= 5 && z <= 20;
+    const edhThickness = (isHerniation ? 29 : isSinusAdj ? 25 : 22) * sliceWeight;
+    const edhCy = isSinusAdj ? cy - 16 : cy + 4;
+    if (edhVisible && edhThickness > 4) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, skullRx - 3, skullRy - 3, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = shade(205); // Acute clotted blood ~65-75 HU bright hyperdense lens
+      ctx.beginPath();
+      ctx.ellipse(cx - skullRx + 3, edhCy, edhThickness, skullRy * 0.56 * sliceWeight, isSinusAdj ? 0.18 : 0.05, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle swirl sign (active MMA arterial bleeding hypodensity inside EDH)
+      ctx.fillStyle = shade(132);
+      ctx.beginPath();
+      ctx.ellipse(cx - skullRx + edhThickness * 0.45, edhCy + 3, edhThickness * 0.22, 6, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Linear temporal skull fracture notch over right pterion (viewer left)
+    ctx.strokeStyle = '#ff6b78';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(cx - skullRx - 6, edhCy - 4);
+    ctx.lineTo(cx - skullRx + 2, edhCy + 2);
+    ctx.stroke();
+
+    // Superior Sagittal Sinus marker posteriorly / superiorly
+    const sssX = cx;
+    const sssY = cy - skullRy + 5;
+    ctx.fillStyle = '#4e9aff';
+    ctx.beginPath();
+    ctx.arc(sssX, sssY, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx - skullRx + 10, edhCy - 6, 8, 34, 'Biconvex Acute EDH', '#ffd17a', false);
+      annotate(cx + curShift, cy + 4, w - 8, 36, `Midline Shift (${isHerniation ? '13' : isSinusAdj ? '11' : '9'}mm)`, '#ff7b89', true);
+      annotate(sssX, sssY, w - 8, h - 42, 'Sup. Sagittal Sinus', '#66b5ff', true);
+      annotate(cx - skullRx - 2, edhCy + 4, 8, h - 24, 'Pterion Fracture / MMA', '#8fe6d6', false);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`TRAUMATIC HEAD CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · EDH`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -1135,6 +1280,9 @@
     if (options.procedureType === 'colectomy') {
       return drawColectomyCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'craniotomy') {
+      return drawCraniotomyCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -1148,6 +1296,7 @@
     drawGastrectomyCTSlice,
     drawCricothyroidotomyCTSlice,
     drawColectomyCTSlice,
+    drawCraniotomyCTSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

@@ -1016,6 +1016,146 @@
     };
   }
 
+  function verifyCraniotomyTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const burrEv = firstOf('craniotomy_decompressed');
+    const clotEv = firstOf('clot_evacuated');
+    const mmaEvs = allOf('mma_coagulated');
+    const safetyEv = firstOf('cranial_safety_confirmed');
+    const tackEvs = allOf('dural_tackup_placed');
+    const icpEv = firstOf('icp_decompression_verified');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed craniotomy missing Neurotrauma WHO Time-Out record');
+      if (!burrEv) errors.push('Pterional burr hole craniotomy decompression incomplete');
+      if (!clotEv) errors.push('Epidural hematoma clot evacuation incomplete');
+      if (mmaEvs.length < 3) errors.push('Requires bipolar coagulation of all 3 Middle Meningeal Artery branches');
+      if (!safetyEv) errors.push('Cranial Hemostasis Safety View confirmation missing');
+      if (tackEvs.length < 3) errors.push('Requires 3 dural tack-up sutures around craniotomy margin');
+      else if (safetyEv && tackEvs[0].tick < safetyEv.tick) {
+        errors.push('Dural tack-up sutures placed prior to Cranial Hemostasis Safety View confirmation');
+      }
+      if (!icpEv) errors.push('Final ICP / CPP decompression verification missing');
+      if (metrics.activeBleed) errors.push('Case ended with active cranial hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(safetyEv && tackEvs.length > 0 && tackEvs.every((t) => t.tick >= safetyEv.tick)),
+    };
+  }
+
+  function evaluateCraniotomyOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyCraniotomyTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const targetSeconds = record?.caseId === 'high_icp_herniation' ? 180 : 220;
+    const overtimePenalty = durationS > targetSeconds ? ((durationS - targetSeconds) / 70) * 0.8 : 0;
+    const efficiency = clamp(
+      Number((5.0 - overtimePenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.sinusInjury ? 4.0 : 0) - (m.corticalPlunge ? 3.5 : 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let neuroMastery = 5.0;
+    if (!m.cranialSafetyConfirmed) neuroMastery -= 2.2;
+    if ((m.burrCleared || 0) < 3 || (m.clotCleared || 0) < 3) neuroMastery -= 1.5;
+    if ((m.mmaCoagulated || 0) < 3 || (m.tackupsPlaced || 0) < 3) neuroMastery -= 1.2;
+    if (!m.decompressionVerified) neuroMastery -= 1.0;
+    if (m.prematureTackupAttempts > 0) neuroMastery -= Math.min(2.0, 0.9 * m.prematureTackupAttempts);
+    if (m.sinusInjury || m.corticalPlunge) neuroMastery = 1.0;
+    const anatomicalMastery = clamp(Number(neuroMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number.isFinite(m.eblMl) ? m.eblMl : 0;
+    const finalIcp = Number.isFinite(m.finalIcpMmHg) ? m.finalIcpMmHg : 35;
+    let crisisScore = 5.0;
+    if (ebl > 50) crisisScore -= Math.min(2.2, ((ebl - 50) / 100) * 1.2);
+    if ((m.uncontrolledBleedSeconds || 0) > 6) crisisScore -= Math.min(1.5, ((m.uncontrolledBleedSeconds - 6) / 8) * 0.75);
+    if (finalIcp > 18) crisisScore -= 1.5;
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Pterional Cranial Trajectory & Drill Control', score: depthPerception, detail: `${m.burrCleared || 0}/3 burr passes · ${m.offTargetActions || 0} off-target` },
+      { id: 'bimanual_dexterity', name: 'Weitlaner Retraction & Bimanual Control', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stable exposure · ${m.instrumentCollisions || 0} collisions` },
+      { id: 'efficiency', name: 'Time to Cranial Decompression & Flow', score: efficiency, detail: `${durationS.toFixed(1)} s operative time · ${m.toolExchanges || 0} tool changes` },
+      { id: 'tissue_handling', name: 'Venous Sinus & Cortical Protection', score: tissueHandling, detail: `${m.sinusInjury ? 'SAGITTAL SINUS INJURY' : 'Sinus intact'} · ${m.corticalPlunge ? 'CORTICAL PLUNGE' : 'Cortex intact'}` },
+      { id: 'neuro_mastery', name: 'EDH Evacuation, MMA Bipolar & Tack-Up', score: anatomicalMastery, detail: `Clot ${m.clotCleared || 0}/3 · MMA ${m.mmaCoagulated || 0}/3 · Tack-ups ${m.tackupsPlaced || 0}/3` },
+      { id: 'hemostasis', name: 'ICP Normalization & Hemostasis', score: crisisManagement, detail: `ICP ${finalIcp} mmHg · CPP ${m.finalCppMmHg || '--'} mmHg · EBL ${ebl.toFixed(0)} mL` },
+    ];
+
+    const weights = [0.14, 0.12, 0.14, 0.22, 0.22, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.sinusInjury) {
+      criticalSafetyEvents.push('Superior Sagittal Sinus Laceration (Catastrophic Venous Hemorrhage)');
+      composite = Math.min(composite, 28);
+    }
+    if (m.corticalPlunge) {
+      criticalSafetyEvents.push('Perforator Drill Plunge Into Temporal Cortex (Critical Neurologic Injury)');
+      composite = Math.min(composite, 35);
+    }
+    if (m.prematureTackupAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted dural tack-up sutures prior to Cranial Hemostasis Safety View (${m.prematureTackupAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.sinusInjury || m.corticalPlunge) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / Neurotrauma Board Rubric (Synthetic Burr Hole Craniotomy Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -1037,6 +1177,9 @@
     }
     if (record?.procedureType === 'colectomy') {
       return evaluateColectomyOSATS(record);
+    }
+    if (record?.procedureType === 'craniotomy') {
+      return evaluateCraniotomyOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -1155,7 +1298,9 @@
                   ? 'cricothyroidotomy'
                   : record?.procedureType === 'colectomy'
                     ? 'colectomy'
-                    : 'cholecystectomy';
+                    : record?.procedureType === 'craniotomy'
+                      ? 'craniotomy'
+                      : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -1165,6 +1310,7 @@
       gastrectomy: 'Laparoscopic Sleeve Gastrectomy',
       cricothyroidotomy: 'Emergency Surgical Cricothyroidotomy',
       colectomy: 'Laparoscopic Right Hemicolectomy',
+      craniotomy: 'Emergency Burr Hole Craniotomy (EDH)',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -1175,6 +1321,7 @@
       gastrectomy: '36 Fr Bougie & Incisura Angularis Calibration View',
       cricothyroidotomy: 'Laryngeal Handshake & Intratracheal Bougie Ring-Click Confirmation',
       colectomy: 'Retroperitoneal Duodenum, Right Ureter & SMV Root Safety View',
+      craniotomy: 'Cranial Hemostasis Safety View (EDH Evacuated, MMA Controlled, Sinus Intact)',
     };
 
     const findings =
@@ -1261,19 +1408,32 @@
                         estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                         complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                       }
-                    : {
-                        arteryClipsApplied: m.arteryClips || 0,
-                        ductClipsApplied: m.ductClips || 0,
-                        arteryDivided: !!m.arteryDivided,
-                        ductDivided: !!m.ductDivided,
-                        gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                        estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                        complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                      };
+                    : pType === 'craniotomy'
+                      ? {
+                          pterionExposureAndBurrHole: `Exposure ${m.exposureCleared || 0}/3 · Burr Hole ${m.burrCleared || 0}/3`,
+                          epiduralClotEvacuation: `${m.clotCleared || 0}/3 Quadrants · Remaining ${Number((m.clotRemainingMl || 0).toFixed(0))} mL`,
+                          mmaBipolarHemostasis: `${m.mmaCoagulated || 0}/3 Branches Coagulated`,
+                          duralTackUpSutures: `${m.tackupsPlaced || 0}/3 (4-0 Nurolon)`,
+                          finalIcpAndCppMmHg: `ICP ${m.finalIcpMmHg || '--'} mmHg · CPP ${m.finalCppMmHg || '--'} mmHg · Shift ${m.finalMidlineShiftMm || '--'} mm`,
+                          decompressionVerified: !!m.decompressionVerified,
+                          sinusInjury: !!m.sinusInjury,
+                          corticalPlunge: !!m.corticalPlunge,
+                          estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                          complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                        }
+                      : {
+                          arteryClipsApplied: m.arteryClips || 0,
+                          ductClipsApplied: m.ductClips || 0,
+                          arteryDivided: !!m.arteryDivided,
+                          ductDivided: !!m.ductDivided,
+                          gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                          estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                          complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                        };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.7.0',
+      version: '6.8.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1309,7 +1469,9 @@
                         ? !!m.trachealConfirmed
                         : pType === 'colectomy'
                           ? !!m.retroperitonealConfirmed
-                          : !!m.cvsConfirmed,
+                          : pType === 'craniotomy'
+                            ? !!m.cranialSafetyConfirmed
+                            : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1331,6 +1493,7 @@
     verifyGastrectomyTimeline,
     verifyCricothyroidotomyTimeline,
     verifyColectomyTimeline,
+    verifyCraniotomyTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

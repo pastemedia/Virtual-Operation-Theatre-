@@ -65,6 +65,18 @@
       passingScore: 85,
       author: 'Colorectal Oncology Fellowship',
     },
+    {
+      id: 'osce_neuro_edh',
+      title: 'OSCE Station 6 — Acute Temporal EDH Burr Hole Craniotomy',
+      procedureType: 'craniotomy',
+      caseId: 'temporal_edh_lucid',
+      timeLimitS: 210,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'Neurotrauma & Neurosurgery Faculty',
+    },
   ];
 
   const DEFAULT_OSCE_CIRCUITS = [
@@ -154,6 +166,49 @@
         },
       ],
     },
+    {
+      id: 'circuit_neuro_acute',
+      title: 'Acute Care & Neurotrauma Board Circuit (3 Stations)',
+      description: 'High-acuity polytrauma decompression circuit: Tension Pneumothorax → CICO Surgical Airway → Acute EDH Burr Hole Craniotomy.',
+      stations: [
+        {
+          id: 'neuro_st1_thoracostomy',
+          title: 'Station 1/3 — Tension Pneumothorax Tube Thoracostomy',
+          procedureType: 'thoracostomy',
+          caseId: 'tension_pneumothorax',
+          timeLimitS: 180,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Neurotrauma Board Circuit',
+        },
+        {
+          id: 'neuro_st2_cico',
+          title: 'Station 2/3 — Maxillofacial Trauma CICO Airway Rescue',
+          procedureType: 'cricothyroidotomy',
+          caseId: 'facial_trauma_cico',
+          timeLimitS: 150,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Neurotrauma Board Circuit',
+        },
+        {
+          id: 'neuro_st3_edh',
+          title: 'Station 3/3 — Acute Temporal EDH Burr Hole Craniotomy',
+          procedureType: 'craniotomy',
+          caseId: 'temporal_edh_lucid',
+          timeLimitS: 210,
+          guidesAllowed: false,
+          autoRetractAllowed: false,
+          crisisAtS: 0,
+          passingScore: 85,
+          author: 'Neurotrauma Board Circuit',
+        },
+      ],
+    },
   ];
 
   function normalizeScenario(raw) {
@@ -166,6 +221,7 @@
       'gastrectomy',
       'cricothyroidotomy',
       'colectomy',
+      'craniotomy',
     ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {

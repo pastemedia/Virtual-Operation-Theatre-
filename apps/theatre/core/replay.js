@@ -44,6 +44,12 @@
     pedicle_divided: { label: 'Ileocolic Pedicle Divided', severity: 'good' },
     colectomy_stapled: { label: 'EndoGIA Bowel Stapled', severity: 'info' },
     icg_verified: { label: 'ICG Perfusion Verified', severity: 'good' },
+    craniotomy_decompressed: { label: 'Burr Hole Decompressed', severity: 'good' },
+    clot_evacuated: { label: 'EDH Clot Evacuated', severity: 'good' },
+    mma_coagulated: { label: 'MMA Coagulated', severity: 'info' },
+    cranial_safety_confirmed: { label: 'Cranial Hemostasis Safe', severity: 'good' },
+    dural_tackup_placed: { label: 'Dural Tack-Up Suture', severity: 'info' },
+    icp_decompression_verified: { label: 'ICP / CPP Normalized', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -61,6 +67,8 @@
     posterior_wall_injury: { label: 'Posterior Tracheal Wall Injury', severity: 'critical' },
     smv_injury: { label: 'SMV Vascular Root Injury', severity: 'critical' },
     duodenum_ureter_injury: { label: 'Duodenum / Ureter Injury', severity: 'critical' },
+    sinus_injury: { label: 'Superior Sagittal Sinus Injury', severity: 'critical' },
+    cortical_plunge: { label: 'Temporal Cortex Drill Plunge', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -71,6 +79,7 @@
     premature_staple_blocked: { label: 'Premature Stapler Block', severity: 'warn' },
     premature_ett_blocked: { label: 'Premature ETT Block', severity: 'warn' },
     premature_colectomy_blocked: { label: 'Premature Colectomy Block', severity: 'warn' },
+    premature_tackup_blocked: { label: 'Premature Tack-Up Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -169,7 +178,51 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'colectomy') {
+    if (pType === 'craniotomy') {
+      // Superior Sagittal Sinus danger zone (superior-left)
+      ctx.fillStyle = 'rgba(70,130,255,0.22)';
+      ctx.strokeStyle = 'rgba(102,181,255,0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(toX(-15), toY(11), 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Temporal cortex plunge hazard zone (inferior-right)
+      ctx.fillStyle = 'rgba(255,65,88,0.18)';
+      ctx.strokeStyle = 'rgba(255,100,118,0.8)';
+      ctx.beginPath();
+      ctx.arc(toX(14.5), toY(-10.5), 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pterional craniotomy window & EDH center
+      ctx.fillStyle = 'rgba(162,36,48,0.26)';
+      ctx.strokeStyle = 'rgba(235,222,196,0.85)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(0), 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Middle Meningeal Artery branching line
+      ctx.strokeStyle = 'rgba(255,78,94,0.9)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(toX(-3.5), toY(-1.5));
+      ctx.lineTo(toX(-0.5), toY(2.8));
+      ctx.moveTo(toX(-3.5), toY(-1.5));
+      ctx.lineTo(toX(3.2), toY(-1.0));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(110,185,255,0.92)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('SUP. SAGITTAL SINUS', toX(-24), toY(16));
+      ctx.fillStyle = 'rgba(255,224,148,0.9)';
+      ctx.fillText('PTERION BURR HOLE / MMA', toX(-10), toY(-11));
+      ctx.fillStyle = 'rgba(255,118,132,0.9)';
+      ctx.fillText('CORTEX PLUNGE ZONE', toX(5), toY(-16));
+    } else if (pType === 'colectomy') {
       // SMV/SMA vascular root (left crimson/blue danger zone)
       ctx.fillStyle = 'rgba(255,65,88,0.18)';
       ctx.strokeStyle = 'rgba(255,95,112,0.8)';
