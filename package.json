@@ -1,14 +1,15 @@
 {
   "name": "omega-virtual-ot",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "private": true,
-  "description": "Omega Virtual OT — Desktop-first multi-procedure surgical simulation & laparoscopic operating theatre suite",
+  "description": "Omega Virtual OT — Desktop-first multi-specialty surgical simulation & operating theatre suite",
   "scripts": {
     "build:theatre": "python3 build/scripts/build_theatre.py",
     "serve": "python3 build/scripts/theatre_server.py",
     "test:chole": "node tests/cholecystectomy60.cjs",
     "test:append": "node tests/appendectomy61.cjs",
-    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
+    "test:vascular": "node tests/vascular62.cjs",
+    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/vascular62.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
     "test:py": "python3 -m unittest discover -s tests -v"
   }
 }

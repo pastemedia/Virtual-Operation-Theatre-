@@ -1,16 +1,19 @@
-# Omega Virtual OT • Surgical Simulation & Engineering Diagnostics 6.1
+# Omega Virtual OT • Multi-Specialty Surgical Simulation & Diagnostics 6.2
 
-This repository implements the Omega Virtual OT multi-procedure surgical training workstation and Windows 11 x64 compatibility suite. The diagnostic runner launches the real SOFA and Pulse engines separately. Synthetic simulation models and training rubrics have no clinical validation or credentialing approval.
+This repository implements the Omega Virtual OT desktop-first multi-specialty surgical training workstation and Windows 11 x64 compatibility suite. The diagnostic runner launches the real SOFA and Pulse engines separately. Synthetic simulation models and training rubrics have no clinical validation or credentialing approval.
 
-## 6.1 Multi-Procedure Operating Theatre (Cholecystectomy + Appendectomy)
+## 6.2 Multi-Specialty Operating Theatre (Cholecystectomy · Appendectomy · Vascular Trauma)
 
-Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, faculty review, and print-ready Operative Notes:
+Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, faculty review, print-ready Operative Notes, and optional live Pulse 4.4.1 physiology bridge (`/api/live/pulse/step`):
 
-- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.1** inside the Godot 4 `Dashboard.cmd` desktop shell).
+- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.2** inside the Godot 4 `Dashboard.cmd` desktop shell).
 - **Linux / macOS**: Run `python3 build/scripts/theatre_server.py --port 8760` and open `http://127.0.0.1:8760/`.
 - **Standalone offline HTML**: Run `python3 build/scripts/build_theatre.py` (uses SHA-256-verified vendored `three@0.160.0` with no external `evidence/` folder required).
 
-Switch seamlessly between **Laparoscopic Cholecystectomy** (3 cases: Symptomatic Cholelithiasis, Acute Cholecystitis, Short Cystic Duct Variant; RUQ axial CT; Strasberg CVS; CBD protection) and **Laparoscopic Appendectomy** (3 cases: Acute Uncomplicated, Retrocecal w/ Right Ureter Proximity, Perforated w/ Purulent Collection; RLQ axial CT; mesoappendix & appendiceal artery control; 2+1 cecal base ligation; RLQ lavage & Endobag retrieval), both scored via tamper-resistant **OSATS/GOALS** rubrics. See the [6.1 Appendectomy guide](docs/Compatibility-61.md) and [6.0 Operating Theatre guide](docs/Compatibility-60.md).
+Switch seamlessly across **3 surgical specialties (9 clinical cases)** inside one 3D WebGL workstation:
+- **Laparoscopic Cholecystectomy** — RUQ axial CT, Strasberg Critical View of Safety, 2+1 clipping, CBD protection, liver-bed hemostasis ([6.0 guide](docs/Compatibility-60.md)).
+- **Laparoscopic Appendectomy** — RLQ axial CT, retrocecal mobilization, right ureter protection, mesoappendix artery control, 2+1 base ligation, RLQ purulent lavage & Endobag retrieval ([6.1 guide](docs/Compatibility-61.md)).
+- **Vascular Trauma & Arterial Repair** — Arterial CTA w/ extravasation blush, proximal/distal bulldog clamping, ischemia clamp timer, 6-bite 5-0 Prolene repair, distal-first de-air unclamping, companion vein/nerve protection & triphasic handheld Doppler check ([6.2 guide](docs/Compatibility-62.md)).
 
 ## 5.5 offline emergency response
 

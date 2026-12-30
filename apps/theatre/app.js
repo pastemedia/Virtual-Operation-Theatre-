@@ -7,6 +7,7 @@
 
   const { CLINICAL_CASES, WHO_CHECKLIST_ITEMS, TOOLS, CholecystectomyCase } = window.OmegaCholecystectomy;
   const { APPENDECTOMY_CASES, APPENDECTOMY_WHO_ITEMS, APPENDECTOMY_TOOLS, AppendectomyCase } = window.OmegaAppendectomy;
+  const { VASCULAR_CASES, VASCULAR_WHO_ITEMS, VASCULAR_TOOLS, VascularCase } = window.OmegaVascular;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
@@ -54,6 +55,25 @@
         { id: 'stump_lavage', label: '6. Lavage & Bag' },
       ],
       create: (caseId) => new AppendectomyCase(caseId),
+    },
+    vascular: {
+      title: 'Vascular Trauma & Arterial Repair',
+      cases: VASCULAR_CASES,
+      whoItems: VASCULAR_WHO_ITEMS,
+      tools: VASCULAR_TOOLS,
+      ctHeading: 'Pre-Op Arterial CT Angiography (CTA)',
+      safetyHeading: 'Vascular Control & Intimal Prep',
+      retractLabel: 'Stabilize Vessel Wall',
+      defaultCase: 'femoral_laceration',
+      phases: [
+        { id: 'briefing', label: '1. Trauma Time-Out' },
+        { id: 'control', label: '2. Clamp Control' },
+        { id: 'debride_prepare', label: '3. Debride & Prep' },
+        { id: 'anastomosis', label: '4. 5-0 Prolene' },
+        { id: 'unclamp_flow', label: '5. Unclamp Flow' },
+        { id: 'doppler_check', label: '6. Doppler Check' },
+      ],
+      create: (caseId) => new VascularCase(caseId),
     },
   };
 
@@ -350,6 +370,24 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'vascular') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Trauma Bay Time-Out', 'Review CTA extravasation & hemorrhagic shock vitals, verify MTP/Heparin readiness, and complete all 5 WHO Trauma Time-Out checks.'];
+        case 'control':
+          return ['Arrest Hemorrhage — Proximal & Distal Clamps', 'Active arterial hemorrhage! Select Vascular Clamps [3] (jaw ~0°) and clamp BOTH amber proximal & distal targets immediately (or hold Gauze [6] to slow bleeding).'];
+        case 'debride_prepare':
+          return ['Evacuate Hematoma & Prepare Intimal Edges', 'Use Cell-Saver Suction [5] to clear pooled blood, then Fine Dissector [1] across the 3 cyan arteriotomy zones. Stay off the blue companion vein & nerve! Confirm Intimal Prep when ready.'];
+        case 'anastomosis':
+          return ['6-Bite Continuous 5-0 Prolene Repair', 'Select 5-0 Prolene Driver [2] (angle ~0°), stabilize the vessel wall, and click all 6 cyan arterial suture bites sequentially to close the arteriotomy.'];
+        case 'unclamp_flow':
+          return ['De-Air & Sequential Unclamping', 'Select Vascular Clamps [3] and release the DISTAL clamp FIRST (back-bleeding de-air), then release the PROXIMAL clamp to restore pulsatile antegrade flow!'];
+        case 'doppler_check':
+          return ['Hemostasis & Distal Doppler Patency', 'Control any needle-hole suture ooze with Tamponade Gauze [6] + Suction [5], then select Handheld Doppler [4] and click the distal cyan arterial target to verify triphasic flow.'];
+        default:
+          return ['Arterial Repair Complete', 'Hemostatic repair with verified distal triphasic Doppler flow. Review your Vascular OSATS debrief.'];
+      }
+    }
     if (activeProcedure === 'appendectomy') {
       switch (sim.phase) {
         case 'briefing':
@@ -404,6 +442,7 @@
   function updateHud() {
     renderPhaseStepper();
     const isApp = activeProcedure === 'appendectomy';
+    const isVasc = activeProcedure === 'vascular';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     $('hudPhase').textContent = `${title.toUpperCase()} · ${toolName}`;
@@ -414,47 +453,70 @@
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
     $('valRr').textContent = Math.round(sim.vitals.rr);
-    $('valCo2').textContent = `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
+    $('valCo2').textContent = isVasc ? `${sim.vitals.etco2} / OPEN` : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
     $('valEbl').textContent = sim.vitals.eblMl.toFixed(0);
 
     const mins = Math.floor(sim.elapsedSeconds / 60);
     const secs = Math.floor(sim.elapsedSeconds % 60);
     $('valTimer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    const fluidLabel = isApp ? `RLQ ${(sim.poolMl + (sim.purulentMl || 0)).toFixed(0)} mL` : `POOL ${sim.poolMl.toFixed(0)} mL`;
-    $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · ${fluidLabel}`;
+    if (isVasc) {
+      $('hudTelemetry').textContent = `CLAMP ${sim.clampTimeSeconds.toFixed(1)}s / ${sim.config.maxIschemiaS}s · POOL ${sim.poolMl.toFixed(0)} mL · ${sim.flowRestored ? 'FLOW RESTORED' : sim.vesselsClamped ? 'CLAMPED' : 'OPEN BLEED'}`;
+    } else {
+      const fluidLabel = isApp ? `RLQ ${(sim.poolMl + (sim.purulentMl || 0)).toFixed(0)} mL` : `POOL ${sim.poolMl.toFixed(0)} mL`;
+      $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · ${fluidLabel}`;
+    }
 
     const cvs = sim.cvsCriteria;
-    const items = isApp
+    const items = isVasc
       ? [
-          ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-          ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-          ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+          ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+          ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+          ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
         ]
-      : [
-          ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-          ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-          ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-        ];
+      : isApp
+        ? [
+            ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+            ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+            ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+          ]
+        : [
+            ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+            ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+            ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+          ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
+    const confirmed = isVasc ? sim.edgesConfirmed : isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isApp
+    cvsBtn.textContent = isVasc
       ? confirmed
-        ? 'Cecal Base View Confirmed ✓'
-        : 'Confirm Cecal Base View'
-      : confirmed
-        ? 'Critical View of Safety Confirmed ✓'
-        : 'Confirm Critical View of Safety';
+        ? 'Intimal Prep Confirmed ✓'
+        : 'Confirm Intimal Edge Prep'
+      : isApp
+        ? confirmed
+          ? 'Cecal Base View Confirmed ✓'
+          : 'Confirm Cecal Base View'
+        : confirmed
+          ? 'Critical View of Safety Confirmed ✓'
+          : 'Confirm Critical View of Safety';
 
     const bagBtn = $('bagSpecimenBtn');
     bagBtn.hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
 
     const m = sim.metrics;
-    if (isApp) {
+    if (isVasc) {
+      $('opMetrics').innerHTML = `
+        <span>Vascular Control</span><b>Prox ${m.proximalClamped ? (m.proximalReleased ? 'Released' : 'Clamped') : 'Open'} · Dist ${m.distalClamped ? (m.distalReleased ? 'Released' : 'Clamped') : 'Open'}</b>
+        <span>Clamp Ischemia</span><b>${sim.clampTimeSeconds.toFixed(1)} s / ${m.maxIschemiaS} s</b>
+        <span>5-0 Prolene Sutures</span><b>${m.suturesPlaced} / ${m.suturesTotal}</b>
+        <span>De-Air Sequence</span><b>${m.distalUnclampedFirst ? 'Distal First ✓' : 'Pending'}</b>
+        <span>Distal Doppler</span><b style="color:${m.dopplerVerified ? '#65f0d8' : '#ffbe5c'}">${m.dopplerVerified ? 'Triphasic ✓' : 'Not checked'}</b>
+        <span>Vein / Nerve</span><b style="color:${m.nerveVeinInjury ? '#ff6a78' : '#65f0d8'}">${m.nerveVeinInjury ? 'INJURY!' : 'Intact ✓'}</b>
+      `;
+    } else if (isApp) {
       $('opMetrics').innerHTML = `
         <span>Mesoappendix Zones</span><b>${m.dissectionCleared} / ${m.dissectionTotal}</b>
         <span>Appendiceal Artery</span><b>${m.arteryControlled ? 'Secured' : 'Open'} · ${m.mesoDivided ? 'Divided ✓' : 'Intact'}</b>
@@ -580,23 +642,31 @@
   }
 
   function formatOperativeNoteText(note) {
-    const isApp = note.procedure.type === 'appendectomy';
+    const pType = note.procedure.type;
     const f = note.operativeFindings;
-    const findingsLines = isApp
-      ? [
-          `  Appendiceal Artery:      ${f.arteryControlled ? 'Secured' : 'Uncontrolled'} · Mesoappendix ${f.mesoappendixDivided ? 'Divided' : 'Intact'}`,
-          `  Cecal Base Ligatures:    ${f.baseLigaturesApplied}/3 · Appendix ${f.appendixDivided ? 'Divided' : 'Intact'}`,
-          `  Specimen Retrieval:      ${f.specimenBagged ? 'Retrieved via Endobag' : 'Pending'}`,
-          `  Residual RLQ Fluid:      ${f.residualPurulentMl} mL`,
-        ]
-      : [
-          `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-          `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-          `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-        ];
+    const findingsLines =
+      pType === 'appendectomy'
+        ? [
+            `  Appendiceal Artery:      ${f.arteryControlled ? 'Secured' : 'Uncontrolled'} · Mesoappendix ${f.mesoappendixDivided ? 'Divided' : 'Intact'}`,
+            `  Cecal Base Ligatures:    ${f.baseLigaturesApplied}/3 · Appendix ${f.appendixDivided ? 'Divided' : 'Intact'}`,
+            `  Specimen Retrieval:      ${f.specimenBagged ? 'Retrieved via Endobag' : 'Pending'}`,
+            `  Residual RLQ Fluid:      ${f.residualPurulentMl} mL`,
+          ]
+        : pType === 'vascular'
+          ? [
+              `  Vascular Control:        Proximal ${f.proximalClamped ? 'Clamped' : 'Open'} · Distal ${f.distalClamped ? 'Clamped' : 'Open'}`,
+              `  Arterial Repair:         ${f.suturesPlaced}/6 continuous 5-0 Prolene sutures`,
+              `  Clamp Ischemia Time:     ${f.clampTimeS} s · De-Air Order: ${f.distalUnclampedFirst ? 'Distal First ✓' : 'Non-standard'}`,
+              `  Distal Doppler Flow:     ${f.dopplerVerified ? 'Triphasic Confirmed ✓' : 'Not confirmed'}`,
+            ]
+          : [
+              `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+              `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+              `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+            ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.1 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.2 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -766,21 +836,28 @@
       sim.moveRight(x, y);
     });
 
+    const isDiscreteTool = () =>
+      sim.rightTool === 'clipper' ||
+      sim.rightTool === 'shears' ||
+      (activeProcedure === 'vascular' && sim.rightTool === 'hook');
+
+    const triggerDiscrete = () => {
+      const res = sim.performDiscreteAction();
+      if (res.ok) {
+        if (res.event === 'doppler_confirmed') audio.playDopplerTriphasic();
+        else if (sim.rightTool === 'clipper' || sim.rightTool === 'hook') audio.playClip();
+        else if (sim.rightTool === 'shears') audio.playShear();
+      }
+      updateHud();
+    };
+
     canvas.addEventListener('pointerdown', (e) => {
       if (!scene || sim.paused || sim.completed || sim.phase === 'briefing') return;
       audio.ensureContext();
       const [x, y] = scene.screenToModel(e.clientX, e.clientY);
       sim.moveRight(x, y);
-      if (sim.rightTool === 'clipper' || sim.rightTool === 'shears') {
-        const res = sim.performDiscreteAction();
-        if (res.ok) {
-          if (sim.rightTool === 'clipper') audio.playClip();
-          if (sim.rightTool === 'shears') audio.playShear();
-        }
-        updateHud();
-      } else {
-        sim.rightActive = true;
-      }
+      if (isDiscreteTool()) triggerDiscrete();
+      else sim.rightActive = true;
     });
 
     window.addEventListener('pointerup', () => {
@@ -814,16 +891,8 @@
         toggleAudio();
       } else if (e.code === 'Space' && sim.phase !== 'briefing') {
         e.preventDefault();
-        if (sim.rightTool === 'clipper' || sim.rightTool === 'shears') {
-          const res = sim.performDiscreteAction();
-          if (res.ok) {
-            if (sim.rightTool === 'clipper') audio.playClip();
-            if (sim.rightTool === 'shears') audio.playShear();
-          }
-          updateHud();
-        } else {
-          sim.rightActive = true;
-        }
+        if (isDiscreteTool()) triggerDiscrete();
+        else sim.rightActive = true;
       }
     });
 
@@ -892,8 +961,13 @@
     $('confirmCvsBtn').addEventListener('click', () => {
       if (sim.confirmCVS()) {
         audio.playAlarm('ok');
-        sim.selectTool('clipper');
-        sim.setJawAngle(activeProcedure === 'appendectomy' ? 15 : -20);
+        if (activeProcedure === 'vascular') {
+          sim.selectTool('hook');
+          sim.setJawAngle(0);
+        } else {
+          sim.selectTool('clipper');
+          sim.setJawAngle(activeProcedure === 'appendectomy' ? 15 : -20);
+        }
         renderToolTray();
         updateHud();
       }

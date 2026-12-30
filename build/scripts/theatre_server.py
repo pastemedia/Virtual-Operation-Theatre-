@@ -176,8 +176,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -346,7 +346,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.1 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.2 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -360,7 +360,7 @@ def render_operative_note_html(row: dict) -> str:
 
   <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
   <p>{(
@@ -368,6 +368,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Cecal-Appendiceal Base Ligatures:</b> {esc(str(findings.get('baseLigaturesApplied', 0)))}/3 · Appendix {'Divided cleanly' if findings.get('appendixDivided') else 'Not divided'}<br>"
       f"<b>Specimen Retrieval:</b> {'Retrieved in Endobag' if findings.get('specimenBagged') else 'Pending'} · <b>Residual RLQ Fluid:</b> {esc(str(findings.get('residualPurulentMl', 0)))} mL<br>"
   ) if proc.get('type') == 'appendectomy' else (
+      f"<b>Vascular Control:</b> Proximal {'Clamped' if findings.get('proximalClamped') else 'Open'} · Distal {'Clamped' if findings.get('distalClamped') else 'Open'}<br>"
+      f"<b>Arterial Repair:</b> {esc(str(findings.get('suturesPlaced', 0)))}/6 continuous 5-0 Prolene sutures · <b>Clamp Ischemia Time:</b> {esc(str(findings.get('clampTimeS', 0)))} s<br>"
+      f"<b>De-Air Sequence:</b> {'Distal clamp released first ✓' if findings.get('distalUnclampedFirst') else 'Non-standard'} · <b>Distal Doppler:</b> {'Triphasic confirmed ✓' if findings.get('dopplerVerified') else 'Not confirmed'}<br>"
+  ) if proc.get('type') == 'vascular' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -387,8 +391,66 @@ def render_operative_note_html(row: dict) -> str:
 </body></html>"""
 
 
+class LivePulseBridge:
+    """Optional bridge to a local Pulse 4.4.1 worker when present in workers/physiology."""
+
+    def __init__(self):
+        import subprocess
+        import threading
+        self._subprocess = subprocess
+        self._lock = threading.Lock()
+        self.worker = ROOT / "workers/physiology" / ("PulseWorker.exe" if WIN else "PulseWorker")
+        self.data = ROOT / "workers/physiology/data"
+        self.baseline = self.data / "states/StandardMale.json"
+        self.available = self.worker.exists() and self.data.exists() and self.baseline.exists()
+        self.proc = None
+        self.seq = 2
+
+    def step(self, level: int = 0) -> dict:
+        if not self.available:
+            raise RuntimeError("Local Pulse 4.4.1 runtime is not staged under workers/physiology")
+        clean_level = max(0, min(2, int(level)))
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None:
+                log_path = ROOT / "out/pulse_theatre.log"
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                self.proc = self._subprocess.Popen(
+                    [str(self.worker), "--liver", str(self.baseline), str(log_path)],
+                    cwd=str(self.data),
+                    stdin=self._subprocess.PIPE,
+                    stdout=self._subprocess.PIPE,
+                    stderr=self._subprocess.DEVNULL,
+                )
+                ready = self.proc.stdout.readline().decode("ascii", errors="replace").strip()
+                if not ready.startswith("READY 2 PULSE"):
+                    self.close()
+                    raise RuntimeError(f"Unexpected Pulse handshake: {ready}")
+                self.seq = 2
+            self.proc.stdin.write(f"ADVANCE {self.seq} 1 {clean_level}\n".encode("ascii"))
+            self.proc.stdin.flush()
+            self.seq += 2
+            line = self.proc.stdout.readline().decode("ascii", errors="replace").strip().split()
+            if len(line) != 9 or line[0] != "PULSE":
+                self.close()
+                raise RuntimeError("Invalid Pulse response frame")
+            hr, rr, sys_bp, dia_bp, spo2, loss_ml = map(float, line[3:9])
+            return {"source": "PULSE", "hr": hr, "rr": rr, "sys": sys_bp, "dia": dia_bp, "spo2": spo2, "eblMl": loss_ml}
+
+    def close(self) -> None:
+        if self.proc is not None:
+            try:
+                if self.proc.poll() is None:
+                    self.proc.stdin.write(b"STOP\n")
+                    self.proc.stdin.flush()
+                    self.proc.wait(timeout=2)
+            except Exception:
+                self.proc.kill()
+            self.proc = None
+
+
 def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None = None) -> ThreadingHTTPServer:
     store = TheatreStore(db_path or default_db_path())
+    pulse_bridge = LivePulseBridge()
     bundle_path = ROOT / "out/theatre/omega-theatre.html"
     build_theatre.build_bundle(bundle_path)
     page_bytes = bundle_path.read_bytes()
@@ -430,8 +492,9 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.1.0",
+                        "version": "6.2.0",
                         "dbPath": str(store.db_path),
+                        "procedures": ["cholecystectomy", "appendectomy", "vascular"],
                         **engines,
                     }
                 )
@@ -470,6 +533,12 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
             path = self.path.split("?", 1)[0]
             try:
                 body = self._read_json()
+                if path == "/api/live/pulse/step":
+                    if not pulse_bridge.available:
+                        self._send_json({"livePulse": False, "error": "Local Pulse 4.4.1 runtime not staged"}, 503)
+                        return
+                    self._send_json(pulse_bridge.step(body.get("level", 0)))
+                    return
                 if path == "/api/surgeons":
                     created = store.add_surgeon(
                         body.get("name", ""),

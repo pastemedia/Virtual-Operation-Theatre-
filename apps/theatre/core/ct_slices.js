@@ -362,15 +362,139 @@
     ctx.restore();
   }
 
+  function drawVascularCTASlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'femoral_laceration';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    ctx.save();
+
+    // Soft tissue limb/pelvis/neck contour
+    const rx = caseId === 'carotid_patch' ? w * 0.28 : w * 0.36;
+    const ry = caseId === 'carotid_patch' ? h * 0.32 : h * 0.34;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(46);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = shade(82);
+    ctx.stroke();
+
+    // Muscular compartments
+    ctx.fillStyle = shade(76);
+    ctx.beginPath();
+    ctx.ellipse(cx + 8, cy + 6, rx * 0.78, ry * 0.75, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bone landmark (Femur / Pelvic wing / Cervical vertebra)
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    if (caseId === 'carotid_patch') {
+      ctx.ellipse(cx, cy + h * 0.08, 18, 15, 0, 0, Math.PI * 2);
+    } else {
+      ctx.arc(cx + 12, cy + 12, 22, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.fillStyle = shade(52);
+    ctx.beginPath();
+    ctx.arc(caseId === 'carotid_patch' ? cx : cx + 12, caseId === 'carotid_patch' ? cy + h * 0.08 : cy + 12, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding peri-arterial hematoma around injury slices (slices 8..16)
+    const artX = cx - 28;
+    const artY = cy - 16;
+    const injuredSlice = z >= 8 && z <= 16;
+    if (injuredSlice) {
+      const intensity = Math.sin(((z - 8) / 8) * Math.PI);
+      ctx.fillStyle = shade(66);
+      ctx.beginPath();
+      ctx.ellipse(artX - 8, artY - 4, 24 + 10 * intensity, 18 + 8 * intensity, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Active bright arterial contrast extravasation blush!
+      ctx.fillStyle = shade(248);
+      ctx.beginPath();
+      ctx.ellipse(artX - 10, artY - 7, 7 * intensity + 2, 4.5 * intensity + 1.5, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bright IV-contrast arterial lumen
+    ctx.fillStyle = shade(245);
+    ctx.beginPath();
+    ctx.arc(artX, artY, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Companion Vein (moderate contrast)
+    const veinX = artX + 14;
+    const veinY = artY + 12;
+    ctx.fillStyle = shade(155);
+    ctx.beginPath();
+    ctx.ellipse(veinX, veinY, 9, 6.5, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Adjacent Nerve (CN X / Femoral / Saphenous)
+    const nerveX = artX + 6;
+    const nerveY = artY + 24;
+    ctx.fillStyle = shade(128);
+    ctx.beginPath();
+    ctx.arc(nerveX, nerveY, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      const artLabel = caseId === 'carotid_patch' ? 'Common Carotid' : caseId === 'iliac_avulsion' ? 'Ext. Iliac Artery' : 'Sup. Femoral Artery';
+      annotate(artX, artY, 10, 36, injuredSlice ? `${artLabel} + blush` : artLabel, '#ff7b89', false);
+      annotate(veinX, veinY, w - 10, 44, caseId === 'carotid_patch' ? 'Int. Jugular Vein' : 'Companion Vein', '#7ac8ff', true);
+      annotate(nerveX, nerveY, 10, h - 24, caseId === 'carotid_patch' ? 'Vagus Nerve (CN X)' : 'Adjacent Nerve', '#ffd17a', false);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`ARTERIAL CTA · SLICE ${String(z + 1).padStart(2, '0')}/24 · IV CONTRAST`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
       return drawRLQCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'vascular') {
+      return drawVascularCTASlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
-  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice };
+  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice, drawVascularCTASlice };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else {

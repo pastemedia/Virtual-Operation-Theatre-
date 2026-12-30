@@ -1,0 +1,46 @@
+name: Omega Virtual OT CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build & test C++20 portable coordinator
+        run: |
+          cmake --preset portable
+          cmake --build --preset portable
+          ctest --preset portable --output-on-failure
+
+      - name: Build standalone Operating Theatre bundle
+        run: python3 build/scripts/build_theatre.py
+
+      - name: Run Node.js surgical simulation & OSATS suites
+        run: npm run test:core
+
+      - name: Run Python server, circulation & diagnostics tests
+        run: >
+          python3 -m unittest
+          tests.test_circulation
+          tests.test_diagnostics
+          tests.test_live
+          tests.test_mechanics
+          tests.test_pulse
+          tests.test_reports
+          tests.test_surface_wire
+          tests.test_theatre_server
+          -v

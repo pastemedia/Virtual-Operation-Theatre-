@@ -291,9 +291,11 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = sim.procedureType !== 'appendectomy';
+      this.anatomyGroup.visible = sim.procedureType !== 'appendectomy' && sim.procedureType !== 'vascular';
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'vascular') {
+        this._renderVascularField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -302,15 +304,16 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
             [bp[0] + 1.4, bp[1] - jetLen * 0.5, 1.6],
             [bp[0] + 2.4, bp[1] - jetLen, -2.5],
           ],
-          sim.bleed.source === 'cystic_artery' || sim.bleed.source === 'appendiceal_artery' ? 0.55 : 0.35,
+          arterial ? 0.62 : 0.35,
           0xdf1528,
-          { emissive: 0x6b040c, emissiveIntensity: 0.7 }
+          { emissive: 0x6b040c, emissiveIntensity: 0.75 }
         );
         this.dynamicGroup.add(jet);
         this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
@@ -344,6 +347,116 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderVascularField(sim, pulsePhase) {
+      const T = this.T;
+      const proxClamped = sim.anatomy.clamps.proximal.applied && !sim.anatomy.clamps.proximal.released;
+      const distalFlow = !proxClamped;
+
+      // 1. Deep muscular fascia bed & retracted wound edges
+      for (const yEdge of [16, -21]) {
+        const edge = new T.Mesh(
+          new T.CapsuleGeometry(4.5, 58, 10, 20),
+          new T.MeshStandardMaterial({ color: 0x7c2a30, roughness: 0.48, bumpMap: this.tissueBump, bumpScale: 0.25 })
+        );
+        edge.rotation.z = Math.PI / 2;
+        edge.position.set(0, yEdge, -4.5);
+        this.dynamicGroup.add(edge);
+      }
+
+      // 2. Main Artery (proximal segment pulses always; distal segment flattens while clamped, resumes when unclamped!)
+      const proxRad = 3.2 + 0.22 * pulsePhase;
+      const distRad = distalFlow ? 3.2 + 0.22 * pulsePhase : 2.55;
+      this.dynamicGroup.add(
+        this._makeTube([[-36, 2, -0.5], [-16, 2, 0]], proxRad, 0xc4202f, { roughness: 0.2 }),
+        this._makeTube([[-16, 2, 0], [0, 2, 0.2], [16, 2, 0], [36, 2, -0.5]], distRad, distalFlow ? 0xc4202f : 0x9c2632, { roughness: 0.24 })
+      );
+
+      // Longitudinal Arteriotomy Tear (shrinks as the 6 Prolene sutures close it!)
+      const openRatio = 1 - sim.metrics.suturesPlaced / Math.max(1, sim.metrics.suturesTotal);
+      if (openRatio > 0.05) {
+        const slit = new T.Mesh(
+          new T.BoxGeometry(16 * openRatio + 2, 1.35 * openRatio + 0.25, 0.9),
+          new T.MeshStandardMaterial({ color: 0x3b040a, roughness: 0.12 })
+        );
+        slit.position.set(0, 2, 3.0);
+        this.dynamicGroup.add(slit);
+      }
+
+      // 3. Companion Vein (deep venous blue-purple) & Adjacent Nerve (pale ivory-gold)
+      const veinPts = sim.anatomy.vein.map((p) => [p[0], p[1], -1.6]);
+      const nervePts = sim.anatomy.nerve.map((p) => [p[0], p[1], -2.0]);
+      this.dynamicGroup.add(
+        this._makeTube(veinPts, 3.5, sim.veinInjury ? 0xa3162b : 0x384b86, { roughness: 0.28 }),
+        this._makeTube(nervePts, 1.35, sim.nerveInjury ? 0xd93838 : 0xe8d9a8, { roughness: 0.34 })
+      );
+      if (this.showGuides) {
+        this.guidesGroup.add(
+          this._makeTube(nervePts, sim.config.nerveDangerRadius, 0xff9b54, { transparent: true, opacity: 0.12, roughness: 0.9 })
+        );
+      }
+
+      // 4. Proximal & Distal DeBakey Bulldog Vascular Clamps
+      for (const side of ['proximal', 'distal']) {
+        const c = sim.anatomy.clamps[side];
+        if (c.applied && !c.released) {
+          const jawMat = new T.MeshStandardMaterial({ color: 0xdbe6f2, metalness: 0.9, roughness: 0.16 });
+          const handleMat = new T.MeshStandardMaterial({ color: side === 'proximal' ? 0xffb854 : 0x62e8cf, metalness: 0.65, roughness: 0.25 });
+          const clampJaw = new T.Mesh(new T.BoxGeometry(1.1, 8.6, 2.2), jawMat);
+          clampJaw.position.set(c.pos[0], c.pos[1], 2.2);
+          const clampHandle = new T.Mesh(new T.BoxGeometry(1.4, 3.4, 1.4), handleMat);
+          clampHandle.position.set(c.pos[0], c.pos[1] + 5.6, 3.2);
+          this.dynamicGroup.add(clampJaw, clampHandle);
+        }
+        if (this.showGuides) {
+          if (sim.phase === 'control' && !c.applied) {
+            this.guidesGroup.add(this._makeRing(c.pos[0], c.pos[1], 3.8, 2.6, 3.3, 0xffbe55, 0.95));
+          } else if (sim.phase === 'unclamp_flow' && c.applied && !c.released) {
+            const isNext = side === 'distal' || sim.anatomy.clamps.distal.released;
+            this.guidesGroup.add(this._makeRing(c.pos[0], c.pos[1], 3.8, 2.6, 3.3, isNext ? 0x5ef2d6 : 0x89a8c0, isNext ? 0.95 : 0.45));
+          }
+        }
+      }
+
+      // 5. Thrombus / Adventitial Debris Pads (dissolve during debride_prepare)
+      for (const site of sim.anatomy.debrideSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const clot = new T.Mesh(
+          new T.IcosahedronGeometry(2.6 * (0.4 + 0.6 * remain), 2),
+          new T.MeshStandardMaterial({ color: 0x590a14, roughness: 0.35, transparent: true, opacity: 0.72 * remain + 0.2 })
+        );
+        clot.scale.set(1.2, 0.75, 0.45);
+        clot.position.set(site.pos[0], site.pos[1], 3.2);
+        this.dynamicGroup.add(clot);
+        if (this.showGuides && sim.phase === 'debride_prepare') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 3.8, 2.1, 2.65, 0x62f2d8, 0.9));
+        }
+      }
+
+      // 6. 6 Continuous 5-0 Prolene Arterial Suture Stitches (bright surgical monofilament blue!)
+      for (const site of sim.anatomy.sutureSites) {
+        if (site.placed) {
+          const stitch = new T.Mesh(
+            new T.TorusGeometry(1.15, 0.16, 8, 20, Math.PI),
+            new T.MeshStandardMaterial({ color: 0x3eb8ff, emissive: 0x0b3a66, roughness: 0.2 })
+          );
+          stitch.position.set(site.pos[0], site.pos[1], 3.1);
+          stitch.rotation.y = Math.PI / 2;
+          this.dynamicGroup.add(stitch);
+        } else if (this.showGuides && sim.phase === 'anastomosis') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 3.8, 1.1, 1.55, 0x57d4ff, 0.92));
+        }
+      }
+
+      // 7. Distal Doppler Patency Target (pulses green once confirmed!)
+      const dp = sim.anatomy.dopplerSite;
+      if (this.showGuides && sim.phase === 'doppler_check') {
+        const ringCol = dp.verified ? 0x46f0a5 : 0x57d4ff;
+        const rPulse = dp.verified ? 0.5 * Math.abs(pulsePhase) : 0;
+        this.guidesGroup.add(this._makeRing(dp.pos[0], dp.pos[1], 3.9, 2.5 + rPulse, 3.2 + rPulse, ringCol, 0.95));
+      }
     }
 
     _renderAppendectomyField(sim, pulsePhase) {

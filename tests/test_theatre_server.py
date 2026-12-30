@@ -45,15 +45,23 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.1", body)
+        self.assertIn("Omega Virtual OT 6.2", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
+        self.assertIn("OmegaVascular", body)
 
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.1.0")
+        self.assertEqual(data["version"], "6.2.0")
+        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular"])
         self.assertTrue(Path(data["dbPath"]).exists())
+
+        # When local Pulse binaries are not staged, /api/live/pulse/step returns 503 without mocking
+        if not data["livePulse"]:
+            with self.assertRaises(urllib.request.HTTPError) as ctx:
+                self._post("/api/live/pulse/step", {"level": 1})
+            self.assertEqual(ctx.exception.code, 503)
 
     def test_surgeon_case_faculty_and_exports(self):
         # Add surgeon profile

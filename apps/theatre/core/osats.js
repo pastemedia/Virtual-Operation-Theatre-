@@ -226,9 +226,152 @@
     };
   }
 
+  function verifyVascularTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const clampEvs = allOf('clamp_applied');
+    const prepEv = firstOf('intimal_edges_confirmed');
+    const sutureEvs = allOf('suture_placed');
+    const releaseEvs = allOf('clamp_released');
+    const dopplerEv = firstOf('doppler_confirmed');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed vascular repair missing WHO Trauma Time-Out');
+      if (clampEvs.length < 2) errors.push('Requires both proximal and distal vascular clamp application');
+      if (!prepEv) errors.push('Intimal edge preparation confirmation missing');
+      if (sutureEvs.length < 6) errors.push('Requires 6 continuous Prolene arterial suture bites');
+      if (releaseEvs.length < 2) errors.push('Both vascular clamps must be released to restore flow');
+      else if (sutureEvs.length >= 6 && releaseEvs[0].tick < sutureEvs[5].tick) {
+        errors.push('Vascular clamp released prior to completing 6/6 arterial sutures');
+      }
+      if (!dopplerEv) errors.push('Distal arterial Doppler patency confirmation missing');
+      if (metrics.activeBleed) errors.push('Case ended with active arterial hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(
+        prepEv &&
+        sutureEvs.length > 0 &&
+        sutureEvs.every((s) => s.tick >= prepEv.tick)
+      ),
+    };
+  }
+
+  function evaluateVascularOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyVascularTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0) - 0.3 * (m.clipAngleErrors || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const clampS = Number.isFinite(m.clampTimeS) ? m.clampTimeS : 0;
+    const maxIschemia = m.maxIschemiaS || 150;
+    const ischemiaPenalty = clampS > maxIschemia ? ((clampS - maxIschemia) / 45) * 1.0 : 0;
+    const efficiency = clamp(
+      Number((5.0 - ischemiaPenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.nerveVeinInjury ? 3.5 : 0) - (m.sutureBlowout ? 2.5 : 0) - 0.5 * (m.prematureSutureAttempts || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let vascularTech = 5.0;
+    if (!m.edgesConfirmed) vascularTech -= 2.0;
+    if ((m.suturesPlaced || 0) < 6) vascularTech -= 1.5;
+    if (!m.distalUnclampedFirst) vascularTech -= 0.8;
+    if (!m.dopplerVerified) vascularTech -= 1.2;
+    if (m.sutureBlowout || m.nerveVeinInjury) vascularTech = 1.0;
+    const anatomicalMastery = clamp(Number(vascularTech.toFixed(1)), 1.0, 5.0);
+
+    const extraEbl = Math.max(0, (m.eblMl || 0) - (m.initialEblMl || 0));
+    let crisisScore = 5.0;
+    if (extraEbl > 120) crisisScore -= Math.min(2.5, ((extraEbl - 120) / 180) * 1.5);
+    if ((m.uncontrolledBleedSeconds || 0) > 10) crisisScore -= Math.min(1.5, ((m.uncontrolledBleedSeconds - 10) / 12) * 0.8);
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Needle & Clamp Precision', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · ${m.clipAngleErrors || 0} angle errors` },
+      { id: 'bimanual_dexterity', name: 'Vessel Wall Stabilization', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stabilized suturing` },
+      { id: 'efficiency', name: 'Ischemia Clamp Time & Flow', score: efficiency, detail: `Clamp time ${clampS.toFixed(1)} s (limit ${maxIschemia} s) · ${durationS.toFixed(1)} s total` },
+      { id: 'tissue_handling', name: 'Vein/Nerve Preservation & Intima', score: tissueHandling, detail: `${m.nerveVeinInjury ? 'NERVE/VEIN INJURY' : 'Vein & nerve intact'}${m.sutureBlowout ? ' · BLOWOUT' : ''}` },
+      { id: 'vascular_mastery', name: 'Anastomosis, De-Airing & Doppler', score: anatomicalMastery, detail: `${m.suturesPlaced || 0}/6 sutures · ${m.distalUnclampedFirst ? 'Distal-first de-air ✓' : 'Proximal unclamped first'} · ${m.dopplerVerified ? 'Doppler ✓' : 'No Doppler'}` },
+      { id: 'hemostasis', name: 'Hemorrhage Arrest & Resuscitation', score: crisisManagement, detail: `Intra-op EBL +${extraEbl.toFixed(0)} mL (Total ${(m.eblMl || 0).toFixed(0)} mL)` },
+    ];
+
+    const weights = [0.14, 0.12, 0.16, 0.18, 0.24, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.nerveVeinInjury) {
+      criticalSafetyEvents.push('Iatrogenic Companion Vein / Adjacent Nerve Injury');
+      composite = Math.min(composite, 45);
+    }
+    if (m.sutureBlowout) {
+      criticalSafetyEvents.push('Catastrophic Suture-Line Blowout (Unclamped Prior to 6/6 Sutures)');
+      composite = Math.min(composite, 45);
+    }
+    if (!m.distalUnclampedFirst && m.proximalReleased) {
+      criticalSafetyEvents.push('Released Proximal Clamp Before Distal De-Airing (Embolism Risk)');
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.nerveVeinInjury || m.sutureBlowout) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / GOALS (Synthetic Vascular Trauma Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
+    }
+    if (record?.procedureType === 'vascular') {
+      return evaluateVascularOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -332,37 +475,20 @@
     const evalResult = evaluateOSATS(record);
     const m = record?.metrics || {};
     const profile = surgeon || { name: 'Unspecified Trainee', role: 'Surgical Resident', institution: 'Simulation Center' };
-    const isApp = record?.procedureType === 'appendectomy';
+    const pType = record?.procedureType === 'appendectomy' ? 'appendectomy' : record?.procedureType === 'vascular' ? 'vascular' : 'cholecystectomy';
+    const titles = {
+      cholecystectomy: 'Laparoscopic Cholecystectomy',
+      appendectomy: 'Laparoscopic Appendectomy',
+      vascular: 'Vascular Trauma & Arterial Repair',
+    };
+    const safetyLabels = {
+      cholecystectomy: 'Strasberg Critical View of Safety',
+      appendectomy: 'Cecal-Appendiceal Base & Ureter Safety View',
+      vascular: 'Vascular Control & Intimal Edge Preparation',
+    };
 
-    return {
-      documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.1.0',
-      generatedUtc: new Date().toISOString(),
-      surgeon: {
-        name: profile.name,
-        role: profile.role,
-        specialty: profile.specialty || 'General Surgery',
-        institution: profile.institution || 'Omega Simulation Lab',
-      },
-      patient: record?.patient || {},
-      procedure: {
-        type: isApp ? 'appendectomy' : 'cholecystectomy',
-        title: isApp ? 'Laparoscopic Appendectomy' : 'Laparoscopic Cholecystectomy',
-        caseId: record?.caseId || 'standard_cholelithiasis',
-        caseLabel: record?.caseLabel || (isApp ? 'Acute Appendicitis' : 'Symptomatic Cholelithiasis'),
-        engineSource: record?.engineSource || 'SYNTHETIC',
-        completed: !!record?.completed,
-        durationS: Number((record?.durationS || 0).toFixed(1)),
-      },
-      safetyChecklist: {
-        whoTimeOutCompleted: !!m.whoTimeOutCompleted,
-        criticalViewOfSafety: {
-          confirmed: isApp ? !!m.baseViewConfirmed : !!m.cvsConfirmed,
-          label: isApp ? 'Cecal-Appendiceal Base & Ureter Safety View' : 'Strasberg Critical View of Safety',
-          verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
-        },
-      },
-      operativeFindings: isApp
+    const findings =
+      pType === 'appendectomy'
         ? {
             arteryControlled: !!m.arteryControlled,
             mesoappendixDivided: !!m.mesoDivided,
@@ -373,15 +499,56 @@
             estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
             complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
           }
-        : {
-            arteryClipsApplied: m.arteryClips || 0,
-            ductClipsApplied: m.ductClips || 0,
-            arteryDivided: !!m.arteryDivided,
-            ductDivided: !!m.ductDivided,
-            gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-            estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-            complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-          },
+        : pType === 'vascular'
+          ? {
+              proximalClamped: !!m.proximalClamped,
+              distalClamped: !!m.distalClamped,
+              suturesPlaced: m.suturesPlaced || 0,
+              clampTimeS: Number((m.clampTimeS || 0).toFixed(1)),
+              distalUnclampedFirst: !!m.distalUnclampedFirst,
+              dopplerVerified: !!m.dopplerVerified,
+              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+            }
+          : {
+              arteryClipsApplied: m.arteryClips || 0,
+              ductClipsApplied: m.ductClips || 0,
+              arteryDivided: !!m.arteryDivided,
+              ductDivided: !!m.ductDivided,
+              gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+            };
+
+    return {
+      documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
+      version: '6.2.0',
+      generatedUtc: new Date().toISOString(),
+      surgeon: {
+        name: profile.name,
+        role: profile.role,
+        specialty: profile.specialty || 'General Surgery',
+        institution: profile.institution || 'Omega Simulation Lab',
+      },
+      patient: record?.patient || {},
+      procedure: {
+        type: pType,
+        title: titles[pType],
+        caseId: record?.caseId || 'standard_cholelithiasis',
+        caseLabel: record?.caseLabel || titles[pType],
+        engineSource: record?.engineSource || 'SYNTHETIC',
+        completed: !!record?.completed,
+        durationS: Number((record?.durationS || 0).toFixed(1)),
+      },
+      safetyChecklist: {
+        whoTimeOutCompleted: !!m.whoTimeOutCompleted,
+        criticalViewOfSafety: {
+          confirmed: pType === 'appendectomy' ? !!m.baseViewConfirmed : pType === 'vascular' ? !!m.edgesConfirmed : !!m.cvsConfirmed,
+          label: safetyLabels[pType],
+          verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
+        },
+      },
+      operativeFindings: findings,
       assessment: evalResult,
       timeline: (record?.events || []).slice(0, 200),
       disclaimer:
@@ -392,6 +559,7 @@
   const api = {
     verifyCholecystectomyTimeline,
     verifyAppendectomyTimeline,
+    verifyVascularTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

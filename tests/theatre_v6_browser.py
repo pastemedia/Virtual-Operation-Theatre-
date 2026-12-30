@@ -213,6 +213,89 @@ def main() -> int:
                 app_score = page.locator("#debriefScore").text_content()
                 app_tier = page.locator("#debriefTier").text_content()
                 assert "/100" in app_score, f"Unexpected Appendectomy OSATS score: {app_score}"
+                page.click("#closeDebriefBtn")
+
+                # 8. Switch Procedure -> Vascular Trauma & Arterial Repair (Carotid Injury w/ Arterial CTA + Doppler)
+                page.select_option("#procedureSelect", "vascular")
+                page.select_option("#caseSelect", "carotid_patch")
+                page.locator("#ctSlice").fill("12")
+                page.locator("#ctSlice").dispatch_event("input")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "07_vascular_cta_bleed.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      sim.setJawAngle(0);
+                      for (const side of ['proximal', 'distal']) {
+                        const c = sim.anatomy.clamps[side];
+                        sim.moveRight(c.pos[0], c.pos[1]);
+                        sim.performDiscreteAction();
+                        sim.step();
+                      }
+                      sim.selectTool('suction');
+                      sim.rightActive = true;
+                      for (let i = 0; i < 40; i++) sim.step();
+                      sim.rightActive = false;
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.debrideSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 30 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.autoRetractOptimal();
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('hook');
+                      sim.setJawAngle(0);
+                      for (const s of sim.anatomy.sutureSites) {
+                        sim.moveRight(s.pos[0], s.pos[1]);
+                        sim.performDiscreteAction();
+                        sim.step();
+                      }
+                      sim.selectTool('clipper');
+                      for (const side of ['distal', 'proximal']) {
+                        const c = sim.anatomy.clamps[side];
+                        sim.moveRight(c.pos[0], c.pos[1]);
+                        sim.performDiscreteAction();
+                        sim.step();
+                      }
+                      if (sim.bleed && !sim.bleed.controlled) {
+                        sim.selectTool('pad');
+                        sim.moveRight(sim.bleed.pos[0], sim.bleed.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 30 && !sim.bleed.controlled; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('suction');
+                      sim.rightActive = true;
+                      for (let i = 0; i < 30; i++) sim.step();
+                      sim.rightActive = false;
+                      sim.selectTool('shears');
+                      sim.moveRight(sim.anatomy.dopplerSite.pos[0], sim.anatomy.dopplerSite.pos[1]);
+                      sim.performDiscreteAction();
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "08_vascular_repaired_doppler.png"))
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                vasc_score = page.locator("#debriefScore").text_content()
+                vasc_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in vasc_score, f"Unexpected Vascular OSATS score: {vasc_score}"
 
                 browser.close()
         finally:
@@ -221,8 +304,8 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.1 Playwright E2E -> Chole {score_text} ({tier_text}) + "
-            f"Appendectomy {app_score} ({app_tier}), SQLite + Faculty verified"
+            f"PASS Omega Virtual OT 6.2 Playwright E2E -> Chole {score_text} ({tier_text}) + "
+            f"Appendectomy {app_score} ({app_tier}) + Vascular {vasc_score} ({vasc_tier}), SQLite + Faculty verified"
         )
     return 0
 

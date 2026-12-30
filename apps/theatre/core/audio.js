@@ -92,6 +92,32 @@
       osc.stop(ctx.currentTime + 0.085);
     }
 
+    playDopplerTriphasic() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      // Classic triphasic arterial Doppler whoosh: systolic upstroke -> early diastolic reversal -> late forward flow
+      const phases = [
+        { offset: 0.0, f0: 260, f1: 720, dur: 0.14, gain: 0.35 },
+        { offset: 0.16, f0: 360, f1: 180, dur: 0.07, gain: 0.22 },
+        { offset: 0.25, f0: 210, f1: 390, dur: 0.09, gain: 0.18 },
+      ];
+      for (const ph of phases) {
+        const t0 = ctx.currentTime + ph.offset;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(ph.f0, t0);
+        osc.frequency.exponentialRampToValueAtTime(ph.f1, t0 + ph.dur);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(this.volume * ph.gain, t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + ph.dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + ph.dur + 0.01);
+      }
+    }
+
     playAlarm(level = 'warn') {
       const ctx = this.ensureContext();
       if (!ctx) return;
