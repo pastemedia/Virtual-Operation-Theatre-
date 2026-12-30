@@ -67,6 +67,15 @@ R <meter id="rightLoad" aria-label="Right resistance" max="2" high="1.3" optimum
 <p id="surfaceStatus"  role="status">Inspection only · fitted to view · 2 MB max</p></div><div id="landmarks"><small>LANDMARK CHECK</small><p id="targetLabel"></p><button id="landmarkHint" hidden>Highlight target</button><p id="pickResult" role="status"></p></div><p id="description"></p></div>
 <p id="scopeHelp">Use the scope controls to zoom and pan. Return to the exercise to continue.</p></div>
 <div id="exercise"><small id="phase"></small><h2 id="task"></h2><p id="cue"></p>
+<div id="crisis" hidden style="border-left:3px solid #f5ac63;padding:10px;background:#142e41;border-radius:6px;margin:8px 0">
+ <small>TEAM DECISION</small>
+ <p id="decisionState"></p>
+ <button id="callTeam">Request support</button>
+ <button id="defer">Continue alone</button>
+ <div id="instructorLabel" style="margin-top:12px"><small>INSTRUCTOR</small></div>
+ <button id="trigger">Start emergency</button>
+ <button id="escalate">Add secondary leak</button>
+</div>
 <div id="tissuePanel" hidden style="background:#081b29;border:1px solid #315468;border-radius:10px;padding:10px;margin:8px 0">
  <small>NEEDLE DEPTH　/　MODEL MM</small>
  <div style="display:flex;justify-content:space-between;margin:6px 0"><label for="biteDepth">Set <b id="depthChoice"></b></label><span id="depthGoal"></span></div>

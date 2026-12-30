@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="omega-version" content="5.4.0">
+<meta name="omega-version" content="5.5.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:">
 <title>Omega Virtual OT · Simulation library</title>
@@ -33,7 +33,7 @@ input{accent-color:#58dbc3}#summary p{margin-top:20px}#summary .row{line-height:
 #caseCoach,#caseTotals{font-size:14px;color:#c1d8e6}#caseCoach{margin:12px 0 0}
 </style>
 <main id="library">
-<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.4</small></header>
+<header><div><strong>Ω</strong> Omega　/　Virtual OT</div><small><span id="edition">OFFLINE</span>　 ·　 5.5</small></header>
 <div class="row"><h1>Simulation library</h1><label>Trainee slot <select id="slot"><option>A</option><option>B</option><option>C</option><option>D</option></select></label></div><p>Choose an anatomy drill, keyboard exercise or inspect a recorded trial. All scenarios use synthetic models.</p>
 <div id="guided">
  <div class="row"><div><small>GUIDED CASE　 /　 SYNTHETIC</small><h2 id="caseTitle"></h2></div>
@@ -43,6 +43,8 @@ input{accent-color:#58dbc3}#summary p{margin-top:20px}#summary .row{line-height:
  <div style="border-block:1px solid #355668;padding:15px 0;margin-bottom:20px">
  <div class="row"><small>ASSESSED CASE　 /　 FIVE SKILLS</small><button id="assessed">Start assessed case</button></div>
  <p id="assessmentPlan" style="margin:8px 0"></p><b id="assessmentLast"></b></div>
+ <div id="emergencyLaunch" style="margin-bottom:20px"><div class="row"><small>EMERGENCY RESPONSE　 /　 OFFLINE</small><button id="emergency">Open emergency drill</button></div>
+ <p>Use the selected organ. An instructor can trigger a leak, escalate the scenario and review response times.</p></div>
  <small>ALTERNATIVE　 /　 TWO EXERCISES WITH A SEPARATE PAD</small>
  <ol id="pathway" aria-live="polite"></ol>
  <div class="row"><div><button id="caseStart"></button> <button id="caseExport">Export case JSON</button></div>

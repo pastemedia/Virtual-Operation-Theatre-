@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('out/results54')
+out = Path('out/results55')
 parser=argparse.ArgumentParser()
 parser.add_argument('--fine',action='store_true')
 fine=parser.parse_args().fine

@@ -21,7 +21,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'build/scripts'))
 from anatomy import Handler
 
-out = root/'out/results54'
+out = root/'out/results55'
 with HTTPServer(('127.0.0.1', 0), Handler) as host, sync_playwright() as pw:
     host.host = '127.0.0.1:'+str(host.server_port)
     host.path = '/'+secrets.token_urlsafe(24)

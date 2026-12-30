@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path("out/results54")
+out = Path("out/results55")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True, args=["--enable-unsafe-swiftshader"])
     page = browser.new_page(viewport={"width": 1320, "height": 960})

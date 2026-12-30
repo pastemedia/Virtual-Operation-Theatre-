@@ -298,7 +298,7 @@ func label_at(x, y, text, size_px, tint):
 
 func _draw():
     draw_rect(Rect2(0,0,size.x,size.y),Color("091725"))
-    label_at(45,43,"OMEGA    /    VIRTUAL OT                                         ENGINEERING    5.4",15,MINT)
+    label_at(45,43,"OMEGA    /    VIRTUAL OT                                         ENGINEERING    5.5",15,MINT)
     label_at(44,93,"Two-hand bead transfer",37,FG)
     label_at(753,44,"SESSION",13,DIM)
     label_at(753,85,state,24,AMBER if state != "Live" else MINT)

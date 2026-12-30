@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Omega Virtual OT Diagnostics" Manufacturer="Omega" Version="5.4.0"
+  <Package Name="Omega Virtual OT Diagnostics" Manufacturer="Omega" Version="5.5.0"
            UpgradeCode="3b55df14-90da-4af6-baf1-b117735cc543" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer diagnostics build is installed." />
     <MediaTemplate EmbedCab="yes" />

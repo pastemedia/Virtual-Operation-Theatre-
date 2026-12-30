@@ -58,3 +58,31 @@ function procedureReview(a){
  return {title:plan.name,stages,score:complete?stages.reduce((n,row)=>n+row.points,0):null};
 }
 if(typeof module!=='undefined')module.exports={procedurePlans,procedureReview,verifiedDivisions};
+
+// Recompute the emergency result from simulation ticks, including after reload.
+function emergencyScore(e){
+ if(!e||!Array.isArray(e.controlled)||!Array.isArray(e.decisions)||e.stable!==100||
+    ![e.start,e.team,e.clear,e.end,...e.controlled].every(Number.isSafeInteger)||
+    e.start<0||e.team<e.start||e.clear<e.team||e.end<e.clear+99||
+    e.controlled[0]<=e.start||e.clear<e.controlled.at(-1)||
+    e.burden!==0||e.oxygen!==0||!Number.isSafeInteger(e.errors)||e.errors<0||e.errors>10)return null;
+ const ticks=name=>e.decisions.filter(d=>d?.choice===name).map(d=>d.tick);
+ const once=(name,tick)=>ticks(name).length===1&&ticks(name)[0]===tick;
+ if(!once('team',e.team)||!once('clear',e.clear)||!once('stable',e.end)||
+    ticks('continue').length!==e.errors||ticks('control').length!==e.controlled.length||
+    e.controlled.some((t,i)=>t!==ticks('control')[i])||
+    e.decisions.some((d,i)=>!Number.isSafeInteger(d?.tick)||d.tick<(i?e.decisions[i-1].tick:e.start)||d.tick>e.end))return null;
+ if(e.escalation===null){
+  if(e.controlled.length!==1||e.returned!==null||e.team-e.start>=400||e.controlled[0]-e.start>400)return null;
+ }else{
+  const name=e.escalation==='instructor'?'escalate':'delay';
+  const at=ticks(name)[0];
+  if(!['instructor','delay'].includes(e.escalation)||!once(name,at)||
+     (name==='delay'&&at!==e.start+400)||e.controlled.length!==2||
+     !Number.isSafeInteger(e.returned)||e.returned!==e.returnAt||!once('secondary leak',e.returned)||
+     e.returned<Math.max(at,e.controlled[0])+100||e.controlled[1]<=e.returned)return null;
+ }
+ return Math.max(0,100-10*e.errors-10*Number(e.team-e.start>250)
+  -15*Number(e.controlled[0]-e.start>400)-10*Number(e.returned!==null&&e.controlled[1]-e.returned>400));
+}
+if(typeof module!=='undefined')module.exports.emergencyScore=emergencyScore;

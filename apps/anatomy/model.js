@@ -187,6 +187,8 @@ class OrganRepair {
 
 class Phantom {
  constructor(mode,options={}){
+  this.emergencyMode=!!options.emergency&&!options.live&&!options.assessed;
+  if(this.emergencyMode)options={};
   this.renal=mode==='renal';
   if(options.assessed){
    const plans=typeof module==='undefined'?procedurePlans:require('../dashboard/procedure.js').procedurePlans;
@@ -532,10 +534,79 @@ class Phantom {
   this.stats[left?'leftDegrees':'rightDegrees']=Math.round(value*180/Math.PI);
   return true;
  }
+ // All emergency timers use 50 Hz simulation ticks. No Pulse observations enter this drill.
+ beginEmergency(){
+  const s=this.stats;
+  if(!this.emergencyMode||this.live||this.done||s.emergency||this.wound||this.volume)return false;
+  const e=s.emergency={start:this.tick,team:null,escalation:null,returnAt:null,returned:null,
+   controlled:[],clear:null,stable:0,end:null,errors:0,decisions:[],score:null,
+   burden:0,oxygen:0,peakHR:0,minSat:100,minSys:120};
+  s.actions.push({kind:'emergency',start:this.tick/50,end:null});
+  this.openEmergencyLeak(2);
+  return true;
+ }
+ openEmergencyLeak(site){
+  const s=this.stats;
+  this.wound=this.vessel[site].slice();s.induced++;s.bleeds++;s.activeBleed=true;
+  this.press=this.heat=0;this.pressing=this.energy=this.suction=false;
+  this.event(site===2?'Emergency started':'Secondary leak');
+ }
+ emergencyDecision(choice){
+  const e=this.stats.emergency;
+  if(!e||this.live||this.done||e.decisions.length>=100)return false;
+  if(choice==='escalate'){
+   if(e.escalation||e.clear!==null)return false;
+   e.escalation='instructor';
+  }else if(choice==='team'){
+   if(e.team!==null)return false;
+   e.team=this.tick;
+  }else if(choice==='continue'){
+   if(e.team!==null||e.errors>=10)return false;
+   e.errors++;
+  }else return false;
+  this.recordDecision(choice);
+  return true;
+ }
+ recordDecision(choice){
+  this.stats.emergency.decisions.push({choice,tick:this.tick});
+  this.event('Emergency · '+choice);
+ }
+ advanceEmergency(){
+  const e=this.stats.emergency;
+  if(!e||this.done)return;
+  if(!e.escalation&&this.tick-e.start>=400&&(e.team===null||this.wound)){
+   e.escalation='delay';this.recordDecision('delay');
+  }
+  if(!this.wound&&e.controlled.length===Number(e.returned!==null)){
+   e.controlled.push(this.tick);this.recordDecision('control');
+  }
+  if(e.escalation&&e.controlled.length===1&&e.returned===null){
+   e.returnAt??=this.tick+100;
+   if(this.tick>=e.returnAt){
+    e.returned=this.tick;this.recordDecision('secondary leak');
+    this.openEmergencyLeak(this.renal?3:1);
+   }
+  }
+  const clear=!this.wound&&!this.volume&&!this.obscured&&(!e.escalation||e.returned!==null);
+  if(clear&&e.team!==null&&e.clear===null){
+   e.clear=this.tick;this.recordDecision('clear');
+  }
+  // Dimensionless teaching signals, independent of the live engine.
+  e.burden=clamp(e.burden+(this.wound?this.flowRate*.006:-.004),0,1);
+  e.oxygen=clamp(e.oxygen+(e.team===null?.008:-.006),0,1);
+  e.stable=e.clear!==null&&clear&&e.burden===0&&e.oxygen===0?e.stable+1:0;
+  if(e.stable===100){
+   e.end=this.tick;this.done=true;
+   this.stats.actions[0].end=this.tick/50;
+   this.recordDecision('stable');
+   const score=typeof module==='undefined'?emergencyScore:require('../dashboard/procedure.js').emergencyScore;
+   e.score=score(e);
+  }
+ }
  // Only the local phantom accepts instructor events. Each event uses simulation ticks.
  inject(kind){
   const s=this.stats;
-  if(this.plan||this.live||this.done||this.challenge||s.actions.length>=50||
+  if(this.emergencyMode||this.plan||this.live||this.done||this.challenge||s.actions.length>=50||
      !['leak','desaturation','combined'].includes(kind))return false;
   if(kind!=='desaturation'){
    if(this.wound||this.clearing)return false;
@@ -610,6 +681,12 @@ class Phantom {
   }
   if(s.scenario==='rate')hr+=48*ramp;
   if(s.scenario==='oxygen')sat-=.11*ramp;
+  if(!pulse&&s.emergency){
+   const e=s.emergency;
+   hr+=46*e.burden-loss;sys+=loss-38*e.burden;dia+=loss*.5-18*e.burden;
+   rr+=8*e.burden;sat-=.13*e.oxygen;
+   e.peakHR=Math.max(e.peakHR,hr);e.minSat=Math.min(e.minSat,sat*100);e.minSys=Math.min(e.minSys,sys);
+  }
   const row=[t,hr,rr,sys,dia,sat*100];
   if(!row.every(Number.isFinite))return;
   if(this.tick%10===0||this.tick===1){
@@ -680,6 +757,7 @@ class Phantom {
   return true;
  }
  grasp(){
+  if(this.emergencyMode)return;
   if(this.done||this.repair?.active||(this.plan&&this.stats.landmarks?.found!==3))return;
   if(this.held){
    this.held=false;this.event('release');
@@ -728,6 +806,7 @@ class Phantom {
   }
  }
  cut(){
+  if(this.emergencyMode)return;
   if(this.done||this.slicing||this.repair?.active)return;
   if(!this.requireTool('shears'))return;
   const p=this.tips[1],s=this.stats;
@@ -937,6 +1016,7 @@ class Phantom {
    }
   }
   this.peripheral=Math.min(this.peripheral,this.volume);
+  if(this.emergencyMode)this.advanceEmergency();
   if(this.repair?.active)this.repair.step();
   s.activeBleed=!!this.wound;
   s.overSeconds=this.over/50;

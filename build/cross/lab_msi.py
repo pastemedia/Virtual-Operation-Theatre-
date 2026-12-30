@@ -29,7 +29,7 @@ def build(kit, output):
         raise ValueError("Expected a complete dual-engine kit")
     wix = Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
     product = SubElement(wix, "Product", Id="*", Name="Omega Diagnostics Lab", Language="1033",
-                         Version="5.4.0", Manufacturer="Omega", UpgradeCode=str(NS))
+                         Version="5.5.0", Manufacturer="Omega", UpgradeCode=str(NS))
     SubElement(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perMachine")
     SubElement(product, "Media", Id="1", Cabinet="kit.cab", EmbedCab="yes")
     root = SubElement(product, "Directory", Id="TARGETDIR", Name="SourceDir")

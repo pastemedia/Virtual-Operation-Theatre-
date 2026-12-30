@@ -105,9 +105,9 @@ function render(){
  }
  for(const r of visible){
   const row=document.createElement('button'), title=document.createElement('b');
-  title.textContent=names[r.mode];
+  title.textContent=r.emergency?'Emergency · '+r.mode:names[r.mode];
   row.className='row';
-  row.append(title,new Date(r.start).toLocaleString(),r.seconds.toFixed(2)+' s',r.ended?(r.anatomy?(r.anatomy.completed?'Completed →':'Partial →'):'View report →'):'Interrupted →');
+  row.append(title,new Date(r.start).toLocaleString(),r.seconds.toFixed(2)+' s',r.ended?(r.anatomy?(finishedRun(r)?'Completed →':'Partial →'):'View report →'):'Interrupted →');
   row.onclick=()=>report(r);
   list.append(row);
  }
@@ -244,7 +244,7 @@ function replay(r){
 }
 function flags(r){
  const a=r.anatomy;
- return [(!r.ended||!a.completed)&&'incomplete',r.seconds>+ui('limit').value&&'time',
+ return [(!r.ended||!finishedRun(r))&&'incomplete',r.seconds>+ui('limit').value&&'time',
   (a.activeBleed||(a.complication&&a.complication!=='none'&&!a.recovered))&&'unresolved',
   a.lostView&&'exposure lost',a.braceBreaks&&'support lost',a.arcFailures&&'arc interrupted',a.rotationMisses&&'needle rotation',a.aimMisses&&'nozzle aim',a.rinsePool>0&&'rinse remaining',a.balanced&&a.smallerPct<45&&'uneven split',a.scopeStops&&'scope stop',a.partialCuts&&'partial cut',a.earlyEnergy&&'early energy',a.angleErrors&&'jaw angle',a.releases&&'grip released',a.unsecuredCuts&&'unsecured cut',a.clipErrors&&'clip miss',a.depthErrors&&'probe depth',a.branchHits&&'branch',a.trunkHits&&'trunk',(a.offTarget||a.misses)&&'miss', (a.slips||a.knotSlips)&&'slip',a.wrongTool&&'tool',a.earlyCuts&&'early cut',a.damage>0&&'overload',a.collisions&&'tip contact',(a.shaftContacts||a.stops)&&'shaft',a.tearMM&&'tear',Array.isArray(a.alarms)&&a.alarms.some(e=>e?.ack===null)&&'unacknowledged',a.clearance&&a.pool>0&&'pool',
   a.bleeds>(a.induced||0)&&'vessel contact'].filter(Boolean);
@@ -264,7 +264,7 @@ function compare(){
  const exportButton=document.createElement('button');
  exportButton.textContent='Export course CSV';exportButton.id='courseCSV';
  exportButton.onclick=()=>{
-  const columns=['scenario','start_utc','runtime','status','seconds','left_mm','right_mm','guided_links','leaks','removed_mm3','components','moved_mm','needle_passes','misses','mean_offset_mm','loops','peak_deflection_mm','peak_tension_index','high_tension_s','material','drill','recovery','manual','leak_link','induced','exchanges','wrong_tool','load_checks','loop_slips','hold_index','clearance_drill','tip_contacts','peak_pool','evacuated','spill','remaining','clears','thread_height','wrap_rad','shaft_contacts','shaft_s','peak_shift_mm','tear_mm','manual_depth','depth_misses','shaft_stops','room_visits','last_hr','last_spo2_pct','fractured_mm3','tail_balance','plane_deg','probe_peak_mm','probe_seconds','alarms','unacknowledged','layers_opened','paired_seconds','early_cuts','peak_response','load_index','damage_pct','overload_s','instructor_events','sections','peak_lateral_mm','landmarks','landmark_attempts','assessment','branch_hits','trunk_hits','organs_identified','organ_attempts','layer_mm','stages_passed','course','surface_layers','clips','clip_errors','unsecured_cuts','probe_depth_errors','contact_breaks','flow_checks','jaw_errors','grip_releases','partial_cuts','scope_stops','max_insertion','early_energy','verified_fields','balanced','smaller_pct','grip_retries','peak_haze','haze_s','vent_s','left_peak','right_peak','mesh_builds','warps','build_ms','goals_of_3','needle_level','rotation_misses','sectors','aim_misses','rinse_added','rinse_drained','rinse_remaining','peak_tear_width_mm','briefings','fascia_layers','support_breaks','continuous_path','arcs','arc_failures','arc_peak_error_mm','exposed_s','lost_view','flush_s','rinse_spill','peak_rinse_fraction','practice_score','strips_divided','recurrent_leaks','return_response_s','separated_bonds','depth_stops','peak_gap_mm','vessel_hits','vessel_seals','loss_index','traction_mm','seal_misses','demo_peak_hr','demo_min_sys','coagulation_stops','recoveries','downstream_closed','drained_index','residual_index','peak_heat','thermal_damage','pulse_peak_hr','pulse_min_sys','irrigant_added','irrigant_removed','irrigation_misses','max_tilt_deg','lamp_pct','left_wrist_deg','exposed_sites','vascular_clips','protected_branches','prep_misses','peak_lens','lens_wipes','peak_strain','blade_stops','peak_conductance_change','left_moves','dual_moves','tear_mm3','tear_steps','left_peak_index','right_peak_index','supported_pairs','support_errors','mean_gap_mm','crossings','needle_retries','penetration_peak','tissue_damage','placement_points','needle_points','handling_points','tissue_points','closure_score','clear_crossings','removed_pairs','surface_contact_s','torn_pairs','slipped_knots','seating_index','scope_tilt_deg','needle_catches','needle_returns','transfer_misses','needle_parked','connector_peak','needle_drops','needle_recoveries','pickup_misses','height_changes','height_errors','needle_contacts','wrist_changes','contact_stops','needle_falls','peak_resistance','slot','limit_s','flags','assessed_organ','assessment_points','clearance_seconds'];
+  const columns=['scenario','start_utc','runtime','status','seconds','left_mm','right_mm','guided_links','leaks','removed_mm3','components','moved_mm','needle_passes','misses','mean_offset_mm','loops','peak_deflection_mm','peak_tension_index','high_tension_s','material','drill','recovery','manual','leak_link','induced','exchanges','wrong_tool','load_checks','loop_slips','hold_index','clearance_drill','tip_contacts','peak_pool','evacuated','spill','remaining','clears','thread_height','wrap_rad','shaft_contacts','shaft_s','peak_shift_mm','tear_mm','manual_depth','depth_misses','shaft_stops','room_visits','last_hr','last_spo2_pct','fractured_mm3','tail_balance','plane_deg','probe_peak_mm','probe_seconds','alarms','unacknowledged','layers_opened','paired_seconds','early_cuts','peak_response','load_index','damage_pct','overload_s','instructor_events','sections','peak_lateral_mm','landmarks','landmark_attempts','assessment','branch_hits','trunk_hits','organs_identified','organ_attempts','layer_mm','stages_passed','course','surface_layers','clips','clip_errors','unsecured_cuts','probe_depth_errors','contact_breaks','flow_checks','jaw_errors','grip_releases','partial_cuts','scope_stops','max_insertion','early_energy','verified_fields','balanced','smaller_pct','grip_retries','peak_haze','haze_s','vent_s','left_peak','right_peak','mesh_builds','warps','build_ms','goals_of_3','needle_level','rotation_misses','sectors','aim_misses','rinse_added','rinse_drained','rinse_remaining','peak_tear_width_mm','briefings','fascia_layers','support_breaks','continuous_path','arcs','arc_failures','arc_peak_error_mm','exposed_s','lost_view','flush_s','rinse_spill','peak_rinse_fraction','practice_score','strips_divided','recurrent_leaks','return_response_s','separated_bonds','depth_stops','peak_gap_mm','vessel_hits','vessel_seals','loss_index','traction_mm','seal_misses','demo_peak_hr','demo_min_sys','coagulation_stops','recoveries','downstream_closed','drained_index','residual_index','peak_heat','thermal_damage','pulse_peak_hr','pulse_min_sys','irrigant_added','irrigant_removed','irrigation_misses','max_tilt_deg','lamp_pct','left_wrist_deg','exposed_sites','vascular_clips','protected_branches','prep_misses','peak_lens','lens_wipes','peak_strain','blade_stops','peak_conductance_change','left_moves','dual_moves','tear_mm3','tear_steps','left_peak_index','right_peak_index','supported_pairs','support_errors','mean_gap_mm','crossings','needle_retries','penetration_peak','tissue_damage','placement_points','needle_points','handling_points','tissue_points','closure_score','clear_crossings','removed_pairs','surface_contact_s','torn_pairs','slipped_knots','seating_index','scope_tilt_deg','needle_catches','needle_returns','transfer_misses','needle_parked','connector_peak','needle_drops','needle_recoveries','pickup_misses','height_changes','height_errors','needle_contacts','wrist_changes','contact_stops','needle_falls','peak_resistance','slot','limit_s','flags','assessed_organ','assessment_points','clearance_seconds','emergency_status','support_s','first_control_s','escalation','stable_s','emergency_score'];
   const lines=[columns.join(',')];
   for(const r of visible.filter(r=>course.includes(r.mode)&&r.anatomy)){
    const a=r.anatomy;
@@ -273,7 +273,7 @@ function compare(){
     block?a.moved:null,seam?a.passes:null,seam?a.misses:null,seam&&a.passes?a.error/a.passes:null,seam?a.loops:null,
     block?a.peakIndent:null,seam?a.peakLoad:null,seam?a.overTicks/50:null];
    lines.push([r.mode,new Date(r.start).toISOString(),a.live?'live':a.imported?'fitted':'local',
-    !r.ended?'interrupted':a.completed?'complete':'partial',
+    !r.ended?'interrupted':finishedRun(r)?'complete':'partial',
     ...metrics.map(n=>Number.isFinite(n)?Number(Number(n).toFixed(3)):''),
     ['pad','hepatic','renal'].includes(a.material)?a.material:'',
     a.challenge?'on':a.skill?'off':'',a.challenge?(a.recovered?'cleared':'unresolved'):'',
@@ -283,7 +283,11 @@ function compare(){
     ...[a.surfaceLayers,a.clips?.length,a.clipErrors,a.unsecuredCuts,a.depthErrors,a.interruptions,a.flowChecks,a.angleErrors,a.releases,a.partialCuts,a.scopeStops,a.maxInsertion,a.earlyEnergy,a.verified].map(v=>Number.isSafeInteger(v)?v:''),
     a.balanced?1:0,...[a.smallerPct,a.retries,a.peakSmoke,a.hazeTicks/50,a.ventTicks/50,a.peakLeft,a.peakRight,a.builds,a.warps,a.buildMS].map(v=>Number.isFinite(v)?v:''),
     goalCount(a),...[a.needleLevel,a.rotationMisses,a.sectors,a.aimMisses,a.rinseAdded,a.rinseOut,a.rinsePool,a.tearPeak,a.briefings,a.middleLayers,a.braceBreaks,a.arc?1:0,a.arcs,a.arcFailures,a.arcPeak,a.exposedTicks/50,a.lostView,a.flushTicks/50,a.rinseSpill,a.peakMix,r.ended?practiceScore(a):null,a.divided,a.recurrences,Number.isSafeInteger(a.responseTicks)?a.responseTicks/50:null,a.separated,a.depthStops,a.peakGap,a.vesselHits,a.vesselSeals,a.padLoss,a.traction,a.sealMisses,a.live?null:a.peakHR,a.live?null:a.minBP,a.organ?a.interruptions:null,a.recoveries,a.occluded,a.drained,a.residual,a.peakHeat,a.thermalDamage,a.live?a.peakHR:null,a.live?a.minBP:null,a.irrigant,a.irrigantOut,a.rinseMisses,a.maxTilt,a.lamp,a.gripWrist,a.exposedSites,a.vascularClips,a.protectedBranches,a.prepMisses,a.peakLens,a.lensWipes,a.peakStrain,a.bladeStops,a.peakFlowChange,a.leftMoves,a.dualMoves,a.tearVolume,a.tearSteps,a.leftPeakIndex,a.rightPeakIndex,a.supportedPairs?.length,a.supportErrors,a.meanGapMM,a.entanglements,a.needleRetries,a.penetrationPeak,a.tissueDamage,a.freeScore?.placement,a.freeScore?.needle,a.freeScore?.handling,a.freeScore?.tissue,a.freeScore?.total,a.clearances?.length,a.repairs?.length,a.contactTicks/50,a.tornPairs,a.dynamic?a.knotSlips:null,a.dynamic?a.capacity:null,a.dynamic?a.maxTilt:null,a.needleCatches,a.needleReturns,a.exchangeErrors,a.running?Number(a.parked):null,a.peakLinkLoad,a.needleDrops,a.needleRecoveries,a.pickupMisses,a.heightMoves?.length,a.heightErrors,a.needleContacts?.length,a.wristPoses?.length,a.contactStops?.length,a.needleFalls?.length,a.peakResistance].map(n=>Number.isFinite(n)?n:''),ui('slot').value,ui('limit').value,flags(r).join('|'),a.procedure&&['renal','liver'].includes(r.mode)?r.mode:'',
-     r.ended?procedureReview(a)?.score??'':'',Number.isFinite(a.procedure?.clearAt)?(a.procedure.clearAt-a.procedure.leakAt).toFixed(2):''].join(','));
+     r.ended?procedureReview(a)?.score??'':'',Number.isFinite(a.procedure?.clearAt)?(a.procedure.clearAt-a.procedure.leakAt).toFixed(2):'',
+     r.emergency?(finishedRun(r)?'stable':'incomplete'):'',
+     elapsedEmergency(a.emergency,a.emergency?.team),elapsedEmergency(a.emergency,a.emergency?.controlled?.[0]),
+     ['delay','instructor'].includes(a.emergency?.escalation)?a.emergency.escalation:'',
+     elapsedEmergency(a.emergency,a.emergency?.end),r.emergency&&finishedRun(r)?a.emergency.score:''].join(','));
   }
   const link=document.createElement('a');
   link.href=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv'}));
@@ -295,9 +299,11 @@ function compare(){
  summary.append(overview,exportButton);
  for(const mode of course){
   const rows=visible.filter(r=>r.mode===mode&&r.anatomy);
-  const valid=rows.filter(r=>r.ended&&r.anatomy.completed);
+  const normal=rows.filter(r=>!r.emergency),drills=rows.filter(r=>r.emergency);
+  const valid=normal.filter(r=>r.ended&&r.anatomy.completed);
   const info=document.createElement('p');
-  info.textContent=names[mode]+' · '+valid.length+' completed / '+rows.length+' recorded';
+  info.textContent=names[mode]+' · '+valid.length+' completed / '+normal.length+' recorded';
+  if(drills.length)info.textContent+=' · Emergency drills '+drills.filter(r=>r.ended&&finishedRun(r)).length+'/'+drills.length+' stable';
   if(valid.length){
    const times=valid.map(r=>r.seconds).sort((a,b)=>a-b);
    const mid=Math.floor(times.length/2);
@@ -332,8 +338,8 @@ function compare(){
    const a=r.anatomy,button=document.createElement('button');
    button.className='row';
    button.textContent=[new Date(r.start).toLocaleString(),a.live?'Live':'Local',
-    !r.ended?'Interrupted':a.completed?'Complete':'Partial',r.seconds.toFixed(2)+' s',
-    mode==='volume'?a.pieces+' parts · '+a.removed+' mm³ removed':mode==='closure'?a.passes+'/8 passes · '+'misses '+a.misses:a.cuts+'/9 links · '+Number(a.freeMM||0).toFixed(1)+' mm free · '+a.bleeds+' leaks',(goalCount(a)!==''?goalCount(a)+'/3 goals · ':'')+(flags(r).join(' · ')||'No flags'),'Replay →'].join('　');
+    !r.ended?'Interrupted':finishedRun(r)?'Complete':'Partial',r.seconds.toFixed(2)+' s',
+    r.emergency?'Emergency · '+(finishedRun(r)?a.emergency.score+'/100':'Incomplete'):mode==='volume'?a.pieces+' parts · '+a.removed+' mm³ removed':mode==='closure'?a.passes+'/8 passes · '+'misses '+a.misses:a.cuts+'/9 links · '+Number(a.freeMM||0).toFixed(1)+' mm free · '+a.bleeds+' leaks',(goalCount(a)!==''?goalCount(a)+'/3 goals · ':'')+(flags(r).join(' · ')||'No flags'),'Replay →'].join('　');
    button.onclick=()=>report(r);summary.append(button);
   }
  }
@@ -364,6 +370,14 @@ ui('instructor').onclick=()=>{
  ui('instructor').textContent=ui('summary').hidden?'Instructor review':'All sessions';
  compare();
 };
+function finishedRun(r){
+ if(!r.emergency)return r.anatomy?.completed;
+ const a=r.anatomy,e=a?.emergency;
+ return r.ended&&!a?.activeBleed&&!a?.pool&&Number.isFinite(e?.score)&&emergencyScore(e)===e.score;
+}
+function elapsedEmergency(e,tick){
+ return Number.isFinite(tick)&&Number.isFinite(e?.start)?((tick-e.start)/50).toFixed(2):'';
+}
 function report(r){
  const card=ui('scorecard'),review=procedureReview(r.anatomy);
  card.replaceChildren();card.hidden=!review;
@@ -541,6 +555,18 @@ function report(r){
   a.download='Omega-'+r.mode+'-'+r.start+'.json';
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
  };
+ if(r.emergency){
+  const e=r.anatomy?.emergency;
+  ui('title').textContent='Emergency response · '+(r.mode==='renal'?'Kidney':'Liver');
+  ui('details').textContent=!e?'Awaiting instructor start':[
+   finishedRun(r)?e.score+'/100 · Stable for 2 s':'Incomplete · No score',
+   'Support '+(elapsedEmergency(e,e.team)||'—')+' s · First control '+(elapsedEmergency(e,e.controlled?.[0])||'—')+' s',
+   'Escalation '+(e.escalation||'none')+' · Deferrals '+e.errors,
+   'Demo peak HR '+Math.round(e.peakHR)+' · Low SpO₂ '+Number(e.minSat).toFixed(1)+'% · Low systolic '+Math.round(e.minSys),
+   'Deductions · 10 per deferral, 10 for support after 5 s, 15 for first control after 8 s, 10 for secondary control after 8 s.',
+   ...(Array.isArray(e.decisions)?e.decisions.map(d=>elapsedEmergency(e,d.tick)+' s · '+d.choice):[])
+  ].join('\n');
+ }
  ui('report').showModal();
  ui('report').scrollTop=0;
 }
@@ -599,6 +625,8 @@ const hooks={
  review:'switcher.remove();'
 };
 const hosted=document.documentElement.dataset.engines==='1';
+ui('emergencyLaunch').hidden=hosted;
+ui('emergency').onclick=()=>{if(!hosted)openScene(ui('caseOrgan').value,{emergency:true})};
 if(hosted){
  ui('edition').textContent='LIVE ANATOMY · LOCAL HOST';
  ui('scenario').disabled=true;
@@ -639,7 +667,7 @@ async function engineStep(tick,tips,level){
 }
 async function openScene(mode,plan=null,saved=null){
  const checkpoint=saved?structuredClone(saved):null;
- window.drillOptions=Object.freeze(plan?{checkpoint,assessed:!!plan.assessed,continuous:!!plan.continuous,caseOrgan:plan.caseOrgan,arc:mode==='closure',needleLevel:0,course:'standard',scenario:'none',leakAt:0}:{detail:ui('detail').checked,organLab:ui('organLab').value,perfused:ui('perfused').checked,arc:ui("arc").checked,needleLevel:!ui("arc").checked&&ui("adaptive").checked?needleLevel(selectedRuns()):0,course:ui('course').value,layered:ui('layered').checked,scenario:ui('scenario').value,constrained:ui('constrained').checked,manual:ui('manual').checked,leakAt:+ui('leak').value,assessment:ui('assessment').checked,balanced:ui('balanced').checked,fine:ui('fine').checked,proof:ui('assessment').checked||ui('proof').checked});
+ window.drillOptions=Object.freeze(plan?{checkpoint,emergency:!!plan.emergency,assessed:!!plan.assessed,continuous:!!plan.continuous,caseOrgan:plan.caseOrgan,arc:mode==='closure',needleLevel:0,course:'standard',scenario:'none',leakAt:0}:{detail:ui('detail').checked,organLab:ui('organLab').value,perfused:ui('perfused').checked,arc:ui("arc").checked,needleLevel:!ui("arc").checked&&ui("adaptive").checked?needleLevel(selectedRuns()):0,course:ui('course').value,layered:ui('layered').checked,scenario:ui('scenario').value,constrained:ui('constrained').checked,manual:ui('manual').checked,leakAt:+ui('leak').value,assessment:ui('assessment').checked,balanced:ui('balanced').checked,fine:ui('fine').checked,proof:ui('assessment').checked||ui('proof').checked});
  const replay=mode==='review';
  const anatomyMode=mode==='volume'?({renal:'renal',hepatic:'liver'})[window.drillOptions.organLab]:mode;
  if(hosted&&['liver','renal'].includes(anatomyMode)){
@@ -683,7 +711,7 @@ window.takeVolume=()=>{
  const copy=pendingVolume;pendingVolume=null;return copy;
 };
 window.startVolume=cells=>{
- if(hosted||!current||current.continuous||current.caseId||!['renal','liver'].includes(current.mode)||!previous)return;
+ if(hosted||!current||current.emergency||current.continuous||current.caseId||!['renal','liver'].includes(current.mode)||!previous)return;
  pendingVolume=new Uint8Array(cells);
  finishRun(false);
  openScene('volume');

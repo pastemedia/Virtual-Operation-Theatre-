@@ -924,7 +924,42 @@ function start(mode){
   }
  };
  el('seal').onlostpointercapture=()=>{m.energy=false;el('seal').blur()};
- el('events').hidden=live||!!m.plan;
+ el('events').hidden=live||!!m.plan||m.emergencyMode;
+ if(m.emergencyMode){
+  el('name').textContent=(m.renal?'Kidney':'Liver')+' · Emergency response';
+  el('note').textContent='Offline exercise · Simulated time and demo signals only.';
+  el('crisis').hidden=false;
+  for(const id of ['room','inspect','free','swap','tool'])el(id).hidden=true;
+  el('tool').parentElement.style.display='none';
+  for(const [id,choice] of Object.entries({trigger:'start',callTeam:'team',defer:'continue',escalate:'escalate'})){
+   el(id).onclick=()=>{
+    if(paused||m.done)return;
+    if(choice==='start')m.beginEmergency();else m.emergencyDecision(choice);
+    dirty=true;
+   };
+  }
+ }
+ function emergencyPanel(){
+  const e=m.stats.emergency;
+  el('trigger').hidden=!!e;
+  el('trigger').disabled=paused;
+  el('escalate').hidden=!e||!!e.escalation||e.clear!==null;
+  el('instructorLabel').hidden=!!e&&el('escalate').hidden;
+  el('callTeam').hidden=!e||e.team!==null;
+  el('defer').hidden=!e||e.team!==null||e.errors>=10;
+  for(const id of ['callTeam','defer','escalate'])el(id).disabled=paused;
+  el('phase').textContent='DEMO  /  '+(e?((m.tick-e.start)/50).toFixed(1)+' s':'READY');
+  el('task').textContent=!e?'Awaiting instructor':m.done?'Response complete':m.wound?
+   (e.returned!==null?'Secondary leak':'Active leak'):m.volume?'Clear the pool':e.team===null?'Team decision pending':'Observe recovery';
+  el('cue').textContent=!e?'Start the drill when ready. The response clock starts with the leak.':
+   m.done?'End & save to review the timeline and score.':m.wound?(e.team===null?'Choose a team response and hold pressure to control the simulated leak.':'Support requested. Hold pressure to control the simulated leak.'):
+   m.volume?'Hold suction until the pool is empty.':e.escalation&&e.returned===null?'Watch for a second leak.':
+   e.team===null?'Request support to restore the oxygen signal.':'Wait for two stable simulated seconds.';
+  el('decisionState').textContent=!e?'A delayed response can trigger a second leak.':
+   (e.team===null?'Support pending':'Support requested')+' · Deferrals '+e.errors+
+   (e.escalation?' · Escalated by '+e.escalation:'')+(e.stable?' · Stable '+(e.stable/50).toFixed(1)+' / 2 s':'');
+  el('hint').textContent=paused?'Paused':el('task').textContent;
+ }
  const actions={leakEvent:'leak',oxygenEvent:'desaturation',combinedEvent:'combined'};
  for(const [id,kind] of Object.entries(actions))el(id).onclick=()=>{
   if(!live&&!paused&&!inRoom&&m.inject(kind))dirty=true;
@@ -938,6 +973,7 @@ function start(mode){
   el('leftLoad').value=m.leftLoad;el('rightLoad').value=m.rightLoad;
   el('haze').textContent='Resistance · Haze '+Math.ceil(m.smoke*100)+'%';
   el('readout').textContent=state+'   ·   Load index '+m.load.toFixed(2)+'   ·   Damage '+(s.damage*100).toFixed(1)+'%';
+  if(m.emergencyMode){emergencyPanel();return}
   if(!live){
    for(const [id,kind] of Object.entries(actions))el(id).disabled=paused||m.done||repair?.active||!!m.challenge||
     s.actions.length>=50||(kind!=='desaturation'&&!!(m.wound||m.clearing));

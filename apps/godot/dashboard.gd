@@ -25,7 +25,7 @@ func _ready():
     box.size = Vector2(1008,610)
     box.add_theme_constant_override("separation",16)
     add_child(box)
-    label_for("OMEGA    /    VIRTUAL OT      5.4",16).modulate = Color("64eed8")
+    label_for("OMEGA    /    VIRTUAL OT      5.5",16).modulate = Color("64eed8")
     label_for("Simulation library",36)
     label_for("Synthetic engineering exercises   /   Depth runs locally. Live modes record SOFA and Pulse.",17)
     var row := HBoxContainer.new()

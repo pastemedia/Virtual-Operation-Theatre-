@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-root = Path(sys.argv[1] if len(sys.argv) > 1 else "out/results54")
+root = Path(sys.argv[1] if len(sys.argv) > 1 else "out/results55")
 with (root / "assessed.csv").open(newline="", encoding="utf-8-sig") as stream:
     rows = list(csv.DictReader(stream))
 assert len(rows) == 2

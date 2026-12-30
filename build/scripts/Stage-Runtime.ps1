@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 if ((Test-Path -LiteralPath $Stage) -or (Test-Path -LiteralPath $Inventory)) { throw 'Use new paths' }
 $page = Join-Path $root 'evidence/dashboard.html'
-if (-not (Test-Path -LiteralPath $page)) { $page = Join-Path $root 'out/results54/dashboard.html' }
+if (-not (Test-Path -LiteralPath $page)) { $page = Join-Path $root 'out/results55/dashboard.html' }
 $null = & "$PSScriptRoot/Test-Dashboard.ps1" -Page $page
 foreach ($file in (Get-ChildItem -LiteralPath $Runtime -Force -Recurse)) {
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked files not supported' }
