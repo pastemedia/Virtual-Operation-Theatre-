@@ -176,8 +176,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if metrics.get("cvsConfirmed") else 0,
-                    1 if metrics.get("cbdInjury") else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -346,7 +346,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.0 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.1 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -358,15 +358,20 @@ def render_operative_note_html(row: dict) -> str:
     <div><b>OSATS Composite:</b> <span class="badge">{'Incomplete' if row['composite_score'] is None else f"{row['composite_score']}/100"} · {esc(row['tier'])}</span></div>
   </div>
 
-  <h2>Safety Checklist &amp; Critical View of Safety</h2>
+  <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>Strasberg Critical View of Safety:</b> {'Confirmed (3/3 criteria verified before clipping)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to clipping'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
-  <p><b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>
-  <b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>
-  <b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>
-  <b>Estimated Blood Loss (EBL):</b> {row['ebl_ml']:.1f} mL<br>
+  <p>{(
+      f"<b>Appendiceal Artery:</b> {'Secured' if findings.get('arteryControlled') else 'Uncontrolled'} · Mesoappendix {'Divided' if findings.get('mesoappendixDivided') else 'Intact'}<br>"
+      f"<b>Cecal-Appendiceal Base Ligatures:</b> {esc(str(findings.get('baseLigaturesApplied', 0)))}/3 · Appendix {'Divided cleanly' if findings.get('appendixDivided') else 'Not divided'}<br>"
+      f"<b>Specimen Retrieval:</b> {'Retrieved in Endobag' if findings.get('specimenBagged') else 'Pending'} · <b>Residual RLQ Fluid:</b> {esc(str(findings.get('residualPurulentMl', 0)))} mL<br>"
+  ) if proc.get('type') == 'appendectomy' else (
+      f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
+      f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
+      f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
+  )}<b>Estimated Blood Loss (EBL):</b> {row['ebl_ml']:.1f} mL<br>
   <b>Intra-Operative Complications:</b> {esc(', '.join(findings.get('complications') or ['None recorded']))}</p>
 
   <h2>OSATS / GOALS Competency Evaluation</h2>
@@ -425,7 +430,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.0.0",
+                        "version": "6.1.0",
                         "dbPath": str(store.db_path),
                         **engines,
                     }

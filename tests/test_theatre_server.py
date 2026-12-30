@@ -45,13 +45,14 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.0", body)
+        self.assertIn("Omega Virtual OT 6.1", body)
         self.assertIn("LaparoscopicScene", body)
+        self.assertIn("OmegaAppendectomy", body)
 
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.0.0")
+        self.assertEqual(data["version"], "6.1.0")
         self.assertTrue(Path(data["dbPath"]).exists())
 
     def test_surgeon_case_faculty_and_exports(self):

@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="6.0.0">
+  <meta name="omega-version" content="6.1.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 6.0 · Laparoscopic Operating Theatre</title>
+  <title>Omega Virtual OT 6.1 · Multi-Procedure Laparoscopic Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,12 +14,18 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Laparoscopic Operating Theatre</div>
-        <div class="brand-sub">Version 6.0 · Surgical Simulation Workstation</div>
+        <div class="brand-sub">Version 6.1 · Multi-Procedure Surgical Simulation Workstation</div>
       </div>
     </div>
     <div class="toolbar">
       <label>Surgeon
         <select id="surgeonSelect" aria-label="Active surgeon profile"></select>
+      </label>
+      <label>Procedure
+        <select id="procedureSelect" aria-label="Surgical procedure">
+          <option value="cholecystectomy">Laparoscopic Cholecystectomy</option>
+          <option value="appendectomy">Laparoscopic Appendectomy</option>
+        </select>
       </label>
       <label>Case
         <select id="caseSelect" aria-label="Clinical case scenario"></select>
@@ -66,8 +72,9 @@
 
       <div class="controls-strip">
         <div class="slider-group">
-          <button id="autoRetractBtn" title="Position left atraumatic grasper on Hartmann's pouch">Lock Hartmann Retraction</button>
+          <button id="autoRetractBtn" title="Position left atraumatic grasper into optimal retraction">Lock Hartmann Retraction</button>
           <button id="leftGraspBtn" title="Toggle left-hand grasper (G)">Left Grasp (G)</button>
+          <button id="bagSpecimenBtn" hidden class="primary" title="Retrieve divided appendix in Endobag">Extract in Endobag</button>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -78,7 +85,7 @@
           <input id="scopeZoom" type="range" min="0.85" max="1.65" step="0.05" value="1">
         </div>
         <div class="slider-group">
-          <button id="triggerBleedBtn" class="danger" title="Instructor crisis drill: induce cystic artery hemorrhage">Crisis Drill: Artery Bleed</button>
+          <button id="triggerBleedBtn" class="danger" title="Instructor crisis drill: induce arterial hemorrhage">Crisis Drill: Artery Bleed</button>
         </div>
       </div>
     </div>
@@ -98,7 +105,7 @@
         </div>
 
         <div class="card ct-box" style="margin-top:10px">
-          <h3>Pre-Op Hepatobiliary Axial CT</h3>
+          <h3 id="ctHeading">Pre-Op Hepatobiliary Axial CT</h3>
           <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative axial CT slice"></canvas>
           <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
             <label style="font-size:11.5px;color:#92afc4">Slice <b id="ctSliceVal">12</b>/24</label>
@@ -107,8 +114,8 @@
           <div style="display:flex;align-items:center;gap:8px;margin-top:6px;justify-content:space-between">
             <select id="ctWindow" aria-label="CT window preset" style="flex:1;font-size:11.5px">
               <option value="soft">Soft Tissue (W400/L40)</option>
-              <option value="liver">Liver (W150/L60)</option>
-              <option value="stone">Calcified Stones (W1500/L300)</option>
+              <option value="liver">Liver / Parenchyma (W150/L60)</option>
+              <option value="stone">Calcified Stones / Appendicolith (W1500/L300)</option>
             </select>
             <label style="font-size:11.5px"><input id="ctLabels" type="checkbox" checked> Labels</label>
           </div>
@@ -132,7 +139,7 @@
         </div>
 
         <div class="card" style="margin-top:10px">
-          <h3>Strasberg Critical View of Safety</h3>
+          <h3 id="safetyViewHeading">Strasberg Critical View of Safety</h3>
           <div id="cvsList" class="cvs-list"></div>
           <button id="confirmCvsBtn" class="primary" style="width:100%" disabled>Confirm Critical View of Safety</button>
         </div>

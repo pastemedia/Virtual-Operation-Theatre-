@@ -196,7 +196,7 @@
     // DICOM-style corner telemetry
     ctx.fillStyle = '#73e4d0';
     ctx.font = '600 11px ui-monospace, monospace';
-    ctx.fillText(`AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · Z=${(-40 - z * 5).toFixed(0)} mm`, 10, 16);
+    ctx.fillText(`RUQ AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · Z=${(-40 - z * 5).toFixed(0)} mm`, 10, 16);
     ctx.fillStyle = '#8faec2';
     ctx.fillText('R', 8, cy);
     ctx.fillText('L', w - 16, cy);
@@ -204,7 +204,173 @@
     ctx.restore();
   }
 
-  const api = { WINDOWS, drawCTSlice };
+  function drawRLQCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const t = z / 23; // 0 = L4 iliac crest, 1 = pelvic brim
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'uncomplicated_appendicitis';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+
+    ctx.save();
+    // Lower abdominal / pelvic wall
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.42, h * 0.35, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(30);
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = shade(76);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.36, h * 0.29, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(22);
+    ctx.fill();
+
+    // Sacrum / L5 vertebral body & bilateral iliac wings
+    ctx.fillStyle = shade(225);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.19, w * 0.075, h * 0.055, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(cx + side * w * 0.24, cy + h * 0.14, w * 0.065, h * 0.025, side * -0.55, 0, Math.PI * 2);
+      ctx.fill();
+      // Psoas muscles
+      ctx.fillStyle = shade(94);
+      ctx.beginPath();
+      ctx.ellipse(cx + side * w * 0.11, cy + h * 0.11, w * 0.055, h * 0.05, side * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = shade(225);
+    }
+
+    // Bilateral Iliac Vessels & Right Ureter (radiological R = image LEFT)
+    const iliacX = cx - w * 0.11;
+    const iliacY = cy + h * 0.03;
+    ctx.fillStyle = shade(162);
+    ctx.beginPath();
+    ctx.arc(iliacX, iliacY, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + w * 0.11, iliacY, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    // Right ureter anterior to right psoas
+    const ureterX = iliacX - 7;
+    const ureterY = iliacY + 4;
+    ctx.fillStyle = shade(188);
+    ctx.beginPath();
+    ctx.arc(ureterX, ureterY, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small bowel loops (midline / left)
+    for (const [ox, oy, rx, ry] of [[0.06, -0.08, 0.09, 0.07], [0.16, -0.03, 0.08, 0.06], [0.02, -0.16, 0.07, 0.05]]) {
+      ctx.fillStyle = shade(38);
+      ctx.beginPath();
+      ctx.ellipse(cx + w * ox, cy + h * oy, w * rx, h * ry, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(88);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // Cecum (RLQ — image LEFT anterior)
+    const cecumX = cx - w * 0.19;
+    const cecumY = cy - h * 0.05 + t * 8;
+    ctx.fillStyle = shade(32);
+    ctx.beginPath();
+    ctx.ellipse(cecumX, cecumY, w * 0.085, h * 0.095, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(100);
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Inflamed Appendix (slices 6..19)
+    const showApp = z >= 6 && z <= 19;
+    const retro = caseId === 'retrocecal_appendicitis';
+    const perf = caseId === 'perforated_appendicitis';
+    const appX = retro ? cecumX + 2 : cecumX + 24;
+    const appY = retro ? cecumY + 28 : cecumY + 14 + (z - 12) * 1.1;
+
+    if (showApp) {
+      if (perf) {
+        // RLQ free purulent collection + fat stranding
+        ctx.fillStyle = shade(52);
+        ctx.beginPath();
+        ctx.ellipse(appX + 5, appY + 4, 24, 17, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const r = perf ? 9.5 : 7.8;
+      ctx.fillStyle = shade(46);
+      ctx.beginPath();
+      ctx.ellipse(appX, appY, r, r * 0.85, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = perf ? 3.8 : 2.8;
+      ctx.strokeStyle = shade(146);
+      ctx.stroke();
+
+      // Calcified appendicolith
+      if (z >= 10 && z <= 14) {
+        ctx.fillStyle = shade(244);
+        ctx.beginPath();
+        ctx.arc(appX, appY, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cecumX, cecumY, 10, 34, 'Cecum (RLQ)', '#8fe6d6', false);
+      if (showApp) {
+        annotate(appX, appY, 10, 52, perf ? 'Perforated appendix + fluid' : retro ? 'Retrocecal appendix' : 'Appendix + appendicolith', '#ffd17a', false);
+      }
+      annotate(ureterX, ureterY, w - 10, 44, 'R. Ureter / Iliac Vessels', '#ff7b89', true);
+      annotate(cx, cy + h * 0.19, w - 10, h - 22, 'L5 / Psoas', '#8eb6d8', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`RLQ AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · Z=${(-180 - z * 5).toFixed(0)} mm`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
+  function renderSlice(canvas, sliceIndex, options = {}) {
+    if (!canvas) return;
+    if (options.procedureType === 'appendectomy') {
+      return drawRLQCTSlice(canvas, sliceIndex, options);
+    }
+    return drawCTSlice(canvas, sliceIndex, options);
+  }
+
+  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else {

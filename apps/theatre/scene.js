@@ -290,9 +290,216 @@
       this._clearGroup(this.guidesGroup);
       this._clearGroup(this.toolsGroup);
 
+      const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
+      this.anatomyGroup.visible = sim.procedureType !== 'appendectomy';
+      if (sim.procedureType === 'appendectomy') {
+        this._renderAppendectomyField(sim, pulsePhase);
+      } else {
+        this._renderCholecystectomyField(sim, pulsePhase);
+      }
+
+      // 9. Active bleed visual stream + blood/bile/purulent pools + smoke
+      if (sim.bleed && !sim.bleed.controlled) {
+        const bp = sim.bleed.pos;
+        const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
+        const jet = this._makeTube(
+          [
+            [bp[0], bp[1], 0.8],
+            [bp[0] + 1.4, bp[1] - jetLen * 0.5, 1.6],
+            [bp[0] + 2.4, bp[1] - jetLen, -2.5],
+          ],
+          sim.bleed.source === 'cystic_artery' || sim.bleed.source === 'appendiceal_artery' ? 0.55 : 0.35,
+          0xdf1528,
+          { emissive: 0x6b040c, emissiveIntensity: 0.7 }
+        );
+        this.dynamicGroup.add(jet);
+        this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
+      }
+
+      const poolRatio = Math.min(1, sim.poolMl / 80);
+      this.bloodPoolMesh.material.opacity = poolRatio * 0.82;
+      this.bloodPoolMesh.scale.setScalar(0.35 + 0.85 * poolRatio);
+
+      const secondPool = sim.procedureType === 'appendectomy' ? Math.min(1, (sim.purulentMl || 0) / 55) : Math.min(1, sim.bilePool || 0);
+      this.bilePoolMesh.material.color.setHex(sim.procedureType === 'appendectomy' ? 0xc7be68 : 0x8ea818);
+      this.bilePoolMesh.material.opacity = Math.min(0.75, secondPool);
+      this.bilePoolMesh.scale.setScalar(0.4 + 0.75 * secondPool);
+
+      for (let i = 0; i < this.smokeSprites.length; i++) {
+        const sp = this.smokeSprites[i];
+        sp.material.opacity = sim.smoke * (0.28 + 0.14 * Math.sin(this.clock * 1.4 + i));
+        sp.position.y = ((this.clock * 3.2 + i * 5) % 34) - 14;
+      }
+
+      // 10. Articulated Laparoscopic Instruments (Left Grasper + Right Working Tool)
+      this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
+      this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
+
+      // Cautery spark glow
+      if (sim.rightActive && sim.rightTool === 'hook') {
+        this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
+        this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
+      } else {
+        this.sparkLight.intensity = 0;
+      }
+
+      this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderAppendectomyField(sim, pulsePhase) {
+      const T = this.T;
+      const tip = sim.appendixTipPosition;
+      const base = sim.anatomy.appendixBase;
+      const perf = sim.caseId === 'perforated_appendicitis';
+
+      // 1. Cecum (haustrated warm pink pouch inferior-left) + terminal ileum
+      const cecumGeo = new T.SphereGeometry(12.5, 28, 22);
+      cecumGeo.scale(1.18, 0.92, 0.75);
+      const cecumMat = new T.MeshStandardMaterial({
+        color: 0xc97b74,
+        roughness: 0.34,
+        metalness: 0.04,
+        bumpMap: this.tissueBump,
+        bumpScale: 0.24,
+      });
+      const cecum = new T.Mesh(cecumGeo, cecumMat);
+      cecum.position.set(-13.5, -14.5, -2.5);
+      this.dynamicGroup.add(cecum);
+
+      // Terminal ileum entering medially
+      this.dynamicGroup.add(
+        this._makeTube([[-4, -15, -3], [6, -17, -4.5], [16, -20, -6]], 3.4, 0xc37670, { roughness: 0.36 })
+      );
+
+      // 2. Right Ureter & Iliac Vessels (posterior-right danger corridor)
+      const uPts = sim.anatomy.ureter.map((p) => [p[0], p[1], -3.2]);
+      this.dynamicGroup.add(
+        this._makeTube(uPts, 1.15, sim.ureterInjury ? 0xd93838 : 0xe3d7b4, {
+          roughness: 0.3,
+          emissive: sim.ureterHeat > 0.12 ? 0xff4422 : 0x000000,
+          emissiveIntensity: sim.ureterHeat * 1.4,
+        })
+      );
+      if (this.showGuides || sim.ureterHeat > 0.08) {
+        this.guidesGroup.add(
+          this._makeTube(uPts, sim.config.ureterDangerRadius, sim.ureterHeat > 0.15 ? 0xff4242 : 0xff9b54, {
+            transparent: true,
+            opacity: sim.ureterHeat > 0.15 ? 0.34 : 0.13,
+            roughness: 0.9,
+          })
+        );
+      }
+
+      // 3. Vermiform Appendix (rises from cecal base to tip; divides cleanly; hides when bagged)
+      const appColor = perf ? 0x8f2d38 : 0xb54b52;
+      const midPt = [(base[0] + tip[0]) * 0.5 + 1.2, (base[1] + tip[1]) * 0.5, 1.2];
+      if (!sim.metrics.appendixDivided) {
+        this.dynamicGroup.add(
+          this._makeTube([[base[0], base[1], 0.4], midPt, [tip[0], tip[1], 2.0]], perf ? 2.1 : 1.7, appColor, { roughness: 0.24 })
+        );
+        const cap = new T.Mesh(
+          new T.SphereGeometry(perf ? 2.3 : 1.8, 18, 14),
+          new T.MeshStandardMaterial({ color: perf ? 0x621e28 : appColor, roughness: 0.24 })
+        );
+        cap.position.set(tip[0], tip[1], 2.0);
+        this.dynamicGroup.add(cap);
+      } else {
+        const div = sim.anatomy.divisionSite.pos;
+        // Ligated cecal stump remains intact
+        this.dynamicGroup.add(
+          this._makeTube([[base[0], base[1], 0.4], [div[0] - 0.3, div[1] - 1.1, 0.5]], 1.65, 0xb86666, { roughness: 0.28 })
+        );
+        if (!sim.specimenBagged) {
+          this.dynamicGroup.add(
+            this._makeTube([[div[0] + 0.3, div[1] + 1.8, 1.2], [tip[0], tip[1], 2.6]], perf ? 2.0 : 1.65, appColor, { roughness: 0.24 })
+          );
+        }
+      }
+
+      // 4. Appendiceal Artery & Mesoappendix
+      const aa = sim.anatomy.appendicealArtery;
+      const aaRad = 0.62 + 0.05 * pulsePhase;
+      if (!sim.anatomy.arteryTarget.divided) {
+        this.dynamicGroup.add(
+          this._makeTube([[aa[0][0], aa[0][1], -0.4], [aa[1][0], aa[1][1], 0.4], [tip[0] + 3.2, tip[1] - 3.5, 1.0]], aaRad, 0xc82432, { roughness: 0.22 })
+        );
+      } else {
+        const ap = sim.anatomy.arteryTarget.pos;
+        this.dynamicGroup.add(
+          this._makeTube([[aa[0][0], aa[0][1], -0.4], [ap[0] + 1.2, ap[1] - 1.0, 0.1]], aaRad, 0xc82432)
+        );
+      }
+
+      // 5. Mesoappendix & retrocecal dissection pads (dissolve as cleared)
+      for (const site of sim.anatomy.dissectionSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const geo = new T.IcosahedronGeometry(3.5 * (0.4 + 0.6 * remain), 2);
+        geo.scale(1.15, 0.85, 0.45);
+        const mat = new T.MeshStandardMaterial({
+          color: site.layer === 'peritoneum' ? 0xd99b88 : 0xe4c472,
+          roughness: 0.5,
+          transparent: true,
+          opacity: 0.55 + 0.35 * remain,
+        });
+        const pad = new T.Mesh(geo, mat);
+        pad.position.set(site.pos[0], site.pos[1], 1.2);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'mesoappendix') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.2, 2.75, 0x62f2d8, 0.88));
+        }
+      }
+
+      // 6. Appendiceal Artery Clip & Division Guide
+      const aaTarget = sim.anatomy.arteryTarget;
+      if (aaTarget.controlled) {
+        const clip = new T.Mesh(
+          new T.BoxGeometry(0.65, 2.4, 0.85),
+          new T.MeshStandardMaterial({ color: 0xe6f0fa, metalness: 0.88, roughness: 0.18 })
+        );
+        clip.position.set(aaTarget.pos[0], aaTarget.pos[1], 0.9);
+        clip.rotation.z = (aaTarget.targetAngle * Math.PI) / 180;
+        this.dynamicGroup.add(clip);
+      }
+      if (this.showGuides && sim.phase === 'mesoappendix') {
+        if (!aaTarget.controlled) {
+          this.guidesGroup.add(this._makeRing(aaTarget.pos[0], aaTarget.pos[1], 2.5, 1.5, 2.0, 0xff7e88, 0.92));
+        } else if (!aaTarget.divided) {
+          this.guidesGroup.add(this._makeRing(aaTarget.pos[0], aaTarget.pos[1], 2.6, 1.7, 2.2, 0xffc857, 0.95));
+        }
+      }
+
+      // 7. 2+1 Base Ligatures (Endoloops / Clips) & Division Guide
+      for (const lig of sim.anatomy.baseLigatures) {
+        if (lig.seated) {
+          const loop = new T.Mesh(
+            new T.TorusGeometry(1.9, 0.28, 12, 28),
+            new T.MeshStandardMaterial({ color: 0x7ef2ff, metalness: 0.35, roughness: 0.25 })
+          );
+          loop.position.set(lig.pos[0], lig.pos[1], 0.6);
+          loop.rotation.x = Math.PI / 2;
+          loop.rotation.y = (lig.targetAngle * Math.PI) / 180;
+          this.dynamicGroup.add(loop);
+        } else if (this.showGuides && sim.phase === 'base_ligation') {
+          this.guidesGroup.add(this._makeRing(lig.pos[0], lig.pos[1], 2.5, 1.5, 2.0, 0x7df0c4, 0.92));
+        }
+      }
+      if (this.showGuides && sim.phase === 'division' && !sim.anatomy.divisionSite.divided) {
+        const d = sim.anatomy.divisionSite.pos;
+        this.guidesGroup.add(this._makeRing(d[0], d[1], 2.7, 1.8, 2.35, 0xffc857, 0.95));
+      }
+
+      // 8. Retraction Goal
+      if (this.showGuides && (sim.phase === 'exposure' || !sim.tractionOptimal)) {
+        const rg = sim.retractGoal;
+        this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.6, 3.2, 3.85, sim.tractionOptimal ? 0x5ef2d6 : 0x58c7ff, 0.85));
+      }
+    }
+
+    _renderCholecystectomyField(sim, pulsePhase) {
+      const T = this.T;
       const hp = sim.hartmannPosition;
       const inflamed = sim.caseId === 'acute_cholecystitis';
-      const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
 
       // 1. Common Bile Duct (CBD) + hepatic duct
       const cbdPts = sim.anatomy.cbd.map((p) => [p[0], p[1], -1.2]);
@@ -443,51 +650,6 @@
         const rg = sim.retractGoal;
         this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.6, 3.2, 3.85, sim.tractionOptimal ? 0x5ef2d6 : 0x58c7ff, 0.85));
       }
-
-      // 9. Active bleed visual stream + blood/bile pools + smoke
-      if (sim.bleed && !sim.bleed.controlled) {
-        const bp = sim.bleed.pos;
-        const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const jet = this._makeTube(
-          [
-            [bp[0], bp[1], 0.8],
-            [bp[0] + 1.4, bp[1] - jetLen * 0.5, 1.6],
-            [bp[0] + 2.4, bp[1] - jetLen, -2.5],
-          ],
-          sim.bleed.source === 'cystic_artery' ? 0.55 : 0.35,
-          0xdf1528,
-          { emissive: 0x6b040c, emissiveIntensity: 0.7 }
-        );
-        this.dynamicGroup.add(jet);
-        this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
-      }
-
-      const poolRatio = Math.min(1, sim.poolMl / 80);
-      this.bloodPoolMesh.material.opacity = poolRatio * 0.82;
-      this.bloodPoolMesh.scale.setScalar(0.35 + 0.85 * poolRatio);
-
-      this.bilePoolMesh.material.opacity = Math.min(0.75, sim.bilePool);
-      this.bilePoolMesh.scale.setScalar(0.4 + 0.7 * sim.bilePool);
-
-      for (let i = 0; i < this.smokeSprites.length; i++) {
-        const sp = this.smokeSprites[i];
-        sp.material.opacity = sim.smoke * (0.28 + 0.14 * Math.sin(this.clock * 1.4 + i));
-        sp.position.y = ((this.clock * 3.2 + i * 5) % 34) - 14;
-      }
-
-      // 10. Articulated Laparoscopic Instruments (Left Grasper + Right Working Tool)
-      this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
-      this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
-
-      // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook') {
-        this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
-        this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
-      } else {
-        this.sparkLight.intensity = 0;
-      }
-
-      this.renderer.render(this.scene, this.camera);
     }
 
     _renderLeftGrasper(tip, grasping) {

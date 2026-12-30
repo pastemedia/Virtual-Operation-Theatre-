@@ -1,10 +1,12 @@
-// Omega Virtual OT 6.0 — Laparoscopic Operating Theatre Application Controller
-// Connects Three.js 3D field, Cholecystectomy engine, OSATS evaluator, CT slices,
-// Web Audio synthesizer, live anesthesia waveforms, and SQLite desktop API (with offline fallback).
+// Omega Virtual OT 6.1 — Multi-Procedure Laparoscopic Operating Theatre Controller
+// Supports Laparoscopic Cholecystectomy and Laparoscopic Appendectomy with unified
+// 3D WebGL viewport, RUQ/RLQ axial CT viewer, WHO Time-Out, OSATS/GOALS debriefs,
+// procedural OR audio, live anesthesia waveforms, and SQLite desktop persistence.
 (function () {
   'use strict';
 
   const { CLINICAL_CASES, WHO_CHECKLIST_ITEMS, TOOLS, CholecystectomyCase } = window.OmegaCholecystectomy;
+  const { APPENDECTOMY_CASES, APPENDECTOMY_WHO_ITEMS, APPENDECTOMY_TOOLS, AppendectomyCase } = window.OmegaAppendectomy;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
@@ -14,14 +16,46 @@
   const STORAGE_KEY_SURGEONS = 'omega.v6.surgeons';
   const STORAGE_KEY_CASES = 'omega.v6.cases';
 
-  const PHASES = [
-    { id: 'briefing', label: '1. WHO Time-Out' },
-    { id: 'exposure', label: '2. Exposure' },
-    { id: 'calot_dissection', label: '3. Calot Dissect' },
-    { id: 'cvs_verification', label: '4. CVS Verify' },
-    { id: 'clip_divide', label: '5. Clip & Divide' },
-    { id: 'bed_hemostasis', label: '6. Bed & Check' },
-  ];
+  const PROCEDURES = {
+    cholecystectomy: {
+      title: 'Laparoscopic Cholecystectomy',
+      cases: CLINICAL_CASES,
+      whoItems: WHO_CHECKLIST_ITEMS,
+      tools: TOOLS,
+      ctHeading: 'Pre-Op Hepatobiliary Axial CT (RUQ)',
+      safetyHeading: 'Strasberg Critical View of Safety',
+      retractLabel: 'Lock Hartmann Retraction',
+      defaultCase: 'standard_cholelithiasis',
+      phases: [
+        { id: 'briefing', label: '1. WHO Time-Out' },
+        { id: 'exposure', label: '2. Exposure' },
+        { id: 'calot_dissection', label: '3. Calot Dissect' },
+        { id: 'cvs_verification', label: '4. CVS Verify' },
+        { id: 'clip_divide', label: '5. Clip & Divide' },
+        { id: 'bed_hemostasis', label: '6. Bed & Check' },
+      ],
+      create: (caseId) => new CholecystectomyCase(caseId),
+    },
+    appendectomy: {
+      title: 'Laparoscopic Appendectomy',
+      cases: APPENDECTOMY_CASES,
+      whoItems: APPENDECTOMY_WHO_ITEMS,
+      tools: APPENDECTOMY_TOOLS,
+      ctHeading: 'Pre-Op RLQ / Pelvic Axial CT',
+      safetyHeading: 'Cecal-Appendiceal Base & Ureter View',
+      retractLabel: 'Lock Appendix Elevation',
+      defaultCase: 'uncomplicated_appendicitis',
+      phases: [
+        { id: 'briefing', label: '1. WHO Time-Out' },
+        { id: 'exposure', label: '2. Elevation' },
+        { id: 'mesoappendix', label: '3. Mesoappendix' },
+        { id: 'base_ligation', label: '4. Base Ligation' },
+        { id: 'division', label: '5. Divide Base' },
+        { id: 'stump_lavage', label: '6. Lavage & Bag' },
+      ],
+      create: (caseId) => new AppendectomyCase(caseId),
+    },
+  };
 
   const DEFAULT_SURGEONS = [
     { id: 'surg_1', name: 'Dr. A. Sharma', role: 'PGY-3 Resident', specialty: 'General Surgery', institution: 'Surgical Simulation Center' },
@@ -32,7 +66,8 @@
   let surgeons = [];
   let savedCases = [];
   let activeSurgeonId = 'surg_1';
-  let sim = new CholecystectomyCase('standard_cholelithiasis');
+  let activeProcedure = 'cholecystectomy';
+  let sim = PROCEDURES.cholecystectomy.create('standard_cholelithiasis');
   let scene = null;
   const audio = new ORAudioEngine();
   let lastDebriefRecord = null;
@@ -43,7 +78,9 @@
   let lastAlarmText = '';
   const keysDown = new Set();
 
-  // --- Backend Storage Adapter (SQLite HTTP Server with transparent localStorage fallback) ---
+  const procMeta = () => PROCEDURES[activeProcedure] || PROCEDURES.cholecystectomy;
+
+  // --- Backend Storage Adapter ---
   async function initBackend() {
     try {
       const res = await fetch('/api/status', { cache: 'no-store' });
@@ -180,7 +217,7 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!record.metrics.cvsConfirmed,
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
@@ -210,7 +247,7 @@
   function renderCaseSelector() {
     const sel = $('caseSelect');
     sel.innerHTML = '';
-    for (const c of Object.values(CLINICAL_CASES)) {
+    for (const c of Object.values(procMeta().cases)) {
       const opt = document.createElement('option');
       opt.value = c.id;
       opt.textContent = `${c.label} · ${c.difficulty}`;
@@ -222,7 +259,7 @@
   function renderToolTray() {
     const tray = $('trayBar');
     tray.innerHTML = '';
-    for (const t of TOOLS) {
+    for (const t of procMeta().tools) {
       const btn = document.createElement('button');
       btn.className = 'tool-btn' + (sim.rightTool === t.id ? ' active' : '');
       btn.dataset.tool = t.id;
@@ -238,7 +275,11 @@
   }
 
   function renderBriefing() {
+    const meta = procMeta();
     const p = sim.config.patient;
+    $('ctHeading').textContent = meta.ctHeading;
+    $('safetyViewHeading').textContent = meta.safetyHeading;
+    $('autoRetractBtn').textContent = meta.retractLabel;
     $('patientSummary').innerHTML = `
       <span>Patient ID</span><b>${p.id} (${p.ageSex})</b>
       <span>ASA / BMI</span><b>${p.asa} · BMI ${p.bmi}</b>
@@ -247,11 +288,11 @@
       <span>Allergies</span><b>${p.allergies}</b>
     `;
     $('patientClinical').textContent = `HPI: ${p.presentation}`;
-    $('patientUS').textContent = `RUQ US: ${p.ultrasound}`;
+    $('patientUS').textContent = `US/Imaging: ${p.ultrasound}`;
 
     const list = $('whoList');
     list.innerHTML = '';
-    for (const item of WHO_CHECKLIST_ITEMS) {
+    for (const item of meta.whoItems) {
       const label = document.createElement('label');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -270,7 +311,7 @@
   }
 
   function updateWhoButton() {
-    const allChecked = WHO_CHECKLIST_ITEMS.every((i) => sim.whoChecks[i.id]);
+    const allChecked = procMeta().whoItems.every((i) => sim.whoChecks[i.id]);
     $('startOpBtn').disabled = !allChecked || sim.phase !== 'briefing';
     $('startOpBtn').textContent = sim.phase === 'briefing' ? 'Begin Operation →' : 'Time-Out Verified ✓';
   }
@@ -279,6 +320,7 @@
     const slice = Number($('ctSlice').value);
     $('ctSliceVal').textContent = String(slice + 1).padStart(2, '0');
     drawCTSlice($('ctCanvas'), slice, {
+      procedureType: activeProcedure,
       windowPreset: $('ctWindow').value,
       caseId: sim.caseId,
       showLabels: $('ctLabels').checked,
@@ -294,11 +336,12 @@
   }
 
   function renderPhaseStepper() {
-    const order = PHASES.map((p) => p.id);
+    const phases = procMeta().phases;
+    const order = phases.map((p) => p.id);
     const currentIdx = sim.phase === 'complete' ? order.length : order.indexOf(sim.phase);
     const el = $('phaseStepper');
     el.innerHTML = '';
-    PHASES.forEach((p, idx) => {
+    phases.forEach((p, idx) => {
       const div = document.createElement('div');
       div.className = 'step-pill' + (idx < currentIdx ? ' done' : idx === currentIdx ? ' current' : '');
       div.textContent = p.label;
@@ -307,11 +350,29 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'appendectomy') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Pre-Operative RLQ Time-Out', 'Review the patient chart and RLQ axial CT slices, then complete all 5 WHO Safety Time-Out checks.'];
+        case 'exposure':
+          return ['Elevate Appendix & Cecum', 'Use WASD + G (or click "Lock Appendix Elevation") to elevate the appendix tip anterolaterally into the blue target ring.'];
+        case 'mesoappendix':
+          return ['Mobilize Mesoappendix & Control Artery', 'Dissect all 4 cyan zones with Dissector [1] or L-Hook [2] (stay clear of Right Ureter!). Secure the appendiceal artery with Clip [3] (jaw ~-30°) or Bipolar [6], divide it with Shears [4], then confirm Base View.'];
+        case 'base_ligation':
+          return ['2+1 Cecal Base Ligation', 'Select Endoloop / Clips [3], align jaw angle near +15°, and seat 2 proximal + 1 distal ligatures across the healthy appendiceal base.'];
+        case 'division':
+          return ['Divide Appendix Between Ligatures', 'Select Laparoscopic Shears [4] and divide the appendix cleanly at the amber marker between the proximal and distal ligatures.'];
+        case 'stump_lavage':
+          return ['Stump Check, RLQ Lavage & Endobag', 'Aspirate any purulent fluid or blood with Suction [5] until clear, click "Extract in Endobag", then finish for your OSATS debrief.'];
+        default:
+          return ['Appendectomy Complete', 'Appendix retrieved cleanly in Endobag with secure cecal stump and dry RLQ hemostasis.'];
+      }
+    }
     switch (sim.phase) {
       case 'briefing':
         return ['Pre-Operative Safety Time-Out', 'Review the patient chart and axial CT slices, then complete all 5 WHO Surgical Safety Time-Out checks to begin.'];
       case 'exposure':
-        return ['Expose Calot\'s Triangle', 'Use WASD + G (or click "Lock Hartmann Retraction") to retract Hartmann\'s pouch inferolaterally into the blue target ring.'];
+        return ["Expose Calot's Triangle", "Use WASD + G (or click \"Lock Hartmann Retraction\") to retract Hartmann's pouch inferolaterally into the blue target ring."];
       case 'calot_dissection':
         return ['Dissect Hepatocystic Triangle', 'Select Maryland Dissector [1] or L-Hook [2]. Hold mouse click over all 6 cyan dissection zones to clear fat, anterior/posterior windows, and lower 1/3 off the cystic plate. Stay clear of the Common Bile Duct!'];
       case 'cvs_verification':
@@ -342,12 +403,13 @@
 
   function updateHud() {
     renderPhaseStepper();
+    const isApp = activeProcedure === 'appendectomy';
     const [title, guide] = phaseGuidanceText();
-    $('hudPhase').textContent = `${title.toUpperCase()} · ${TOOLS.find((t) => t.id === sim.rightTool)?.name || ''}`;
+    const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
+    $('hudPhase').textContent = `${title.toUpperCase()} · ${toolName}`;
     $('opPhaseTitle').textContent = title;
     $('opGuidance').textContent = guide;
 
-    // Vitals
     $('valHr').textContent = Math.round(sim.vitals.hr);
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
@@ -358,41 +420,66 @@
     const mins = Math.floor(sim.elapsedSeconds / 60);
     const secs = Math.floor(sim.elapsedSeconds % 60);
     $('valTimer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · POOL ${sim.poolMl.toFixed(0)} mL`;
+    const fluidLabel = isApp ? `RLQ ${(sim.poolMl + (sim.purulentMl || 0)).toFixed(0)} mL` : `POOL ${sim.poolMl.toFixed(0)} mL`;
+    $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · ${fluidLabel}`;
 
-    // CVS Checklist
     const cvs = sim.cvsCriteria;
-    const items = [
-      ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-      ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-      ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-    ];
+    const items = isApp
+      ? [
+          ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+          ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+          ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+        ]
+      : [
+          ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+          ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+          ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+        ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
+
+    const confirmed = isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
-    cvsBtn.disabled = !cvs.allMet || sim.cvsConfirmed;
-    cvsBtn.textContent = sim.cvsConfirmed ? 'Critical View of Safety Confirmed ✓' : 'Confirm Critical View of Safety';
+    cvsBtn.disabled = !cvs.allMet || confirmed;
+    cvsBtn.textContent = isApp
+      ? confirmed
+        ? 'Cecal Base View Confirmed ✓'
+        : 'Confirm Cecal Base View'
+      : confirmed
+        ? 'Critical View of Safety Confirmed ✓'
+        : 'Confirm Critical View of Safety';
 
-    // Metrics
+    const bagBtn = $('bagSpecimenBtn');
+    bagBtn.hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
+
     const m = sim.metrics;
-    $('opMetrics').innerHTML = `
-      <span>Dissection Zones</span><b>${m.dissectionCleared} / ${m.dissectionTotal}</b>
-      <span>Cystic Artery</span><b>${m.arteryClips}/3 clips · ${m.arteryDivided ? 'Divided ✓' : 'Intact'}</b>
-      <span>Cystic Duct</span><b>${m.ductClips}/3 clips · ${m.ductDivided ? 'Divided ✓' : 'Intact'}</b>
-      <span>Liver Bed</span><b>${m.bedCleared} / ${m.bedTotal}</b>
-      <span>CBD Safety</span><b style="color:${m.cbdInjury ? '#ff6a78' : '#65f0d8'}">${m.cbdInjury ? 'INJURY!' : 'Intact ✓'}</b>
-      <span>Hemostasis</span><b style="color:${m.activeBleed ? '#ff6a78' : '#65f0d8'}">${m.activeBleed ? 'ACTIVE BLEED' : sim.poolMl > 8 ? 'Suction pool' : 'Dry ✓'}</b>
-    `;
+    if (isApp) {
+      $('opMetrics').innerHTML = `
+        <span>Mesoappendix Zones</span><b>${m.dissectionCleared} / ${m.dissectionTotal}</b>
+        <span>Appendiceal Artery</span><b>${m.arteryControlled ? 'Secured' : 'Open'} · ${m.mesoDivided ? 'Divided ✓' : 'Intact'}</b>
+        <span>Base Ligatures</span><b>${m.baseLigatures}/3 · ${m.appendixDivided ? 'Divided ✓' : 'Intact'}</b>
+        <span>RLQ Purulent Fluid</span><b>${(sim.purulentMl || 0).toFixed(0)} mL</b>
+        <span>Right Ureter</span><b style="color:${m.ureterInjury ? '#ff6a78' : '#65f0d8'}">${m.ureterInjury ? 'INJURY!' : 'Intact ✓'}</b>
+        <span>Endobag Retrieval</span><b>${m.specimenBagged ? 'Bagged ✓' : 'Pending'}</b>
+      `;
+    } else {
+      $('opMetrics').innerHTML = `
+        <span>Dissection Zones</span><b>${m.dissectionCleared} / ${m.dissectionTotal}</b>
+        <span>Cystic Artery</span><b>${m.arteryClips}/3 clips · ${m.arteryDivided ? 'Divided ✓' : 'Intact'}</b>
+        <span>Cystic Duct</span><b>${m.ductClips}/3 clips · ${m.ductDivided ? 'Divided ✓' : 'Intact'}</b>
+        <span>Liver Bed</span><b>${m.bedCleared} / ${m.bedTotal}</b>
+        <span>CBD Safety</span><b style="color:${m.cbdInjury ? '#ff6a78' : '#65f0d8'}">${m.cbdInjury ? 'INJURY!' : 'Intact ✓'}</b>
+        <span>Hemostasis</span><b style="color:${m.activeBleed ? '#ff6a78' : '#65f0d8'}">${m.activeBleed ? 'ACTIVE BLEED' : sim.poolMl > 8 ? 'Suction pool' : 'Dry ✓'}</b>
+      `;
+    }
 
-    // Event feed (latest 8)
     const feed = $('eventFeed');
     const recent = sim.events.slice(-8).reverse();
     feed.innerHTML = recent.length
       ? recent.map((e) => `<div><b>${e.s.toFixed(1)}s</b> · ${e.detail || e.type}</div>`).join('')
       : '<div>No operative events recorded yet.</div>';
 
-    // Jaw angle sync
     $('jawAngle').value = sim.jawAngle;
     $('jawAngleVal').textContent = `${sim.jawAngle}°`;
     $('scopeTilt').value = sim.scopeTilt;
@@ -404,7 +491,6 @@
     }
   }
 
-  // --- ECG + Plethysmograph Monitor Animation ---
   function drawEcgStrip(dt) {
     const c = $('ecgCanvas');
     const ctx = c.getContext('2d');
@@ -412,7 +498,6 @@
     const h = c.height;
     ecgPhase = (ecgPhase + dt * (sim.vitals.hr / 60)) % 1;
 
-    // Shift left slightly for sweep look
     ctx.fillStyle = '#03080d';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = '#0f2534';
@@ -422,25 +507,23 @@
     ctx.lineTo(w, h * 0.5);
     ctx.stroke();
 
-    // Lead II ECG (green)
     ctx.strokeStyle = '#4af29b';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     for (let x = 0; x < w; x++) {
       const p = (x / 72 + ecgPhase) % 1;
       let y = 0;
-      if (p > 0.1 && p < 0.18) y = -2.5 * Math.sin(((p - 0.1) / 0.08) * Math.PI); // P wave
-      else if (p > 0.24 && p < 0.27) y = 2.5; // Q
-      else if (p >= 0.27 && p < 0.31) y = -14 * Math.sin(((p - 0.27) / 0.04) * Math.PI); // R spike
-      else if (p >= 0.31 && p < 0.35) y = 4; // S
-      else if (p > 0.45 && p < 0.62) y = -3.8 * Math.sin(((p - 0.45) / 0.17) * Math.PI); // T wave
+      if (p > 0.1 && p < 0.18) y = -2.5 * Math.sin(((p - 0.1) / 0.08) * Math.PI);
+      else if (p > 0.24 && p < 0.27) y = 2.5;
+      else if (p >= 0.27 && p < 0.31) y = -14 * Math.sin(((p - 0.27) / 0.04) * Math.PI);
+      else if (p >= 0.31 && p < 0.35) y = 4;
+      else if (p > 0.45 && p < 0.62) y = -3.8 * Math.sin(((p - 0.45) / 0.17) * Math.PI);
       const py = 18 + y;
       if (x === 0) ctx.moveTo(x, py);
       else ctx.lineTo(x, py);
     }
     ctx.stroke();
 
-    // SpO2 Plethysmograph (cyan)
     ctx.strokeStyle = '#57d4ff';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
@@ -454,7 +537,6 @@
     ctx.stroke();
   }
 
-  // --- Debrief & Operative Note Modal ---
   async function openDebrief() {
     const record = sim.finishCase();
     lastDebriefRecord = record;
@@ -462,7 +544,7 @@
     const assessment = evaluateOSATS(record);
     const note = buildOperativeNote(record, surgeon);
 
-    $('debriefTitle').textContent = `${record.caseLabel} (${record.patient.ageSex})`;
+    $('debriefTitle').textContent = `${note.procedure.title}: ${record.caseLabel} (${record.patient.ageSex})`;
     $('debriefMeta').textContent = `Surgeon: ${surgeon.name} (${surgeon.role}) · Operative Time: ${record.durationS.toFixed(1)} s · EBL: ${record.metrics.eblMl.toFixed(0)} mL · Timeline: ${assessment.verified ? 'Verified ✓' : 'Check warnings'}`;
     $('debriefScore').textContent = assessment.compositeScore !== null ? `${assessment.compositeScore}/100` : 'INCOMPLETE';
 
@@ -498,9 +580,23 @@
   }
 
   function formatOperativeNoteText(note) {
-    const lines = [
+    const isApp = note.procedure.type === 'appendectomy';
+    const f = note.operativeFindings;
+    const findingsLines = isApp
+      ? [
+          `  Appendiceal Artery:      ${f.arteryControlled ? 'Secured' : 'Uncontrolled'} · Mesoappendix ${f.mesoappendixDivided ? 'Divided' : 'Intact'}`,
+          `  Cecal Base Ligatures:    ${f.baseLigaturesApplied}/3 · Appendix ${f.appendixDivided ? 'Divided' : 'Intact'}`,
+          `  Specimen Retrieval:      ${f.specimenBagged ? 'Retrieved via Endobag' : 'Pending'}`,
+          `  Residual RLQ Fluid:      ${f.residualPurulentMl} mL`,
+        ]
+      : [
+          `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+          `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+          `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+        ];
+    return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.0 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.1 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -509,25 +605,21 @@
       `Procedure:        ${note.procedure.title} — ${note.procedure.caseLabel}`,
       `Simulation Mode:  ${note.procedure.engineSource} · Duration: ${note.procedure.durationS} s`,
       ``,
-      `SAFETY & CRITICAL VIEW OF SAFETY`,
+      `SAFETY CHECKLIST`,
       `  WHO Time-Out:            ${note.safetyChecklist.whoTimeOutCompleted ? 'COMPLETED' : 'INCOMPLETE'}`,
-      `  Strasberg CVS Confirmed: ${note.safetyChecklist.criticalViewOfSafety.confirmed ? 'YES (3/3 criteria)' : 'NO'}`,
-      `  Verified Before Clips:   ${note.safetyChecklist.criticalViewOfSafety.verifiedBeforeClipping ? 'YES' : 'NO'}`,
+      `  Safety View Confirmed:   ${note.safetyChecklist.criticalViewOfSafety.confirmed ? 'YES' : 'NO'} (${note.safetyChecklist.criticalViewOfSafety.label})`,
       ``,
       `OPERATIVE FINDINGS & HEMOSTASIS`,
-      `  Cystic Artery:           ${note.operativeFindings.arteryClipsApplied}/3 clips · ${note.operativeFindings.arteryDivided ? 'Divided' : 'Intact'}`,
-      `  Cystic Duct:             ${note.operativeFindings.ductClipsApplied}/3 clips · ${note.operativeFindings.ductDivided ? 'Divided' : 'Intact'}`,
-      `  Liver Bed Separation:    ${note.operativeFindings.gallbladderBedCleared}`,
-      `  Estimated Blood Loss:    ${note.operativeFindings.estimatedBloodLossMl} mL`,
-      `  Complications:           ${note.operativeFindings.complications.join('; ')}`,
+      ...findingsLines,
+      `  Estimated Blood Loss:    ${f.estimatedBloodLossMl} mL`,
+      `  Complications:           ${f.complications.join('; ')}`,
       ``,
       `OSATS / GOALS ASSESSMENT`,
       `  Composite Score:         ${note.assessment.compositeScore ?? 'Incomplete'} / 100 (${note.assessment.tier})`,
       ...note.assessment.domains.map((d) => `  - ${d.name.padEnd(36)} ${d.score.toFixed(1)}/5.0  (${d.detail})`),
       ``,
       `DISCLAIMER: ${note.disclaimer}`,
-    ];
-    return lines.join('\n');
+    ].join('\n');
   }
 
   function printOperativeNote(note, caseId) {
@@ -546,7 +638,6 @@
     w.document.close();
   }
 
-  // --- Surgeon Portfolio & Faculty Modal ---
   function renderPortfolioTable() {
     const completed = savedCases.filter((c) => c.completed && Number.isFinite(c.compositeScore));
     const avgScore = completed.length
@@ -562,7 +653,7 @@
     $('portfolioStats').innerHTML = `
       <div class="vital-cell"><span class="vital-label">Total Logged Cases</span><span class="vital-val" style="color:#e9f4fc">${savedCases.length}</span></div>
       <div class="vital-cell"><span class="vital-label">Mean OSATS Score</span><span class="vital-val v-hr">${avgScore}</span></div>
-      <div class="vital-cell"><span class="vital-label">CVS Compliance</span><span class="vital-val v-spo2">${cvsRate}</span></div>
+      <div class="vital-cell"><span class="vital-label">Safety View Rate</span><span class="vital-val v-spo2">${cvsRate}</span></div>
       <div class="vital-cell"><span class="vital-label">Mean EBL</span><span class="vital-val v-bp">${avgEbl}</span></div>
     `;
 
@@ -645,22 +736,27 @@
     renderPortfolioTable();
   }
 
-  // --- Start / Reset Case ---
-  function startNewCase(caseId) {
-    sim = new CholecystectomyCase(caseId || $('caseSelect').value);
+  function startNewCase(caseId, procedureId) {
+    if (procedureId && PROCEDURES[procedureId]) {
+      activeProcedure = procedureId;
+      $('procedureSelect').value = activeProcedure;
+    }
+    const meta = procMeta();
+    const targetCase = caseId && meta.cases[caseId] ? caseId : meta.defaultCase;
+    sim = meta.create(targetCase);
     lastDebriefRecord = null;
     lastSavedCaseId = null;
     audio.setCautery(false);
     audio.setSuction(false);
     $('alarmBanner').hidden = true;
     $('pauseBtn').textContent = 'Pause';
+    renderCaseSelector();
     renderBriefing();
     renderToolTray();
     switchSidebarTab('briefing');
     updateHud();
   }
 
-  // --- Pointer & Keyboard Bindings ---
   function bindInputs() {
     const canvas = $('scopeCanvas');
 
@@ -697,7 +793,7 @@
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       keysDown.add(e.code);
       if (e.key >= '1' && e.key <= '6') {
-        const tool = TOOLS[Number(e.key) - 1];
+        const tool = procMeta().tools[Number(e.key) - 1];
         if (tool) {
           sim.selectTool(tool.id);
           renderToolTray();
@@ -741,6 +837,7 @@
     });
 
     $('surgeonSelect').addEventListener('change', (e) => { activeSurgeonId = e.target.value; });
+    $('procedureSelect').addEventListener('change', (e) => startNewCase(null, e.target.value));
     $('caseSelect').addEventListener('change', (e) => startNewCase(e.target.value));
     $('resetCaseBtn').addEventListener('click', () => startNewCase($('caseSelect').value));
 
@@ -753,7 +850,7 @@
 
     $('checkAllWho').addEventListener('click', () => {
       sim.markCTReviewed();
-      for (const item of WHO_CHECKLIST_ITEMS) sim.toggleWhoCheck(item.id, true);
+      for (const item of procMeta().whoItems) sim.toggleWhoCheck(item.id, true);
       renderBriefing();
     });
 
@@ -773,6 +870,12 @@
       sim.toggleLeftGrasp();
       updateHud();
     });
+    $('bagSpecimenBtn').addEventListener('click', () => {
+      if (typeof sim.extractSpecimen === 'function' && sim.extractSpecimen()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -790,7 +893,7 @@
       if (sim.confirmCVS()) {
         audio.playAlarm('ok');
         sim.selectTool('clipper');
-        sim.setJawAngle(-20);
+        sim.setJawAngle(activeProcedure === 'appendectomy' ? 15 : -20);
         renderToolTray();
         updateHud();
       }
@@ -826,7 +929,7 @@
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `omega-cholecystectomy-${lastDebriefRecord.caseId}-${Date.now()}.json`;
+      a.download = `omega-${activeProcedure}-${lastDebriefRecord.caseId}-${Date.now()}.json`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
@@ -849,7 +952,7 @@
         window.location.href = '/api/export/csv';
         return;
       }
-      const header = 'date,surgeon,role,case,score,tier,cvs,ebl_ml,duration_s,faculty_verdict';
+      const header = 'date,surgeon,role,case,score,tier,safety_view,ebl_ml,duration_s,faculty_verdict';
       const rows = savedCases.map((c) =>
         [c.createdAt, c.surgeonName, c.surgeonRole, c.caseLabel, c.compositeScore ?? '', c.tier, c.cvsConfirmed, c.eblMl, c.durationS, c.facultyVerdict || '']
           .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
@@ -881,7 +984,6 @@
     $('toggleAudio').classList.toggle('active-pill', !audio.muted);
   }
 
-  // --- Main 50 Hz Simulation + 60 fps Render Loop ---
   let lastFrameMs = performance.now();
   let accumulator = 0;
   let hudTick = 0;
@@ -891,7 +993,6 @@
     lastFrameMs = nowMs;
 
     if (!sim.paused && !sim.completed && sim.phase !== 'briefing') {
-      // Smooth left-hand WASD movement
       const speed = 18 * dt;
       let dx = 0;
       let dy = 0;
@@ -907,7 +1008,6 @@
         accumulator -= 0.02;
       }
 
-      // Procedural OR audio feedback
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
       audio.setCautery(sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
@@ -922,7 +1022,6 @@
     requestAnimationFrame(animate);
   }
 
-  // Expose controlled handle for automated verification & desktop testing
   window.__omegaTheatre = {
     getSim: () => sim,
     startNewCase,
@@ -930,11 +1029,9 @@
     updateHud,
   };
 
-  // --- Boot ---
-  renderCaseSelector();
   bindInputs();
   scene = new LaparoscopicScene($('scopeCanvas'));
-  startNewCase('standard_cholelithiasis');
+  startNewCase('standard_cholelithiasis', 'cholecystectomy');
   initBackend();
   requestAnimationFrame(animate);
 })();

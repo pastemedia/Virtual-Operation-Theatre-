@@ -139,6 +139,80 @@ def main() -> int:
                 page.wait_for_function("() => document.getElementById('portfolioRows').textContent.includes('Approved')")
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "04_faculty_portfolio.png"))
+                page.click("#closePortfolioBtn")
+
+                # 7. Switch Procedure -> Laparoscopic Appendectomy (Perforated case w/ RLQ CT + purulent lavage)
+                page.select_option("#procedureSelect", "appendectomy")
+                page.select_option("#caseSelect", "perforated_appendicitis")
+                page.locator("#ctSlice").fill("12")
+                page.locator("#ctSlice").dispatch_event("input")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "05_appendectomy_rlq_ct.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.click("#autoRetractBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.dissectionSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 45 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      sim.moveRight(sim.anatomy.arteryTarget.pos[0], sim.anatomy.arteryTarget.pos[1]);
+                      sim.setJawAngle(sim.anatomy.arteryTarget.targetAngle);
+                      sim.performDiscreteAction();
+                      sim.step();
+                      sim.selectTool('shears');
+                      sim.moveRight(sim.anatomy.arteryTarget.pos[0], sim.anatomy.arteryTarget.pos[1]);
+                      sim.performDiscreteAction();
+                      sim.step();
+                      if (sim.bleed && !sim.bleed.controlled) {
+                        sim.selectTool('pad');
+                        sim.moveRight(sim.bleed.pos[0], sim.bleed.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 35 && !sim.bleed.controlled; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      for (const lig of sim.anatomy.baseLigatures) {
+                        sim.moveRight(lig.pos[0], lig.pos[1]);
+                        sim.setJawAngle(lig.targetAngle);
+                        sim.performDiscreteAction();
+                        sim.step();
+                      }
+                      sim.selectTool('shears');
+                      sim.moveRight(sim.anatomy.divisionSite.pos[0], sim.anatomy.divisionSite.pos[1]);
+                      sim.performDiscreteAction();
+                      sim.selectTool('suction');
+                      sim.rightActive = true;
+                      for (let i = 0; i < 70; i++) sim.step();
+                      sim.rightActive = false;
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "06_appendectomy_stump_lavage.png"))
+                page.click("#bagSpecimenBtn")
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                app_score = page.locator("#debriefScore").text_content()
+                app_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in app_score, f"Unexpected Appendectomy OSATS score: {app_score}"
 
                 browser.close()
         finally:
@@ -146,7 +220,10 @@ def main() -> int:
             server.server_close()
 
         assert not errors, f"Browser console/page errors: {errors}"
-        print(f"PASS Omega Virtual OT 6.0 Playwright E2E -> OSATS {score_text} ({tier_text}), SQLite + Faculty verified")
+        print(
+            f"PASS Omega Virtual OT 6.1 Playwright E2E -> Chole {score_text} ({tier_text}) + "
+            f"Appendectomy {app_score} ({app_tier}), SQLite + Faculty verified"
+        )
     return 0
 
 
