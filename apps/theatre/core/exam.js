@@ -77,6 +77,18 @@
       passingScore: 85,
       author: 'Neurotrauma & Neurosurgery Faculty',
     },
+    {
+      id: 'osce_obgyn_csection',
+      title: 'OSCE Station 7 — Stat Cesarean Section & Placenta Previa PPH',
+      procedureType: 'cesarean',
+      caseId: 'placenta_previa_pph',
+      timeLimitS: 220,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'OB/GYN & Maternal-Fetal Medicine',
+    },
   ];
 
   const DEFAULT_OSCE_CIRCUITS = [
@@ -222,6 +234,7 @@
       'cricothyroidotomy',
       'colectomy',
       'craniotomy',
+      'cesarean',
     ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {

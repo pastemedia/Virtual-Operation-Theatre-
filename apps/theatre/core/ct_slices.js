@@ -1257,6 +1257,170 @@
     ctx.restore();
   }
 
+  function drawCesareanUltrasoundSlice(canvas, sliceIndex, options = {}) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const t = z / 23; // sweep from maternal fundus (0) to lower uterine segment / bladder (1)
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'fetal_distress_stat';
+    const showLabels = options.showLabels !== false;
+    const isPrevia = caseId === 'placenta_previa_pph';
+    const isRepeat = caseId === 'repeat_csection_adhesions';
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#03060a';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const apexY = 26;
+
+    ctx.save();
+    // Curvilinear 3.5 MHz OB Transabdominal Ultrasound Sector Fan
+    ctx.beginPath();
+    ctx.moveTo(cx - 46, apexY);
+    ctx.arc(cx, apexY - 22, h * 0.96, 0.32 * Math.PI, 0.68 * Math.PI);
+    ctx.lineTo(cx + 46, apexY);
+    ctx.closePath();
+    ctx.save();
+    ctx.clip();
+
+    // Maternal abdominal wall & myometrial echogenic background
+    const grad = ctx.createRadialGradient(cx, apexY, 18, cx, apexY + 80, h * 0.95);
+    grad.addColorStop(0, shade(82));
+    grad.addColorStop(0.22, shade(62));
+    grad.addColorStop(0.75, shade(40));
+    grad.addColorStop(1, shade(24));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle ultrasound speckle grain arcs
+    ctx.strokeStyle = 'rgba(200,220,235,0.06)';
+    ctx.lineWidth = 1;
+    for (let r = 36; r < h; r += 16) {
+      ctx.beginPath();
+      ctx.arc(cx, apexY - 12, r, 0.25 * Math.PI, 0.75 * Math.PI);
+      ctx.stroke();
+    }
+
+    // Anechoic (dark black) Amniotic Fluid Cavity inside Gravid Uterus
+    const cavCy = h * 0.53;
+    const cavRx = w * (0.29 - Math.abs(t - 0.5) * 0.05);
+    const cavRy = h * 0.27;
+    ctx.fillStyle = '#090e14';
+    ctx.beginPath();
+    ctx.ellipse(cx, cavCy, cavRx, cavRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(118);
+    ctx.lineWidth = 4.0;
+    ctx.stroke();
+
+    // Placenta (hyperechoic homogeneous crescent: covers lower os in previa, posterior-fundal otherwise)
+    ctx.fillStyle = shade(146);
+    if (isPrevia) {
+      // Complete anterior/lower-segment placenta previa covering internal cervical os!
+      ctx.beginPath();
+      ctx.ellipse(cx, cavCy + cavRy - 10, cavRx * 0.82, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Posterior-superior fundal placenta
+      ctx.beginPath();
+      ctx.ellipse(cx + 12, cavCy - cavRy + 14, cavRx * 0.68, 13, 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fetal Cephalic Vertex (echogenic cranium ring + midline falx on lower slices; trunk/spine on upper slices)
+    const headX = cx - 8 + (t - 0.5) * 16;
+    const headY = cavCy + 4;
+    if (z >= 7 && z <= 19) {
+      ctx.fillStyle = shade(52);
+      ctx.beginPath();
+      ctx.ellipse(headX, headY, 27, 23, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(232); // Bright calvarial bone echo
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      // Midline cerebral echo
+      ctx.strokeStyle = shade(160);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(headX - 18, headY - 4);
+      ctx.lineTo(headX + 18, headY + 4);
+      ctx.stroke();
+    } else {
+      // Fetal thorax / spine echogenic arcs
+      ctx.fillStyle = shade(88);
+      ctx.beginPath();
+      ctx.ellipse(headX + 14, headY - 6, 22, 16, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = shade(210);
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.arc(headX + 14 + i * 6, headY - 12, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Urinary Bladder Dome anteriorly/inferiorly (higher & adherent in repeat C-section!)
+    const bladX = cx - w * 0.16;
+    const bladY = isRepeat ? cavCy + cavRy - 2 : cavCy + cavRy + 12;
+    ctx.fillStyle = '#060a10';
+    ctx.beginPath();
+    ctx.ellipse(bladX, bladY, 24, isRepeat ? 13 : 11, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(isRepeat ? 195 : 138);
+    ctx.lineWidth = isRepeat ? 2.6 : 1.6;
+    ctx.stroke();
+
+    ctx.restore(); // end sector clip
+
+    // Sector outline
+    ctx.strokeStyle = 'rgba(115,228,208,0.28)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(headX - 8, headY - 12, 8, 42, 'Fetal Vertex (BPD)', '#8fe6d6', false);
+      annotate(
+        cx + 12,
+        isPrevia ? cavCy + cavRy - 10 : cavCy - cavRy + 14,
+        w - 8,
+        44,
+        isPrevia ? 'Complete Placenta Previa' : 'Fundal Placenta',
+        isPrevia ? '#ff7b89' : '#ffd17a',
+        true
+      );
+      annotate(bladX, bladY, 8, h - 24, isRepeat ? 'Adherent Bladder Dome' : 'Bladder Reflection', '#66b5ff', false);
+      annotate(cx + 28, cavCy + 26, w - 8, h - 24, 'Lower Uterine Segment', '#c9dfee', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`OB ULTRASOUND 3.5 MHz · PLANE ${String(z + 1).padStart(2, '0')}/24 · OB/GYN`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -1283,6 +1447,9 @@
     if (options.procedureType === 'craniotomy') {
       return drawCraniotomyCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'cesarean') {
+      return drawCesareanUltrasoundSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -1297,6 +1464,7 @@
     drawCricothyroidotomyCTSlice,
     drawColectomyCTSlice,
     drawCraniotomyCTSlice,
+    drawCesareanUltrasoundSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

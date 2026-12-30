@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -308,6 +308,8 @@
         this._renderColectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'craniotomy') {
         this._renderCraniotomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'cesarean') {
+        this._renderCesareanField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -316,7 +318,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -351,7 +353,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy'].includes(sim.procedureType)) {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -359,6 +361,159 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderCesareanField(sim, pulsePhase) {
+      const T = this.T;
+      const hystFrac = sim.anatomy.hysterotomySites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.hysterotomySites.length);
+      const flapFrac = sim.anatomy.bladderFlapSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.bladderFlapSites.length);
+      const uterusScale = sim.uterineToneFirm ? 0.76 : sim.neonateDelivered ? 0.88 : 1.0;
+
+      // 1. Sterile OB/GYN Pfannenstiel Surgical Drape & Retracted Abdominal Wall Ring
+      const drape = new T.Mesh(
+        new T.PlaneGeometry(76, 56),
+        new T.MeshStandardMaterial({ color: 0x0e3346, roughness: 0.78 })
+      );
+      drape.position.set(0, 0, -4.6);
+      this.dynamicGroup.add(drape);
+
+      const pfannenstiel = new T.Mesh(
+        new T.TorusGeometry(20.5, 3.2, 16, 42),
+        new T.MeshStandardMaterial({ color: 0xc88d7c, roughness: 0.5, bumpMap: this.tissueBump, bumpScale: 0.18 })
+      );
+      pfannenstiel.scale.set(1.18, 0.88, 1);
+      pfannenstiel.position.set(0, 0, -1.6);
+      this.dynamicGroup.add(pfannenstiel);
+
+      // 2. Gravid / Postpartum Uterus (smooth myometrial dome; contracts firmer & smaller after delivery + Oxytocin!)
+      const utGeo = new T.SphereGeometry(14.8 * uterusScale, 32, 24);
+      utGeo.scale(1.15, 0.96, 0.42);
+      const utColor = sim.uterineToneFirm ? 0xb84c5c : sim.bleed && !sim.bleed.controlled ? 0x8e2438 : 0xc65a6b;
+      const uterus = new T.Mesh(
+        utGeo,
+        new T.MeshStandardMaterial({ color: utColor, roughness: 0.3, metalness: 0.05, bumpMap: this.tissueBump, bumpScale: 0.16 })
+      );
+      uterus.position.set(0, 3.5, -2.2);
+      this.dynamicGroup.add(uterus);
+
+      // 3. Bilateral Uterine Artery Pedicles (pulsatile crimson lateral vascular bundles)
+      for (const center of [sim.anatomy.leftUterineCenter, sim.anatomy.rightUterineCenter]) {
+        const sx = Math.sign(center[0]);
+        this.dynamicGroup.add(
+          this._makeTube(
+            [
+              [center[0] + sx * 1.2, -13.5, -1.8],
+              [center[0], center[1], -1.0],
+              [center[0] - sx * 1.5, 11.5, -1.6],
+            ],
+            1.15 + 0.14 * pulsePhase,
+            sim.uterineArteryInjury ? 0xff1e38 : 0xd22238,
+            { roughness: 0.22 }
+          )
+        );
+        if (this.showGuides || sim.uterineArteryInjury) {
+          this.guidesGroup.add(
+            this._makeRing(center[0], center[1], 1.8, sim.config.arteryDangerRadius - 0.5, sim.config.arteryDangerRadius, 0xff3b52, sim.uterineArteryInjury ? 0.92 : 0.42)
+          );
+        }
+      }
+
+      // 4. Urinary Bladder Dome inferiorly (shifts slightly inferiorly as bladder flap is reflected!)
+      const blad = sim.anatomy.bladderCenter;
+      const bladGeo = new T.SphereGeometry(5.6, 22, 16);
+      bladGeo.scale(1.45, 0.72, 0.45);
+      const bladder = new T.Mesh(
+        bladGeo,
+        new T.MeshStandardMaterial({ color: sim.bladderInjury ? 0xd93848 : 0xd99e7e, roughness: 0.36 })
+      );
+      bladder.position.set(blad[0], blad[1] - flapFrac * 1.4, -1.2);
+      this.dynamicGroup.add(bladder);
+      if (this.showGuides || sim.bladderInjury) {
+        this.guidesGroup.add(
+          this._makeRing(blad[0], blad[1], 1.8, sim.config.bladderDangerRadius - 0.5, sim.config.bladderDangerRadius, sim.bladderInjury ? 0xff2842 : 0x5ca8ff, sim.bladderInjury ? 0.92 : 0.45)
+        );
+      }
+
+      // 5. Vesicouterine Peritoneal Bladder Flap Pads (Phase 2 — clear as Metzenbaum sweeps bladder down!)
+      for (const site of sim.anatomy.bladderFlapSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const padGeo = new T.IcosahedronGeometry(3.4 * (0.45 + 0.55 * remain), 2);
+        padGeo.scale(1.3, 0.65, 0.32);
+        const pad = new T.Mesh(
+          padGeo,
+          new T.MeshStandardMaterial({ color: 0xe6c8b8, roughness: 0.45, transparent: true, opacity: 0.55 + 0.36 * remain })
+        );
+        pad.position.set(site.pos[0], site.pos[1], -0.4);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'abdominal_bladder_flap') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.8, 2.35, 0x62f2d8, 0.92));
+        }
+      }
+
+      // 6. Kerr Low-Transverse Hysterotomy Smile Opening (expands dynamically as opened, closes cleanly with 0-Vicryl!)
+      const closedFrac = sim.metrics.closurePlaced / Math.max(1, sim.metrics.closureTotal);
+      if (hystFrac > 0.1) {
+        const openingWidth = Math.max(0.35, (1 - closedFrac * 0.82) * 1.45 * hystFrac);
+        this.dynamicGroup.add(
+          this._makeTube(
+            [
+              [-6.8, -0.5, -0.55],
+              [-2.2, -1.7, -0.45],
+              [2.2, -1.7, -0.45],
+              [6.8, -0.5, -0.55],
+            ],
+            openingWidth,
+            closedFrac >= 1 ? 0x9c3244 : 0x3b0812,
+            { roughness: 0.4 }
+          )
+        );
+      }
+      for (const site of sim.anatomy.hysterotomySites) {
+        if (site.cleared) continue;
+        if (this.showGuides && sim.phase === 'kerr_hysterotomy') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.7, 2.25, 0xffbe55, 0.95));
+        }
+      }
+
+      // 7. Placental Cotyledons / Cavity Sweep Lobes (visible during delivery_cord after neonate delivered)
+      if (sim.neonateDelivered) {
+        for (const site of sim.anatomy.placentaSites) {
+          if (site.cleared) continue;
+          const remain = 1 - site.progress;
+          const pGeo = new T.SphereGeometry(3.5 * (0.4 + 0.6 * remain), 18, 14);
+          pGeo.scale(1.15, 0.85, 0.42);
+          const pMesh = new T.Mesh(
+            pGeo,
+            new T.MeshStandardMaterial({ color: 0x7a1a28, roughness: 0.25, transparent: true, opacity: 0.65 + 0.32 * remain })
+          );
+          pMesh.position.set(site.pos[0], site.pos[1], -0.4);
+          this.dynamicGroup.add(pMesh);
+          if (this.showGuides && sim.phase === 'delivery_cord') {
+            this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.8, 2.35, 0x58c7ff, 0.92));
+          }
+        }
+      }
+
+      // 8. 0-Vicryl Running-Locking Hysterotomy Closure Sutures (Phase 5)
+      for (const site of sim.anatomy.closureSites) {
+        if (site.placed) {
+          const stitch = new T.Mesh(
+            new T.TorusGeometry(1.05, 0.22, 10, 20),
+            new T.MeshStandardMaterial({ color: 0x8a7bff, roughness: 0.28, metalness: 0.14 })
+          );
+          stitch.position.set(site.pos[0], site.pos[1], 0.1);
+          this.dynamicGroup.add(stitch);
+        } else if (this.showGuides && sim.phase === 'hysterotomy_closure') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.3, 1.5, 2.05, 0x62f2d8, 0.95));
+        }
+      }
+
+      // 9. Doyen Bladder Blade Retraction Goal
+      if (this.showGuides && (sim.phase === 'abdominal_bladder_flap' || !sim.tractionOptimal)) {
+        const rg = sim.retractGoal;
+        this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.5, 3.0, 3.6, sim.tractionOptimal ? 0x5ef2d6 : 0x58c7ff, 0.85));
+      }
     }
 
     _renderCraniotomyField(sim, pulsePhase) {

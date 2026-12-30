@@ -465,11 +465,11 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/9 Specialties Autonomous before completing Sleeve, Airway, Colon & Neuro
+                # Open Surgeon Log & Curriculum and verify 5/10 Specialties Autonomous before completing Sleeve, Airway, Colon, Neuro & OB/GYN
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
-                assert "56% Autonomous (5/9 Specialties)" in curr_badge_5, f"Unexpected 5/9 curriculum badge: {curr_badge_5}"
+                assert "50% Autonomous (5/10 Specialties)" in curr_badge_5, f"Unexpected 5/10 curriculum badge: {curr_badge_5}"
                 page.wait_for_timeout(120)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
@@ -795,14 +795,89 @@ def main() -> int:
                 assert "/100" in neuro_score, f"Unexpected Craniotomy OSATS score: {neuro_score}"
                 page.click("#closeDebriefBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (9/9 Specialties) in crisp 3x3 grid!
+                # 15. Procedure #10 -> OB/GYN & Maternal-Fetal Emergency: Emergency Cesarean Section & PPH Control
+                page.select_option("#procedureSelect", "cesarean")
+                page.select_option("#caseSelect", "fetal_distress_stat")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "26_cesarean_ob_ultrasound.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.bladderFlapSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.hysterotomySites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.click("#deliverNeonateBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('suction');
+                      for (const site of sim.anatomy.placentaSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      for (const site of sim.anatomy.closureSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmToneBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "27_cesarean_kerr_closure_tone.png"))
+
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                ob_score = page.locator("#debriefScore").text_content()
+                ob_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in ob_score, f"Unexpected Cesarean OSATS score: {ob_score}"
+
+                # Open Operative Replay directly from Debrief to verify Attending Benchmark Overlay & Path Economy %
+                page.click("#openReplayBtn")
+                page.wait_for_selector("#replayDialog[open]")
+                replay_stats_text = page.locator("#replayStats").text_content() or ""
+                assert "Path Economy" in replay_stats_text, f"Missing Path Economy KPI in Replay: {replay_stats_text}"
+                assert page.locator("#replayBenchmarkToggle").is_checked(), "Attending Benchmark overlay should default ON"
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "28_replay_attending_benchmark.png"))
+                page.click("#closeReplayBtn")
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (10/10 Specialties) in crisp 5x2 grid!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (9/9 Specialties)" in curr_badge, f"Unexpected 9/9 curriculum badge: {curr_badge}"
+                assert "100% Autonomous (10/10 Specialties)" in curr_badge, f"Unexpected 10/10 curriculum badge: {curr_badge}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "25_curriculum_9_specialties.png"))
+                    page.screenshot(path=str(screenshot_dir / "29_curriculum_10_specialties.png"))
                 page.click("#closePortfolioBtn")
 
                 browser.close()
@@ -812,10 +887,10 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.8 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 6.9 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
-            f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} ({neuro_tier}) + "
-            f"Ref Modal + Board Circuit + JSON Import + Curriculum ({curr_badge}), SQLite verified"
+            f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} + "
+            f"OB/GYN {ob_score} ({ob_tier}) + Attending Benchmark Replay + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

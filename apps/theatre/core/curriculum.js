@@ -14,6 +14,7 @@
     { id: 'cricothyroidotomy', short: 'Airway', label: 'Cricothyroidotomy', casePrefixes: ['facial_trauma_cico', 'anaphylactic_laryngeal_edema', 'obese_short_neck_cico'] },
     { id: 'colectomy', short: 'Colon', label: 'Right Hemicolectomy', casePrefixes: ['cecal_adenocarcinoma', 'ascending_colon_mass', 'hepatic_flexure_tumor'] },
     { id: 'craniotomy', short: 'Neuro', label: 'Burr Hole Craniotomy', casePrefixes: ['temporal_edh_lucid', 'high_icp_herniation', 'sinus_adjacent_edh'] },
+    { id: 'cesarean', short: 'OB/GYN', label: 'Emergency C-Section', casePrefixes: ['fetal_distress_stat', 'placenta_previa_pph', 'repeat_csection_adhesions'] },
   ];
 
   function inferSpecialty(caseRow) {
@@ -30,6 +31,7 @@
     if (lbl.includes('cico') || lbl.includes('cricothyroid') || lbl.includes('airway') || lbl.includes('laryngeal')) return 'cricothyroidotomy';
     if (lbl.includes('cecal') || lbl.includes('colon') || lbl.includes('colectomy') || lbl.includes('hepatic flexure')) return 'colectomy';
     if (lbl.includes('edh') || lbl.includes('epidural') || lbl.includes('craniotomy') || lbl.includes('burr hole') || lbl.includes('herniation')) return 'craniotomy';
+    if (lbl.includes('cesarean') || lbl.includes('c-section') || lbl.includes('placenta') || lbl.includes('fetal') || lbl.includes('pph')) return 'cesarean';
     return 'cholecystectomy';
   }
 

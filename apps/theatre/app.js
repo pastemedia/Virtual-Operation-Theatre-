@@ -1,11 +1,11 @@
-// Omega Virtual OT 6.8 — Multi-Specialty Operating Theatre Controller
-// Supports 9 Specialties (27 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
+// Omega Virtual OT 6.9 — Multi-Specialty Operating Theatre Controller
+// Supports 10 Specialties (30 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
 // Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy,
 // Emergency Surgical Cricothyroidotomy (CICO), Laparoscopic Right Hemicolectomy (CME + ICG NIR),
-// and Emergency Burr Hole Craniotomy (Acute EDH Evacuation) with 3D WebGL viewport, camera presets,
-// axial CT/CTA/Head CT, WHO Time-Out, OSATS/GOALS debriefs, Timed OSCE Exam & Multi-Station Board Circuits,
-// SQLite Custom Scenario management, Clinical Reference Modal, Interactive Kinematic Replay + JSON Import,
-// 9-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
+// Emergency Burr Hole Craniotomy (Acute EDH), and Emergency Cesarean Section & PPH Control
+// with 3D WebGL viewport, camera presets, axial CT/CTA/Head CT/OB Ultrasound, WHO Time-Out,
+// OSATS/GOALS debriefs, Timed OSCE Exam & Multi-Station Board Circuits, SQLite Custom Scenarios,
+// Clinical Reference Modal, Attending Benchmark Kinematic Replay, 10-Specialty Curriculum, and SQLite.
 (function () {
   'use strict';
 
@@ -18,6 +18,7 @@
   const { CRIC_CASES, CRIC_WHO_ITEMS, CRIC_TOOLS, CricothyroidotomyCase } = window.OmegaCricothyroidotomy;
   const { COLECTOMY_CASES, COLECTOMY_WHO_ITEMS, COLECTOMY_TOOLS, ColectomyCase } = window.OmegaColectomy;
   const { CRANIOTOMY_CASES, CRANIOTOMY_WHO_ITEMS, CRANIOTOMY_TOOLS, CraniotomyCase } = window.OmegaCraniotomy;
+  const { CESAREAN_CASES, CESAREAN_WHO_ITEMS, CESAREAN_TOOLS, CesareanCase } = window.OmegaCesarean;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
@@ -202,6 +203,25 @@
         { id: 'tackup_closure', label: '6. Tack-Up & ICP' },
       ],
       create: (caseId) => new CraniotomyCase(caseId),
+    },
+    cesarean: {
+      title: 'Emergency Cesarean Section & PPH Control',
+      cases: CESAREAN_CASES,
+      whoItems: CESAREAN_WHO_ITEMS,
+      tools: CESAREAN_TOOLS,
+      ctHeading: 'Pre-Op Obstetric Transabdominal Ultrasound (OB/GYN)',
+      safetyHeading: 'Safe Kerr Hysterotomy & Urinary Bladder View',
+      retractLabel: 'Lock Doyen Bladder Blade',
+      defaultCase: 'fetal_distress_stat',
+      phases: [
+        { id: 'briefing', label: '1. OB Time-Out' },
+        { id: 'abdominal_bladder_flap', label: '2. Bladder Flap' },
+        { id: 'kerr_hysterotomy', label: '3. Kerr Smile' },
+        { id: 'delivery_cord', label: '4. Delivery & Plac.' },
+        { id: 'hysterotomy_closure', label: '5. 0-Vicryl Close' },
+        { id: 'pph_uterotonic', label: '6. Oxytocin & Tone' },
+      ],
+      create: (caseId) => new CesareanCase(caseId),
     },
   };
 
@@ -411,7 +431,7 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed || record.metrics.bougieConfirmed || record.metrics.trachealConfirmed || record.metrics.retroperitonealConfirmed || record.metrics.cranialSafetyConfirmed),
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed || record.metrics.bougieConfirmed || record.metrics.trachealConfirmed || record.metrics.retroperitonealConfirmed || record.metrics.cranialSafetyConfirmed || record.metrics.hysterotomySafeConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
@@ -545,6 +565,30 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'cesarean') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['OB/GYN Emergency WHO Time-Out', 'Review 3.5 MHz Obstetric Ultrasound (fetal vertex presentation, placental location, bladder reflection) and complete all 5 OB/GYN Time-Out checks.'];
+        case 'abdominal_bladder_flap':
+          return ['Vesicouterine Peritoneal Reflection & Bladder Flap', 'Lock the Doyen Bladder Blade (WASD+G or Lock Doyen button) and reflect all 3 cyan vesicouterine peritoneal zones with Metzenbaum [1] to protect the blue Urinary Bladder Dome inferiorly!'];
+        case 'kerr_hysterotomy':
+          return sim.metrics.hysterotomyCleared < 3
+            ? ['Kerr Low-Transverse Lower-Segment Hysterotomy', 'Select #10 Scalpel / Bandage Scissors [2] and open all 3 amber Kerr low-transverse hysterotomy segments. Stay strictly MEDIAL to both crimson Uterine Artery Pedicles!']
+            : ['Confirm Safe Hysterotomy & Bladder Flap View', '3/3 Kerr hysterotomy opened & bladder safely displaced! Click "Confirm Safe Hysterotomy View" before delivering the neonate.'];
+        case 'delivery_cord':
+          return !sim.neonateDelivered
+            ? ['Stat Neonatal Vertex Delivery & Cord Clamping', 'Safe hysterotomy confirmed! Click "Deliver Neonate & Clamp Cord" below the viewport for atraumatic vertex extraction & NICU APGAR handoff.']
+            : ['Placental Delivery & Uterine Cavity Sweep', 'Neonate delivered to NICU ✓! Select Poole Suction / Placenta [3] and sweep all 3 sky-blue placental zones cleanly out of the uterine cavity.'];
+        case 'hysterotomy_closure':
+          return ['0-Vicryl Running-Locking Kerr Hysterotomy Closure', 'Control any PPH atony immediately with Laparotomy Sponge [6], then select 0-Vicryl Needle Driver [4] and place all 4 cyan hysterotomy closure bites across the lower segment.'];
+        case 'pph_uterotonic':
+          return !sim.uterineToneFirm
+            ? ['IV Oxytocin + 1g TXA & Uterine Tone Check', '4/4 Kerr hysterotomy closed! Click "Administer Oxytocin + TXA & Check Tone" below the viewport to confirm firm uterine fundus tone & hemostasis.']
+            : ['Emergency Cesarean Section Complete', 'Neonate delivered, 4/4 0-Vicryl closure intact & firm uterotonic hemostasis verified! Click "End Operation & OSATS Debrief".'];
+        default:
+          return ['Emergency Cesarean Section Complete', 'Atraumatic delivery with secure Kerr low-transverse closure and firm uterine tone.'];
+      }
+    }
     if (activeProcedure === 'craniotomy') {
       switch (sim.phase) {
         case 'briefing':
@@ -762,6 +806,7 @@
     const isCric = activeProcedure === 'cricothyroidotomy';
     const isCol = activeProcedure === 'colectomy';
     const isCranio = activeProcedure === 'craniotomy';
+    const isCesarean = activeProcedure === 'cesarean';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     const examPrefix = activeCircuit
@@ -777,15 +822,17 @@
     $('valBp').textContent = `${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     $('valSpo2').textContent = sim.vitals.spo2.toFixed(0);
     $('valRr').textContent = Math.round(sim.vitals.rr);
-    $('valCo2').textContent = isCranio
-      ? `${Math.round(sim.vitals.etco2)} / ${Math.round(sim.icpMmHg)} ICP`
-      : isCric
-        ? `${Math.round(sim.vitals.etco2)} / ${sim.ventilationConfirmed ? 'BVM' : 'CICO'}`
-        : isVasc
-          ? `${sim.vitals.etco2} / OPEN`
-          : isThor
-            ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
-            : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
+    $('valCo2').textContent = isCesarean
+      ? `${Math.round(sim.vitals.etco2)} / FHR ${Math.round(sim.fhrBpm)}`
+      : isCranio
+        ? `${Math.round(sim.vitals.etco2)} / ${Math.round(sim.icpMmHg)} ICP`
+        : isCric
+          ? `${Math.round(sim.vitals.etco2)} / ${sim.ventilationConfirmed ? 'BVM' : 'CICO'}`
+          : isVasc
+            ? `${sim.vitals.etco2} / OPEN`
+            : isThor
+              ? `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg > 0 ? '+' : ''}${sim.vitals.insufflationMmHg} IPP`
+              : `${sim.vitals.etco2} / ${sim.vitals.insufflationMmHg}`;
     $('valEbl').textContent = sim.vitals.eblMl.toFixed(0);
 
     const mins = Math.floor(sim.elapsedSeconds / 60);
@@ -814,7 +861,9 @@
     }
     $('autoRetractBtn').disabled = Boolean(activeExam && !activeExam.autoRetractAllowed);
 
-    if (isCranio) {
+    if (isCesarean) {
+      $('hudTelemetry').textContent = `PFANNENSTIEL · ${sim.neonateDelivered ? `APGAR ${sim.apgar1Min}/${sim.apgar5Min}` : `FHR ${Math.round(sim.fhrBpm)} bpm`} · TONE ${sim.uterineToneLabel.toUpperCase()} · KERR ${sim.metrics.closurePlaced}/4`;
+    } else if (isCranio) {
       $('hudTelemetry').textContent = `PTERION · ICP ${sim.icpMmHg.toFixed(1)} mmHg · CPP ${Math.round(sim.vitals.cppMmHg)} mmHg · SHIFT ${sim.midlineShiftMm.toFixed(1)} mm · PUPIL ${sim.pupilMm.toFixed(1)} mm`;
     } else if (isCol) {
       $('hudTelemetry').textContent = `30° SCOPE · ${sim.icgActive ? 'NIR ICG ACTIVE' : 'WHITE LIGHT'} · CLIPS ${sim.metrics.pedicleClipsApplied}/3 · STAPLES ${sim.metrics.staplesFired}/3`;
@@ -834,117 +883,129 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isCranio
+    const items = isCesarean
       ? [
-          ['1. Pterional burr hole opened (3/3) & EDH clot evacuated (3/3)', cvs.calotCleared],
-          ['2. All 3 lacerated Middle Meningeal Artery branches coagulated', cvs.plateCleared],
-          ['3. Superior Sagittal Sinus & temporal cortex intact', cvs.twoStructuresOnly],
+          ['1. Vesicouterine peritoneal bladder flap reflected inferiorly (3/3)', cvs.calotCleared],
+          ['2. Kerr low-transverse hysterotomy opened safely across LUS (3/3)', cvs.plateCleared],
+          ['3. Urinary bladder dome & bilateral uterine arteries intact', cvs.twoStructuresOnly],
         ]
-      : isCol
+      : isCranio
         ? [
-            ['1. Medial-to-lateral Toldt fascia swept off retroperitoneum (3/3)', cvs.calotCleared],
-            ['2. High ileocolic pedicle ligated w/ 3 Hem-o-lok clips off SMV', cvs.plateCleared],
-            ['3. SMV root, 2nd-portion duodenum & right ureter preserved', cvs.twoStructuresOnly],
+            ['1. Pterional burr hole opened (3/3) & EDH clot evacuated (3/3)', cvs.calotCleared],
+            ['2. All 3 lacerated Middle Meningeal Artery branches coagulated', cvs.plateCleared],
+            ['3. Superior Sagittal Sinus & temporal cortex intact', cvs.twoStructuresOnly],
           ]
-        : isCric
+        : isCol
           ? [
-              ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
-              ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
-              ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
+              ['1. Medial-to-lateral Toldt fascia swept off retroperitoneum (3/3)', cvs.calotCleared],
+              ['2. High ileocolic pedicle ligated w/ 3 Hem-o-lok clips off SMV', cvs.plateCleared],
+              ['3. SMV root, 2nd-portion duodenum & right ureter preserved', cvs.twoStructuresOnly],
             ]
-          : isGast
+          : isCric
             ? [
-                ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
-                ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
-                ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
+                ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
+                ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
+                ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
               ]
-            : isThor
+            : isGast
               ? [
-                  ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
-                  ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
-                  ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
+                  ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
+                  ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
+                  ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
                 ]
-              : isHernia
+              : isThor
                 ? [
-                    ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-                    ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-                    ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+                    ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+                    ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+                    ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
                   ]
-                : isVasc
+                : isHernia
                   ? [
-                      ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-                      ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-                      ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+                      ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+                      ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+                      ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
                     ]
-                  : isApp
+                  : isVasc
                     ? [
-                        ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-                        ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-                        ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                        ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+                        ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+                        ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
                       ]
-                    : [
-                        ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-                        ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-                        ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-                      ];
+                    : isApp
+                      ? [
+                          ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                          ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                          ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                        ]
+                      : [
+                          ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                          ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                          ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+                        ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isCranio
-      ? sim.cranialSafetyConfirmed
-      : isCol
-        ? sim.retroperitonealConfirmed
-        : isCric
-          ? sim.trachealConfirmed
-          : isGast
-            ? sim.bougieConfirmed
-            : isThor
-              ? sim.pleuralEntryConfirmed
-              : isHernia
-                ? sim.mpoConfirmed
-                : isVasc
-                  ? sim.edgesConfirmed
-                  : isApp
-                    ? sim.baseViewConfirmed
-                    : sim.cvsConfirmed;
+    const confirmed = isCesarean
+      ? sim.hysterotomySafeConfirmed
+      : isCranio
+        ? sim.cranialSafetyConfirmed
+        : isCol
+          ? sim.retroperitonealConfirmed
+          : isCric
+            ? sim.trachealConfirmed
+            : isGast
+              ? sim.bougieConfirmed
+              : isThor
+                ? sim.pleuralEntryConfirmed
+                : isHernia
+                  ? sim.mpoConfirmed
+                  : isVasc
+                    ? sim.edgesConfirmed
+                    : isApp
+                      ? sim.baseViewConfirmed
+                      : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isCranio
+    cvsBtn.textContent = isCesarean
       ? confirmed
-        ? 'Cranial Hemostasis Safety View Confirmed ✓'
-        : 'Confirm Cranial Safety View'
-      : isCol
+        ? 'Safe Hysterotomy & Bladder View Confirmed ✓'
+        : 'Confirm Safe Hysterotomy View'
+      : isCranio
         ? confirmed
-          ? 'Retroperitoneal Safety View Confirmed ✓'
-          : 'Confirm Retroperitoneal View'
-        : isCric
+          ? 'Cranial Hemostasis Safety View Confirmed ✓'
+          : 'Confirm Cranial Safety View'
+        : isCol
           ? confirmed
-            ? 'Tracheal Bougie Confirmed ✓'
-            : 'Confirm Tracheal Entry'
-          : isGast
+            ? 'Retroperitoneal Safety View Confirmed ✓'
+            : 'Confirm Retroperitoneal View'
+          : isCric
             ? confirmed
-              ? 'Bougie Calibration Confirmed ✓'
-              : 'Confirm Bougie Calibration'
-            : isThor
+              ? 'Tracheal Bougie Confirmed ✓'
+              : 'Confirm Tracheal Entry'
+            : isGast
               ? confirmed
-                ? 'Pleural Entry Confirmed ✓'
-                : 'Confirm Pleural Entry'
-              : isHernia
+                ? 'Bougie Calibration Confirmed ✓'
+                : 'Confirm Bougie Calibration'
+              : isThor
                 ? confirmed
-                  ? 'CV-MPO Confirmed ✓'
-                  : 'Confirm CV-MPO'
-                : isVasc
+                  ? 'Pleural Entry Confirmed ✓'
+                  : 'Confirm Pleural Entry'
+                : isHernia
                   ? confirmed
-                    ? 'Intimal Prep Confirmed ✓'
-                    : 'Confirm Intimal Edge Prep'
-                  : isApp
+                    ? 'CV-MPO Confirmed ✓'
+                    : 'Confirm CV-MPO'
+                  : isVasc
                     ? confirmed
-                      ? 'Cecal Base View Confirmed ✓'
-                      : 'Confirm Cecal Base View'
-                    : confirmed
-                      ? 'Critical View of Safety Confirmed ✓'
-                      : 'Confirm Critical View of Safety';
+                      ? 'Intimal Prep Confirmed ✓'
+                      : 'Confirm Intimal Edge Prep'
+                    : isApp
+                      ? confirmed
+                        ? 'Cecal Base View Confirmed ✓'
+                        : 'Confirm Cecal Base View'
+                      : confirmed
+                        ? 'Critical View of Safety Confirmed ✓'
+                        : 'Confirm Critical View of Safety';
 
     $('bagSpecimenBtn').hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
     $('deployMeshBtn').hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
@@ -956,9 +1017,20 @@
     $('verifyIcgBtn').hidden = !(isCol && sim.phase === 'icg_extraction' && !sim.icgVerified);
     $('extractColonBtn').hidden = !(isCol && sim.phase === 'icg_extraction' && sim.icgVerified && !sim.specimenExtracted);
     $('verifyDecompressionBtn').hidden = !(isCranio && sim.phase === 'tackup_closure' && sim.metrics.tackupsPlaced >= sim.metrics.tackupsTotal && !sim.decompressionVerified);
+    $('deliverNeonateBtn').hidden = !(isCesarean && sim.phase === 'delivery_cord' && !sim.neonateDelivered);
+    $('confirmToneBtn').hidden = !(isCesarean && sim.phase === 'pph_uterotonic' && !sim.uterineToneFirm);
 
     const m = sim.metrics;
-    if (isCranio) {
+    if (isCesarean) {
+      $('opMetrics').innerHTML = `
+        <span>Bladder Flap / Kerr</span><b>${m.flapCleared}/3 · ${m.hysterotomyCleared}/3</b>
+        <span>Neonate / APGAR</span><b style="color:${m.neonateDelivered ? '#65f0d8' : '#ffbe5c'}">${m.neonateDelivered ? `Delivered @ ${m.deliveryTimeS}s (${sim.apgar1Min}/${sim.apgar5Min}) ✓` : `FHR ${Math.round(sim.fhrBpm)} bpm`}</b>
+        <span>Placenta Sweep</span><b>${m.placentaCleared} / ${m.placentaTotal}</b>
+        <span>0-Vicryl Closure</span><b>${m.closurePlaced} / ${m.closureTotal} bites</b>
+        <span>Uterine Tone</span><b style="color:${m.uterineToneFirm ? '#65f0d8' : '#ffbe5c'}">${sim.uterineToneLabel}</b>
+        <span>Bladder / Arteries</span><b style="color:${m.bladderInjury || m.uterineArteryInjury ? '#ff6a78' : '#65f0d8'}">${m.bladderInjury ? 'CYSTOTOMY!' : m.uterineArteryInjury ? 'UTERINE ARTERY!' : 'Protected ✓'}</b>
+      `;
+    } else if (isCranio) {
       $('opMetrics').innerHTML = `
         <span>Pterion / Burr Hole</span><b>${m.exposureCleared}/3 · ${m.burrCleared}/3</b>
         <span>EDH Clot Evacuated</span><b>${m.clotCleared}/3 · ${sim.clotVolumeMl.toFixed(0)} mL left</b>
@@ -1234,14 +1306,28 @@
                         `  ICG NIR Perfusion Check: ${f.icgPerfusionVerified ? 'Brisk Green Perfusion Confirmed ✓' : 'Pending'} · Specimen ${f.specimenExtracted ? 'Extracted ✓' : 'Pending'}`,
                         `  SMV / Duodenum / Ureter: SMV ${f.smvInjury ? 'INJURY!' : 'Intact ✓'} · Retroperitoneum ${f.duodenumUreterInjury ? 'INJURY!' : 'Safe ✓'}`,
                       ]
-                    : [
-                        `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                        `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                        `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-                      ];
+                    : pType === 'craniotomy'
+                      ? [
+                          `  Pterion / Burr Hole:     ${f.pterionExposureAndBurrHole} · Clot ${f.epiduralClotEvacuation}`,
+                          `  MMA Bipolar / Tack-Ups:  ${f.mmaBipolarHemostasis} · Sutures ${f.duralTackUpSutures}`,
+                          `  Neuro-Physiology:        ${f.finalIcpAndCppMmHg} · Decompression ${f.decompressionVerified ? 'Verified ✓' : 'Pending'}`,
+                          `  Sinus / Cortex Safety:   Sinus ${f.sinusInjury ? 'INJURY!' : 'Intact ✓'} · Cortex ${f.corticalPlunge ? 'PLUNGE!' : 'Intact ✓'}`,
+                        ]
+                      : pType === 'cesarean'
+                        ? [
+                            `  Bladder Flap / Kerr:     ${f.bladderFlapAndKerrHysterotomy}`,
+                            `  Delivery & APGAR:        ${f.neonatalDeliveryAndApgar}`,
+                            `  Placenta & 0-Vicryl:     ${f.placentaAndHysterotomyClosure}`,
+                            `  Uterine Tone / Safety:   ${f.uterineToneAndUterotonics} · Bladder ${f.bladderInjury ? 'INJURY!' : 'Intact ✓'} · Arteries ${f.uterineArteryInjury ? 'INJURY!' : 'Intact ✓'}`,
+                          ]
+                        : [
+                            `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                            `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                            `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                          ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.7 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.9 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1289,7 +1375,8 @@
     replayState.timeS = t;
     $('replayScrubber').value = t.toFixed(2);
     $('replayTimeLabel').textContent = `${t.toFixed(1)}s / ${replayState.maxS.toFixed(1)}s`;
-    renderKinematicFrame($('replayKinematicCanvas'), replayState.record, t);
+    const showBenchmark = $('replayBenchmarkToggle') ? $('replayBenchmarkToggle').checked : true;
+    renderKinematicFrame($('replayKinematicCanvas'), replayState.record, t, { showBenchmark });
     renderVitalsChart($('replayVitalsCanvas'), replayState.record, t);
   }
 
@@ -1306,12 +1393,13 @@
     };
 
     $('replayTitle').textContent = `${record.procedureTitle || 'Operative Replay'} — ${record.caseLabel || record.caseId}`;
-    $('replayMeta').textContent = `Patient ${record.patient?.id || 'N/A'} (${record.patient?.ageSex || ''}) · ${stats.frameCount} telemetry frames @ 5 Hz · Duration ${stats.durationS.toFixed(1)} s`;
+    $('replayMeta').textContent = `Patient ${record.patient?.id || 'N/A'} (${record.patient?.ageSex || ''}) · ${stats.frameCount} telemetry frames @ 5 Hz · Duration ${stats.durationS.toFixed(1)} s · Attending Benchmark ${stats.benchmarkPathCm.toFixed(1)} cm`;
 
+    const econColor = stats.pathEconomyPct >= 85 ? '#65f0d8' : stats.pathEconomyPct >= 65 ? '#ffbe55' : '#ff6a78';
     $('replayStats').innerHTML = `
-      <div class="vital-cell"><span class="vital-label">Left Hand Path</span><span class="vital-val v-spo2">${stats.leftPathCm.toFixed(1)} cm</span></div>
-      <div class="vital-cell"><span class="vital-label">Right Hand Path</span><span class="vital-val v-bp">${stats.rightPathCm.toFixed(1)} cm</span></div>
-      <div class="vital-cell"><span class="vital-label">Tool Exchanges</span><span class="vital-val" style="color:#e9f4fc">${stats.toolExchanges}</span></div>
+      <div class="vital-cell"><span class="vital-label">Path Economy</span><span class="vital-val" style="color:${econColor}">${stats.pathEconomyPct}%</span></div>
+      <div class="vital-cell"><span class="vital-label">Right / Bench</span><span class="vital-val v-bp">${stats.rightPathCm.toFixed(0)}/${stats.benchmarkPathCm.toFixed(0)}cm</span></div>
+      <div class="vital-cell"><span class="vital-label">Tool Changes</span><span class="vital-val" style="color:#e9f4fc">${stats.toolExchanges}</span></div>
       <div class="vital-cell"><span class="vital-label">Peak HR / Min SYS</span><span class="vital-val v-hr">${stats.peakHr} / ${stats.minSys}</span></div>
       <div class="vital-cell"><span class="vital-label">Final EBL</span><span class="vital-val v-ebl">${stats.finalEblMl.toFixed(0)} mL</span></div>
       <div class="vital-cell"><span class="vital-label">Coaching Cues</span><span class="vital-val" style="color:${stats.criticalCueCount ? '#ff6a78' : '#65f0d8'}">${stats.cues.length} (${stats.criticalCueCount} crit)</span></div>
@@ -1697,6 +1785,20 @@
         updateHud();
       }
     });
+    $('deliverNeonateBtn').addEventListener('click', () => {
+      if (typeof sim.deliverNeonate === 'function' && sim.deliverNeonate()) {
+        audio.playAlarm('ok');
+        sim.selectTool('suction');
+        renderToolTray();
+        updateHud();
+      }
+    });
+    $('confirmToneBtn').addEventListener('click', () => {
+      if (typeof sim.confirmUterineTone === 'function' && sim.confirmUterineTone()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1726,6 +1828,9 @@
         audio.playAlarm('ok');
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
+          sim.setJawAngle(0);
+        } else if (activeProcedure === 'cesarean') {
+          sim.selectTool('suction');
           sim.setJawAngle(0);
         } else if (activeProcedure === 'colectomy' || activeProcedure === 'craniotomy') {
           sim.selectTool('shears');
@@ -1801,6 +1906,11 @@
     $('replaySpeedSelect').addEventListener('change', (e) => {
       replayState.speed = Number(e.target.value) || 1;
     });
+    if ($('replayBenchmarkToggle')) {
+      $('replayBenchmarkToggle').addEventListener('change', () => {
+        renderReplayDisplay();
+      });
+    }
     $('replayScrubber').addEventListener('input', (e) => {
       replayState.playing = false;
       $('replayPlayBtn').textContent = 'Play';
@@ -2070,6 +2180,17 @@
         'Perforator drill plunge into temporal dura/cortex — maintain clutch-stop depth control inside pterional window.',
       ],
     },
+    cesarean: {
+      landmarks: [
+        'Pfannenstiel entry & Doyen retractor sweep (Left Forceps / Auto-Retract) reflects the bladder inferiorly before mobilizing the vesicouterine peritoneum (3/3).',
+        'Perform a controlled Kerr low-transverse hysterotomy (3/3) in the avascular lower uterine segment, confirm Safe Hysterotomy View, deliver neonate (target Decision-to-Delivery < 120s), and sweep placenta (3/3).',
+        'Close hysterotomy with 4 running 0-Vicryl bites [4], tamponade uterine atony/PPH with bimanual Lap Sponge [6] if triggered, and confirm Firm Fundus (Oxytocin 20 IU + TXA 1 g).',
+      ],
+      hazards: [
+        'Bladder dome (inferior midline at y ≤ -6.0 mm) — always retract with Doyen blade and sweep bladder flap before scalpel incision.',
+        'Bilateral uterine arteries & lateral venous plexuses (x ≤ -9.0 or x ≥ +9.0 mm) — avoid lateral extension of the low-transverse hysterotomy.',
+      ],
+    },
   };
 
   function openReferenceModal() {
@@ -2181,7 +2302,7 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
+      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
     }
 

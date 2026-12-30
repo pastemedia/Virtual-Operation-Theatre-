@@ -497,7 +497,7 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 
 .curriculum-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   margin-top: 8px;
 }

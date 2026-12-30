@@ -50,6 +50,11 @@
     cranial_safety_confirmed: { label: 'Cranial Hemostasis Safe', severity: 'good' },
     dural_tackup_placed: { label: 'Dural Tack-Up Suture', severity: 'info' },
     icp_decompression_verified: { label: 'ICP / CPP Normalized', severity: 'good' },
+    hysterotomy_safe_confirmed: { label: 'Safe Hysterotomy View', severity: 'good' },
+    neonate_delivered: { label: 'Neonate Delivered & APGAR', severity: 'good' },
+    placenta_delivered: { label: 'Placenta Delivered', severity: 'info' },
+    hysterotomy_stitch_placed: { label: '0-Vicryl Kerr Suture', severity: 'info' },
+    uterine_tone_confirmed: { label: 'Oxytocin+TXA Tone Firm', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -69,6 +74,8 @@
     duodenum_ureter_injury: { label: 'Duodenum / Ureter Injury', severity: 'critical' },
     sinus_injury: { label: 'Superior Sagittal Sinus Injury', severity: 'critical' },
     cortical_plunge: { label: 'Temporal Cortex Drill Plunge', severity: 'critical' },
+    bladder_injury: { label: 'Iatrogenic Cystotomy (Bladder)', severity: 'critical' },
+    uterine_artery_injury: { label: 'Uterine Artery Pedicle Tear', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -80,10 +87,34 @@
     premature_ett_blocked: { label: 'Premature ETT Block', severity: 'warn' },
     premature_colectomy_blocked: { label: 'Premature Colectomy Block', severity: 'warn' },
     premature_tackup_blocked: { label: 'Premature Tack-Up Block', severity: 'warn' },
+    premature_delivery_blocked: { label: 'Premature Delivery Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
   };
+
+  // Attending ideal benchmark right-hand waypoint trajectories per specialty (in model coords)
+  const ATTENDING_BENCHMARKS = {
+    cholecystectomy: [[-10, 6], [-4, 2], [2, 3], [0, -2], [-2, 4], [-14, 10], [-18, 13]],
+    appendectomy: [[8, -6], [4, -3], [1, 1], [-2, -2], [-5, -6], [0, -4]],
+    vascular: [[-10, 0], [10, 0], [-4, 1], [0, 1], [4, 1], [10, 0], [-10, 0], [14, 0]],
+    hernia: [[-10, 8], [0, 9], [10, 8], [-4, 1], [3, 2], [-8, 6], [6, 6], [0, 8]],
+    thoracostomy: [[-5, -2], [4, -2], [0, -2], [2, 4], [10, 10], [-4, -4], [4, -4]],
+    gastrectomy: [[-10, -8], [-12, 0], [-10, 8], [-4, -7], [-2, 0], [-1, 8], [-3, 12]],
+    cricothyroidotomy: [[0, 6], [0, 1], [0, -3], [0, -1.8], [0, -6], [-4, -2], [4, -2]],
+    colectomy: [[-3.5, -5.5], [2.5, -3.5], [-1, 3], [-6.5, -0.5], [-3, -1.9], [16.5, -8.5], [17, 1.5], [12.5, 11], [6, -10.5], [1.5, 12.5], [0, 3.5]],
+    craniotomy: [[-4.5, 4.5], [0.5, 0.5], [4.5, -3.5], [-1.5, 1.5], [0.5, -0.5], [2.8, 1.8], [-4, -3], [0, 0], [4, 3], [-3.5, -1.5], [-0.5, 2.8], [3.2, -1], [-2, 6.5], [-6.5, -1], [4.5, -5.5]],
+    cesarean: [[-5.5, -6.5], [0, -7.2], [5.5, -6.5], [0, -1.8], [-6, -0.5], [6, -0.5], [-4.5, 4], [0, 5.2], [4.5, 4], [-6.5, -0.6], [-2.2, -1.7], [2.2, -1.7], [6.5, -0.6]],
+  };
+
+  function benchmarkPathMm(procedureType) {
+    const pts = ATTENDING_BENCHMARKS[procedureType] || ATTENDING_BENCHMARKS.cholecystectomy;
+    let units = 0;
+    for (let i = 1; i < pts.length; i++) {
+      units += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    }
+    return Number((units * MM_PER_UNIT).toFixed(1));
+  }
 
   function coachingCues(record) {
     const events = Array.isArray(record?.events) ? record.events : [];
@@ -138,6 +169,12 @@
     const rightPathMm = Number((rightUnits * MM_PER_UNIT).toFixed(1));
     const totalPathMm = Number((leftPathMm + rightPathMm).toFixed(1));
     const effDuration = Math.max(0.2, durationS);
+    const idealMm = benchmarkPathMm(record?.procedureType || 'cholecystectomy');
+    // ICSAD-style Path Economy Efficiency % vs Attending Benchmark (100% when close to ideal; lower if excess path drift)
+    const pathEconomyPct =
+      rightPathMm <= 1
+        ? 0
+        : Math.round(Math.min(100, Math.max(20, (idealMm / Math.max(idealMm, rightPathMm)) * 100)));
 
     return {
       frameCount: frames.length,
@@ -145,6 +182,9 @@
       leftPathMm,
       rightPathMm,
       totalPathMm,
+      benchmarkPathMm: idealMm,
+      benchmarkPathCm: Number((idealMm / 10).toFixed(1)),
+      pathEconomyPct,
       leftPathCm: Number((leftPathMm / 10).toFixed(1)),
       rightPathCm: Number((rightPathMm / 10).toFixed(1)),
       totalPathCm: Number((totalPathMm / 10).toFixed(1)),
@@ -178,7 +218,51 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'craniotomy') {
+    if (pType === 'cesarean') {
+      // Gravid Uterus lower-segment & fundus outline
+      ctx.fillStyle = 'rgba(205,102,118,0.22)';
+      ctx.strokeStyle = 'rgba(230,136,150,0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(toX(0), toY(3), 110, 74, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Urinary Bladder Dome inferior danger zone
+      ctx.fillStyle = 'rgba(84,160,255,0.22)';
+      ctx.strokeStyle = 'rgba(102,181,255,0.85)';
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(-14.5), 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bilateral Uterine Artery Pedicles (lateral crimson danger zones)
+      ctx.fillStyle = 'rgba(255,65,88,0.18)';
+      ctx.strokeStyle = 'rgba(255,95,112,0.82)';
+      for (const sx of [-15.5, 15.5]) {
+        ctx.beginPath();
+        ctx.arc(toX(sx), toY(-2), 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Kerr low-transverse hysterotomy smile line
+      ctx.strokeStyle = 'rgba(255,209,122,0.9)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(toX(-6.5), toY(-0.5));
+      ctx.quadraticCurveTo(toX(0), toY(-2.5), toX(6.5), toY(-0.5));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255,224,148,0.9)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('KERR LOW-TRANSVERSE', toX(-8), toY(1));
+      ctx.fillStyle = 'rgba(110,185,255,0.92)';
+      ctx.fillText('BLADDER DOME', toX(-5.5), toY(-17));
+      ctx.fillStyle = 'rgba(255,118,132,0.9)';
+      ctx.fillText('UTERINE ARTERY', toX(-24), toY(2));
+      ctx.fillText('UTERINE ARTERY', toX(11), toY(2));
+    } else if (pType === 'craniotomy') {
       // Superior Sagittal Sinus danger zone (superior-left)
       ctx.fillStyle = 'rgba(70,130,255,0.22)';
       ctx.strokeStyle = 'rgba(102,181,255,0.85)';
@@ -490,7 +574,7 @@
     ctx.restore();
   }
 
-  function renderKinematicFrame(canvas, record, timeS) {
+  function renderKinematicFrame(canvas, record, timeS, options = {}) {
     if (!canvas || !canvas.getContext) return;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
@@ -521,7 +605,50 @@
       ctx.stroke();
     }
 
-    drawAnatomyBackdrop(ctx, record?.procedureType || 'cholecystectomy', toX, toY);
+    const pType = record?.procedureType || 'cholecystectomy';
+    drawAnatomyBackdrop(ctx, pType, toX, toY);
+
+    // Optional Attending Ideal Benchmark Trajectory Overlay (gold dashed path)
+    const showBenchmark = options.showBenchmark !== false;
+    if (showBenchmark) {
+      const pts = ATTENDING_BENCHMARKS[pType] || ATTENDING_BENCHMARKS.cholecystectomy;
+      if (pts && pts.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 224, 112, 0.55)';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = toX(pt[0]);
+          const py = toY(pt[1]);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Small diamond waypoints
+        ctx.fillStyle = 'rgba(255, 224, 112, 0.72)';
+        for (const pt of pts) {
+          ctx.beginPath();
+          ctx.arc(toX(pt[0]), toY(pt[1]), 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Top-right Benchmark Legend Pill
+        ctx.fillStyle = 'rgba(10, 22, 34, 0.84)';
+        ctx.fillRect(w - 204, 8, 194, 24);
+        ctx.strokeStyle = 'rgba(255, 224, 112, 0.85)';
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(w - 194, 20);
+        ctx.lineTo(w - 170, 20);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#ffe070';
+        ctx.font = '700 10.5px ui-monospace, monospace';
+        ctx.fillText('ATTENDING BENCHMARK', w - 164, 24);
+        ctx.restore();
+      }
+    }
 
     const { index, frame, frames } = frameAtTime(record, timeS);
     if (!frames.length || !frame) {
@@ -697,6 +824,8 @@
   }
 
   const api = {
+    ATTENDING_BENCHMARKS,
+    benchmarkPathMm,
     parseFrame,
     coachingCues,
     analyzeKinematics,

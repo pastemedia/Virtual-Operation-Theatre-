@@ -1156,6 +1156,143 @@
     };
   }
 
+  function verifyCesareanTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const safeEv = firstOf('hysterotomy_safe_confirmed');
+    const delivEv = firstOf('neonate_delivered');
+    const placEv = firstOf('placenta_delivered');
+    const stitchEvs = allOf('hysterotomy_stitch_placed');
+    const toneEv = firstOf('uterine_tone_confirmed');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed cesarean missing OB/GYN Emergency WHO Time-Out');
+      if (!safeEv) errors.push('Safe Hysterotomy & Bladder Flap View confirmation missing');
+      if (!delivEv) errors.push('Neonatal delivery & cord clamp record missing');
+      else if (safeEv && delivEv.tick < safeEv.tick) {
+        errors.push('Neonatal delivery attempted prior to Safe Hysterotomy confirmation');
+      }
+      if (!placEv) errors.push('Placental delivery & cavity inspection incomplete');
+      if (stitchEvs.length < 4) errors.push('Requires 4 running-locking 0-Vicryl hysterotomy closure bites');
+      if (!toneEv) errors.push('Postpartum Oxytocin/TXA uterotonic tone check missing');
+      if (metrics.activeBleed) errors.push('Case ended with active uncontrolled postpartum hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(safeEv && delivEv && delivEv.tick >= safeEv.tick),
+    };
+  }
+
+  function evaluateCesareanOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyCesareanTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const targetSeconds = record?.caseId === 'fetal_distress_stat' ? 190 : 230;
+    const overtimePenalty = durationS > targetSeconds ? ((durationS - targetSeconds) / 70) * 0.75 : 0;
+    const efficiency = clamp(
+      Number((5.0 - overtimePenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.bladderInjury ? 3.5 : 0) - (m.uterineArteryInjury ? 4.0 : 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let obMastery = 5.0;
+    if (!m.hysterotomySafeConfirmed) obMastery -= 2.2;
+    if (!m.neonateDelivered || (m.placentaCleared || 0) < 3) obMastery -= 1.5;
+    if ((m.closurePlaced || 0) < 4 || !m.uterineToneFirm) obMastery -= 1.2;
+    if (m.prematureDeliveryAttempts > 0) obMastery -= Math.min(2.0, 0.9 * m.prematureDeliveryAttempts);
+    if (m.bladderInjury || m.uterineArteryInjury) obMastery = 1.0;
+    const anatomicalMastery = clamp(Number(obMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number.isFinite(m.eblMl) ? m.eblMl : 0;
+    let crisisScore = 5.0;
+    const eblAllowance = record?.caseId === 'placenta_previa_pph' ? 500 : 350;
+    if (ebl > eblAllowance) crisisScore -= Math.min(2.2, ((ebl - eblAllowance) / 350) * 1.2);
+    if ((m.uncontrolledBleedSeconds || 0) > 8) crisisScore -= Math.min(1.5, ((m.uncontrolledBleedSeconds - 8) / 10) * 0.75);
+    if (!m.uterineToneFirm) crisisScore -= 1.2;
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Kerr Hysterotomy Precision & Bladder Flap', score: depthPerception, detail: `Flap ${m.flapCleared || 0}/3 · Kerr ${m.hysterotomyCleared || 0}/3 · ${m.offTargetActions || 0} off-target` },
+      { id: 'bimanual_dexterity', name: 'Doyen Bladder Blade & Pelvic Exposure', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stable bladder protection · ${m.instrumentCollisions || 0} collisions` },
+      { id: 'efficiency', name: 'Decision-to-Delivery Urgency & Flow', score: efficiency, detail: `Delivery @ ${m.deliveryTimeS ?? '--'}s · Total ${durationS.toFixed(1)}s · APGAR 5m: ${m.apgar5Min ?? '--'}` },
+      { id: 'tissue_handling', name: 'Bladder Dome & Uterine Artery Protection', score: tissueHandling, detail: `${m.bladderInjury ? 'CYSTOTOMY INJURY' : 'Bladder intact'} · ${m.uterineArteryInjury ? 'UTERINE ARTERY TEAR' : 'Pedicles intact'}` },
+      { id: 'ob_mastery', name: 'Delivery, Placenta & 0-Vicryl Kerr Closure', score: anatomicalMastery, detail: `Placenta ${m.placentaCleared || 0}/3 · Closure ${m.closurePlaced || 0}/4 · ${m.uterineToneFirm ? 'Fundus Firm ✓' : 'Atonic'}` },
+      { id: 'hemostasis', name: 'PPH Resuscitation & Uterotonic Control', score: crisisManagement, detail: `EBL ${ebl.toFixed(0)} mL · ${m.bleedEpisodes || 0} PPH events · ${m.bleedsControlled || 0} controlled` },
+    ];
+
+    const weights = [0.14, 0.12, 0.16, 0.22, 0.20, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.uterineArteryInjury) {
+      criticalSafetyEvents.push('Lateral Hysterotomy Extension Into Uterine Artery Pedicle (Massive Obstetric Hemorrhage)');
+      composite = Math.min(composite, 32);
+    }
+    if (m.bladderInjury) {
+      criticalSafetyEvents.push('Iatrogenic Cystotomy / Urinary Bladder Dome Laceration (Critical Obstetric Safety Event)');
+      composite = Math.min(composite, 38);
+    }
+    if (m.prematureDeliveryAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted neonatal delivery prior to Safe Hysterotomy confirmation (${m.prematureDeliveryAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.bladderInjury || m.uterineArteryInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / ACOG Obstetric Surgery Rubric (Synthetic Emergency C-Section & PPH Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -1180,6 +1317,9 @@
     }
     if (record?.procedureType === 'craniotomy') {
       return evaluateCraniotomyOSATS(record);
+    }
+    if (record?.procedureType === 'cesarean') {
+      return evaluateCesareanOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -1300,7 +1440,9 @@
                     ? 'colectomy'
                     : record?.procedureType === 'craniotomy'
                       ? 'craniotomy'
-                      : 'cholecystectomy';
+                      : record?.procedureType === 'cesarean'
+                        ? 'cesarean'
+                        : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -1311,6 +1453,7 @@
       cricothyroidotomy: 'Emergency Surgical Cricothyroidotomy',
       colectomy: 'Laparoscopic Right Hemicolectomy',
       craniotomy: 'Emergency Burr Hole Craniotomy (EDH)',
+      cesarean: 'Emergency Cesarean Section & PPH Control',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -1322,6 +1465,7 @@
       cricothyroidotomy: 'Laryngeal Handshake & Intratracheal Bougie Ring-Click Confirmation',
       colectomy: 'Retroperitoneal Duodenum, Right Ureter & SMV Root Safety View',
       craniotomy: 'Cranial Hemostasis Safety View (EDH Evacuated, MMA Controlled, Sinus Intact)',
+      cesarean: 'Safe Kerr Low-Transverse Hysterotomy & Urinary Bladder Flap View',
     };
 
     const findings =
@@ -1421,19 +1565,30 @@
                           estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                           complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                         }
-                      : {
-                          arteryClipsApplied: m.arteryClips || 0,
-                          ductClipsApplied: m.ductClips || 0,
-                          arteryDivided: !!m.arteryDivided,
-                          ductDivided: !!m.ductDivided,
-                          gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                          estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                          complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                        };
+                      : pType === 'cesarean'
+                        ? {
+                            bladderFlapAndKerrHysterotomy: `Bladder Flap ${m.flapCleared || 0}/3 · Kerr Hysterotomy ${m.hysterotomyCleared || 0}/3`,
+                            neonatalDeliveryAndApgar: m.neonateDelivered ? `Delivered @ ${m.deliveryTimeS ?? '--'}s · 5-min APGAR ${m.apgar5Min ?? '--'}` : 'Pending',
+                            placentaAndHysterotomyClosure: `Placenta ${m.placentaCleared || 0}/3 · 0-Vicryl Closure ${m.closurePlaced || 0}/4`,
+                            uterineToneAndUterotonics: m.uterineToneFirm ? 'Firm Fundus (Oxytocin + TXA ✓)' : 'Pending',
+                            bladderInjury: !!m.bladderInjury,
+                            uterineArteryInjury: !!m.uterineArteryInjury,
+                            estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                            complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                          }
+                        : {
+                            arteryClipsApplied: m.arteryClips || 0,
+                            ductClipsApplied: m.ductClips || 0,
+                            arteryDivided: !!m.arteryDivided,
+                            ductDivided: !!m.ductDivided,
+                            gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                            estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                            complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                          };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.8.0',
+      version: '6.9.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1471,7 +1626,9 @@
                           ? !!m.retroperitonealConfirmed
                           : pType === 'craniotomy'
                             ? !!m.cranialSafetyConfirmed
-                            : !!m.cvsConfirmed,
+                            : pType === 'cesarean'
+                              ? !!m.hysterotomySafeConfirmed
+                              : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1494,6 +1651,7 @@
     verifyCricothyroidotomyTimeline,
     verifyColectomyTimeline,
     verifyCraniotomyTimeline,
+    verifyCesareanTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };
