@@ -32,6 +32,10 @@
     pleura_decompressed: { label: 'Tension Decompressed', severity: 'good' },
     lung_reexpanded: { label: 'Lung 100% Re-Expanded', severity: 'good' },
     water_seal_confirmed: { label: 'Water-Seal Tidaling', severity: 'good' },
+    bougie_inserted: { label: '36 Fr Bougie Inserted', severity: 'info' },
+    bougie_confirmed: { label: 'Bougie Calibrated', severity: 'good' },
+    leak_test_passed: { label: 'Leak Test Negative', severity: 'good' },
+    specimen_extracted: { label: 'Remnant Extracted', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -43,6 +47,8 @@
     pain_violation: { label: 'Triangle of Pain Violation', severity: 'critical' },
     van_injury: { label: 'Intercostal VAN Injury', severity: 'critical' },
     organ_injury: { label: 'Diaphragm / Organ Injury', severity: 'critical' },
+    spleen_injury: { label: 'Splenic Hilum Injury', severity: 'critical' },
+    stricture_injury: { label: 'Incisura Stricture / Bougie Violation', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -50,6 +56,7 @@
     premature_tack_attempt: { label: 'Premature Tack Block', severity: 'warn' },
     premature_tack_blocked: { label: 'Premature Tack Block', severity: 'warn' },
     premature_tube_blocked: { label: 'Premature Tube Block', severity: 'warn' },
+    premature_staple_blocked: { label: 'Premature Stapler Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -148,7 +155,42 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'thoracostomy') {
+    if (pType === 'gastrectomy') {
+      // Gastric silhouette, 36 Fr Bougie line, Staple Transection Plane & Splenic Hilum danger zone
+      ctx.fillStyle = 'rgba(218,128,136,0.16)';
+      ctx.strokeStyle = 'rgba(225,148,154,0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(toX(2), toY(0), 68, 92, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 36 Fr Calibration Bougie path (cyan)
+      ctx.strokeStyle = 'rgba(90,235,215,0.78)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(toX(-10), toY(17));
+      ctx.lineTo(toX(-10), toY(-1));
+      ctx.lineTo(toX(-2), toY(-16));
+      ctx.stroke();
+
+      // Spleen danger zone (upper right)
+      ctx.fillStyle = 'rgba(255,65,88,0.22)';
+      ctx.strokeStyle = 'rgba(255,95,112,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(toX(21), toY(12), 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(95,240,218,0.85)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('36 Fr BOUGIE (LESSER CURVE)', toX(-27), toY(14));
+      ctx.fillStyle = 'rgba(255,118,132,0.9)';
+      ctx.fillText('SPLENIC HILUM', toX(15), toY(18.5));
+      ctx.fillStyle = 'rgba(235,214,148,0.8)';
+      ctx.fillText('STAPLE LINE', toX(-6), toY(-16));
+    } else if (pType === 'thoracostomy') {
       // 4th Rib + VAN red neurovascular danger band
       ctx.fillStyle = 'rgba(255,70,88,0.18)';
       ctx.fillRect(toX(-24), toY(8.8), toX(24) - toX(-24), toY(5.0) - toY(8.8));

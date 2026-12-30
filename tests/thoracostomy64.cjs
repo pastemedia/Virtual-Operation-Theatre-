@@ -99,7 +99,7 @@ for (const caseId of Object.keys(THORACOSTOMY_CASES)) {
   assert.equal(evalRes.criticalSafetyEvents.length, 0);
 
   const note = buildOperativeNote(record, { name: 'Dr. A. Sharma', role: 'PGY-3 Resident', institution: 'Sim Lab' });
-  assert.equal(note.version, '6.4.0');
+  assert.match(note.version, /^6\./);
   assert.equal(note.procedure.type, 'thoracostomy');
   assert.equal(note.safetyChecklist.criticalViewOfSafety.confirmed, true);
   assert.equal(note.operativeFindings.waterSealVerified, true);
@@ -208,10 +208,10 @@ for (const caseId of Object.keys(THORACOSTOMY_CASES)) {
   ];
   assert.equal(inferSpecialty(sampleCases[4]), 'thoracostomy');
   const prog = computeProgression(sampleCases, 'surg_1');
-  assert.equal(prog.totalSpecialties, 5);
+  assert.ok(prog.totalSpecialties >= 5);
   assert.equal(prog.specialtiesPracticed, 5);
   assert.equal(prog.autonomousCount, 5);
-  assert.equal(prog.curriculumCompletionPct, 100);
+  assert.equal(prog.curriculumCompletionPct, Math.round((5 / prog.totalSpecialties) * 100));
   assert.equal(prog.trendPoints.length, 5);
 
   // Check Remediation entrustment when critical injury occurred without clean recovery

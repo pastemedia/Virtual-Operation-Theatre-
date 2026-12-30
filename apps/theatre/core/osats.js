@@ -625,6 +625,133 @@
     };
   }
 
+  function verifyGastrectomyTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const bougieEv = firstOf('bougie_confirmed');
+    const stapleEvs = allOf('staple_fired');
+    const leakEvs = allOf('leak_test_passed');
+    const extractEv = firstOf('specimen_extracted');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed sleeve gastrectomy missing Bariatric WHO Time-Out');
+      if (!bougieEv) errors.push('36 Fr bougie & incisura angularis calibration confirmation missing');
+      if (stapleEvs.length < 5) errors.push('Linear EndoGIA transection incomplete (requires 5 sequential loads)');
+      if (bougieEv && stapleEvs.some((s) => s.tick < bougieEv.tick)) errors.push('Linear stapler fired prior to 36 Fr bougie confirmation');
+      if (leakEvs.length < 2) errors.push('Intra-operative methylene-blue leak test incomplete (requires 2/2 zones)');
+      if (!extractEv) errors.push('Excluded gastric remnant specimen extraction missing');
+      if (metrics.activeBleed) errors.push('Case ended with active hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(bougieEv && stapleEvs.length > 0 && stapleEvs.every((s) => s.tick >= bougieEv.tick)),
+    };
+  }
+
+  function evaluateGastrectomyOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyGastrectomyTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 1.8 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let efficiency = 5.0;
+    if (durationS > 240) efficiency -= Math.min(2.0, (durationS - 240) / 100);
+    efficiency -= 0.15 * Math.max(0, (m.toolExchanges || 0) - 9);
+    efficiency = clamp(Number(efficiency.toFixed(1)), 1.0, 5.0);
+
+    let tissueSafety = 5.0;
+    if (m.spleenInjury) tissueSafety = 1.0;
+    if (m.strictureInjury) tissueSafety = 1.0;
+    tissueSafety -= 0.6 * (m.prematureStapleAttempts || 0);
+    tissueSafety = clamp(Number(tissueSafety.toFixed(1)), 1.0, 5.0);
+
+    let sleeveMastery = 1.0;
+    if (m.whoTimeOutCompleted) sleeveMastery += 0.5;
+    if (m.bougieConfirmed && verification.cvsConfirmedBeforeClipping) sleeveMastery += 1.5;
+    if ((m.staplesFired || 0) >= 5) sleeveMastery += 1.0;
+    if ((m.leakChecksPassed || 0) >= 2 && m.specimenExtracted) sleeveMastery += 1.0;
+    if (!verification.valid) sleeveMastery = Math.min(sleeveMastery, 2.0);
+    sleeveMastery = clamp(Number(sleeveMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number(m.eblMl || 0);
+    let hemostasis = 5.0;
+    if (ebl > 50) hemostasis -= Math.min(2.2, (ebl - 50) / 140);
+    if (m.activeBleed) hemostasis = 1.0;
+    hemostasis = clamp(Number(hemostasis.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Staple-Line Geometry & Bougie Alignment', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · 36 Fr lateral border` },
+      { id: 'bimanual_dexterity', name: 'Greater Curvature & Short Gastric Mobilization', score: bimanualDexterity, detail: `${m.mobilizationCleared || 0}/4 zones · ${Math.round(clamp(tractionRatio, 0, 1) * 100)}% lateral traction` },
+      { id: 'efficiency', name: 'Bariatric Operative Efficiency', score: efficiency, detail: `${durationS.toFixed(1)} s · ${m.toolExchanges || 0} instrument transitions` },
+      { id: 'spleen_incisura_safety', name: 'Splenic Hilum & Incisura Stricture Safety', score: tissueSafety, detail: `${m.spleenInjury ? 'SPLENIC INJURY' : 'Spleen intact ✓'} · ${m.strictureInjury ? 'INCISURA STRICTURE' : 'Incisura patent ✓'}` },
+      { id: 'sleeve_mastery', name: '36 Fr Calibration, 5-Load Stapling & Leak Test', score: sleeveMastery, detail: `${m.bougieConfirmed ? 'Bougie ✓' : 'No bougie'} · ${m.staplesFired || 0}/5 loads · ${m.leakChecksPassed || 0}/2 leak neg` },
+      { id: 'hemostasis', name: 'Hemostasis & Remnant Extraction', score: hemostasis, detail: `EBL ${ebl.toFixed(0)} mL · ${m.specimenExtracted ? 'Remnant extracted ✓' : 'Remnant pending'}` },
+    ];
+
+    const weights = [0.14, 0.14, 0.12, 0.22, 0.24, 0.14];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.spleenInjury) {
+      criticalSafetyEvents.push('Splenic Hilum Injury During Short Gastric Division');
+      composite = Math.min(composite, 45);
+    }
+    if (m.strictureInjury) {
+      criticalSafetyEvents.push('Incisura Angularis Stricture / Medial Bougie Plane Violation');
+      composite = Math.min(composite, 45);
+    }
+    if (m.prematureStapleAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted EndoGIA stapling prior to 36 Fr bougie calibration (${m.prematureStapleAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.spleenInjury || m.strictureInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / GOALS (Synthetic Sleeve Gastrectomy Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -637,6 +764,9 @@
     }
     if (record?.procedureType === 'thoracostomy') {
       return evaluateThoracostomyOSATS(record);
+    }
+    if (record?.procedureType === 'gastrectomy') {
+      return evaluateGastrectomyOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -749,13 +879,16 @@
             ? 'hernia'
             : record?.procedureType === 'thoracostomy'
               ? 'thoracostomy'
-              : 'cholecystectomy';
+              : record?.procedureType === 'gastrectomy'
+                ? 'gastrectomy'
+                : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
       vascular: 'Vascular Trauma & Arterial Repair',
       hernia: 'Laparoscopic Inguinal Hernia Repair (TAPP)',
       thoracostomy: 'Emergency Tube Thoracostomy',
+      gastrectomy: 'Laparoscopic Sleeve Gastrectomy',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -763,6 +896,7 @@
       vascular: 'Vascular Control & Intimal Edge Preparation',
       hernia: 'Critical View of Myopectineal Orifice (CV-MPO)',
       thoracostomy: '360° Finger Thoracostomy & Pleural Entry Confirmation',
+      gastrectomy: '36 Fr Bougie & Incisura Angularis Calibration View',
     };
 
     const findings =
@@ -812,19 +946,31 @@
                   estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                   complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                 }
-              : {
-                  arteryClipsApplied: m.arteryClips || 0,
-                  ductClipsApplied: m.ductClips || 0,
-                  arteryDivided: !!m.arteryDivided,
-                  ductDivided: !!m.ductDivided,
-                  gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                  estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                  complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                };
+              : pType === 'gastrectomy'
+                ? {
+                    greaterCurvatureMobilized: `${m.mobilizationCleared || 0}/${m.mobilizationTotal || 4}`,
+                    bougieCalibrated: !!m.bougieConfirmed,
+                    stapleLoadsFired: `${m.staplesFired || 0}/${m.staplesTotal || 5} (60 mm EndoGIA)`,
+                    methyleneBlueLeakTest: `${m.leakChecksPassed || 0}/${m.leakChecksTotal || 2} Negative`,
+                    specimenExtracted: !!m.specimenExtracted,
+                    spleenInjury: !!m.spleenInjury,
+                    strictureInjury: !!m.strictureInjury,
+                    estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                    complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                  }
+                : {
+                    arteryClipsApplied: m.arteryClips || 0,
+                    ductClipsApplied: m.ductClips || 0,
+                    arteryDivided: !!m.arteryDivided,
+                    ductDivided: !!m.ductDivided,
+                    gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                    estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                    complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                  };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.4.0',
+      version: '6.5.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -854,7 +1000,9 @@
                   ? !!m.mpoConfirmed
                   : pType === 'thoracostomy'
                     ? !!m.pleuralEntryConfirmed
-                    : !!m.cvsConfirmed,
+                    : pType === 'gastrectomy'
+                      ? !!m.bougieConfirmed
+                      : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -873,6 +1021,7 @@
     verifyVascularTimeline,
     verifyHerniaTimeline,
     verifyThoracostomyTimeline,
+    verifyGastrectomyTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

@@ -1,8 +1,9 @@
-"""Omega Virtual OT 6.0 — Local Desktop Operating Theatre Server & SQLite Case Store.
+"""Omega Virtual OT 6.5 — Local Desktop Operating Theatre Server & SQLite Case Store.
 
 Binds strictly to loopback (127.0.0.1). Provides persistent surgeon profiles,
-OSATS/GOALS case history, faculty sign-off, cohort CSV export, and print-ready
-HTML/PDF operative notes using Python 3.12 standard library only.
+OSATS/GOALS case history, faculty sign-off, instructor custom OSCE scenarios,
+cohort CSV export, and print-ready HTML/PDF operative notes using Python 3.12
+standard library only.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ def detect_live_engines() -> dict:
 
 
 class TheatreStore:
-    """Thread-safe SQLite store for surgeon profiles, cases, and faculty reviews."""
+    """Thread-safe SQLite store for surgeon profiles, cases, custom OSCE scenarios, and faculty reviews."""
 
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -92,6 +93,19 @@ class TheatreStore:
                     faculty_signed_at TEXT,
                     record_json TEXT NOT NULL,
                     note_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS custom_scenarios (
+                    id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    procedure_type TEXT NOT NULL,
+                    case_id TEXT NOT NULL,
+                    time_limit_s INTEGER NOT NULL,
+                    passing_score INTEGER NOT NULL,
+                    crisis_at_s INTEGER NOT NULL,
+                    guides_allowed INTEGER NOT NULL,
+                    auto_retract_allowed INTEGER NOT NULL,
+                    author TEXT NOT NULL
                 );
                 """
             )
@@ -176,8 +190,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -187,6 +201,87 @@ class TheatreStore:
             )
             db.commit()
         return {"id": cid, "createdAt": now}
+
+    def list_scenarios(self, limit: int = 100) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """
+                SELECT id, created_at, title, procedure_type, case_id, time_limit_s,
+                       passing_score, crisis_at_s, guides_allowed, auto_retract_allowed, author
+                FROM custom_scenarios ORDER BY created_at DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "createdAt": r["created_at"],
+                    "title": r["title"],
+                    "procedureType": r["procedure_type"],
+                    "caseId": r["case_id"],
+                    "timeLimitS": r["time_limit_s"],
+                    "passingScore": r["passing_score"],
+                    "crisisAtS": r["crisis_at_s"],
+                    "guidesAllowed": bool(r["guides_allowed"]),
+                    "autoRetractAllowed": bool(r["auto_retract_allowed"]),
+                    "author": r["author"],
+                }
+                for r in rows
+            ]
+
+    def add_scenario(self, payload: dict) -> dict:
+        valid_procs = ("cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy")
+        proc = str(payload.get("procedureType") or "cholecystectomy")
+        if proc not in valid_procs:
+            proc = "cholecystectomy"
+        title = str(payload.get("title") or "Custom Surgical OSCE Station").strip()[:120]
+        if not title:
+            title = "Custom Surgical OSCE Station"
+        case_id = str(payload.get("caseId") or "").strip()[:80]
+        time_limit_s = max(30, min(900, int(payload.get("timeLimitS") or 240)))
+        passing_score = max(60, min(100, int(payload.get("passingScore") or 85)))
+        crisis_at_s = max(0, min(600, int(payload.get("crisisAtS") or 0)))
+        guides_allowed = 1 if payload.get("guidesAllowed") else 0
+        auto_retract_allowed = 1 if payload.get("autoRetractAllowed") else 0
+        author = str(payload.get("author") or "Attending Instructor").strip()[:80]
+        sid = "scn_" + uuid.uuid4().hex[:8]
+        now = datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as db:
+            db.execute(
+                """
+                INSERT INTO custom_scenarios(
+                    id, created_at, title, procedure_type, case_id, time_limit_s,
+                    passing_score, crisis_at_s, guides_allowed, auto_retract_allowed, author
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    sid,
+                    now,
+                    title,
+                    proc,
+                    case_id,
+                    time_limit_s,
+                    passing_score,
+                    crisis_at_s,
+                    guides_allowed,
+                    auto_retract_allowed,
+                    author,
+                ),
+            )
+            db.commit()
+        return {
+            "id": sid,
+            "createdAt": now,
+            "title": title,
+            "procedureType": proc,
+            "caseId": case_id,
+            "timeLimitS": time_limit_s,
+            "passingScore": passing_score,
+            "crisisAtS": crisis_at_s,
+            "guidesAllowed": bool(guides_allowed),
+            "autoRetractAllowed": bool(auto_retract_allowed),
+            "author": author,
+        }
 
     def list_cases(self, limit: int = 100) -> list[dict]:
         with closing(self._connect()) as db:
@@ -328,6 +423,16 @@ def render_operative_note_html(row: dict) -> str:
         else "<p><i>Pending faculty review sign-off.</i></p>"
     )
 
+    osce = note.get("osceExam") or {}
+    osce_html = (
+        f"<h2>Timed OSCE Examination Result</h2>"
+        f"<p><b>Verdict:</b> {esc(str(osce.get('verdict', '')))} — {esc(str(osce.get('title', '')))} "
+        f"({osce.get('durationS', 0)}s / {osce.get('timeLimitS', 0)}s limit · Pass ≥ {osce.get('passingScore', 85)})<br>"
+        f"<b>Summary:</b> {esc(' · '.join(osce.get('reasons') or []))}</p>"
+        if osce
+        else ""
+    )
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Operative Note · {esc(row['id'])}</title>
@@ -346,7 +451,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.4 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.5 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -358,9 +463,11 @@ def render_operative_note_html(row: dict) -> str:
     <div><b>OSATS Composite:</b> <span class="badge">{'Incomplete' if row['composite_score'] is None else f"{row['composite_score']}/100"} · {esc(row['tier'])}</span></div>
   </div>
 
+  {osce_html}
+
   <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking/insertion)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking/insertion'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking/insertion/stapling)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking/insertion/stapling'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
   <p>{(
@@ -380,6 +487,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Chest Tube Placement &amp; Fixation:</b> {esc(str(findings.get('chestTubeAdvancement', '')))} · <b>0-Silk Stay Sutures:</b> {esc(str(findings.get('silkStaySutures', '0/2')))}<br>"
       f"<b>Lung Re-Expansion &amp; Tidaling:</b> {esc(str(findings.get('lungExpansionPct', 0)))}% expanded · <b>Water-Seal:</b> {'Confirmed ✓' if findings.get('waterSealVerified') else 'Pending'} · <b>VAN / Diaphragm:</b> {'INJURY!' if (findings.get('vanInjury') or findings.get('organInjury')) else 'Protected ✓'}<br>"
   ) if proc.get('type') == 'thoracostomy' else (
+      f"<b>Greater Curvature Mobilization:</b> {esc(str(findings.get('greaterCurvatureMobilized', '0/4')))} · <b>36 Fr Bougie:</b> {'Calibrated ✓' if findings.get('bougieCalibrated') else 'Pending'}<br>"
+      f"<b>Linear EndoGIA Stapler:</b> {esc(str(findings.get('stapleLoadsFired', '0/5')))} · <b>Methylene-Blue Leak Test:</b> {esc(str(findings.get('methyleneBlueLeakTest', '0/2')))}<br>"
+      f"<b>Remnant Specimen:</b> {'Extracted ✓' if findings.get('specimenExtracted') else 'Pending'} · <b>Spleen / Incisura:</b> {'INJURY / STRICTURE!' if (findings.get('spleenInjury') or findings.get('strictureInjury')) else 'Intact &amp; Patent ✓'}<br>"
+  ) if proc.get('type') == 'gastrectomy' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -500,9 +611,9 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.4.0",
+                        "version": "6.5.0",
                         "dbPath": str(store.db_path),
-                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy"],
+                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy"],
                         **engines,
                     }
                 )
@@ -512,6 +623,9 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 return
             if path == "/api/cases":
                 self._send_json(store.list_cases())
+                return
+            if path == "/api/scenarios":
+                self._send_json(store.list_scenarios())
                 return
             if path == "/api/export/csv":
                 csv_bytes = store.export_csv().encode("utf-8")
@@ -587,6 +701,10 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                     saved = store.save_case(body)
                     self._send_json(saved, 201)
                     return
+                if path == "/api/scenarios":
+                    created = store.add_scenario(body)
+                    self._send_json(created, 201)
+                    return
                 if path.startswith("/api/cases/") and path.endswith("/review"):
                     cid = path.split("/")[3]
                     ok = store.review_case(
@@ -608,7 +726,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Omega Virtual OT 6.0 Desktop Operating Theatre Server")
+    parser = argparse.ArgumentParser(description="Omega Virtual OT 6.5 Desktop Operating Theatre Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8760)
     parser.add_argument("--db", type=Path, default=None)
@@ -616,7 +734,7 @@ def main() -> int:
 
     server = create_server(args.host, args.port, args.db)
     addr, bound_port = server.server_address
-    print(f"Omega Virtual OT 6.0 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"Omega Virtual OT 6.5 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

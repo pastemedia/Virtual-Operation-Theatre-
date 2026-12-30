@@ -1,8 +1,9 @@
-// Omega Virtual OT 6.4 — Multi-Specialty Operating Theatre Controller
-// Supports Cholecystectomy, Appendectomy, Vascular Trauma, Inguinal Hernia (TAPP), and
-// Emergency Tube Thoracostomy with 3D WebGL viewport, axial CT/CTA, WHO Time-Out,
-// OSATS/GOALS debriefs, Interactive Kinematic Replay, 5-Specialty Curriculum Analytics,
-// procedural OR audio, live waveforms, and SQLite persistence.
+// Omega Virtual OT 6.5 — Multi-Specialty Operating Theatre Controller
+// Supports 6 Specialties (18 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
+// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, and Laparoscopic Sleeve Gastrectomy
+// with 3D WebGL viewport, axial CT/CTA, WHO Time-Out, OSATS/GOALS debriefs,
+// Timed OSCE Exam Mode & Custom Scenario Builder, Interactive Kinematic Replay,
+// 6-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
 (function () {
   'use strict';
 
@@ -11,9 +12,11 @@
   const { VASCULAR_CASES, VASCULAR_WHO_ITEMS, VASCULAR_TOOLS, VascularCase } = window.OmegaVascular;
   const { HERNIA_CASES, HERNIA_WHO_ITEMS, HERNIA_TOOLS, HerniaTAPPCase } = window.OmegaHernia;
   const { THORACOSTOMY_CASES, THORACOSTOMY_WHO_ITEMS, THORACOSTOMY_TOOLS, ThoracostomyCase } = window.OmegaThoracostomy;
+  const { GASTRECTOMY_CASES, GASTRECTOMY_WHO_ITEMS, GASTRECTOMY_TOOLS, GastrectomyCase } = window.OmegaGastrectomy;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
+  const { DEFAULT_OSCE_PRESETS, normalizeScenario, evaluateOSCE } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
   const { LaparoscopicScene } = window.OmegaScene;
@@ -21,6 +24,7 @@
   const $ = (id) => document.getElementById(id);
   const STORAGE_KEY_SURGEONS = 'omega.v6.surgeons';
   const STORAGE_KEY_CASES = 'omega.v6.cases';
+  const STORAGE_KEY_SCENARIOS = 'omega.v6.scenarios';
 
   const PROCEDURES = {
     cholecystectomy: {
@@ -118,6 +122,25 @@
       ],
       create: (caseId) => new ThoracostomyCase(caseId),
     },
+    gastrectomy: {
+      title: 'Laparoscopic Sleeve Gastrectomy',
+      cases: GASTRECTOMY_CASES,
+      whoItems: GASTRECTOMY_WHO_ITEMS,
+      tools: GASTRECTOMY_TOOLS,
+      ctHeading: 'Pre-Op Upper GI Bariatric Axial CT',
+      safetyHeading: '36 Fr Bougie & Incisura Calibration View',
+      retractLabel: 'Retract Greater Curvature',
+      defaultCase: 'standard_obesity',
+      phases: [
+        { id: 'briefing', label: '1. Bariatric Time-Out' },
+        { id: 'greater_curve', label: '2. Short Gastrics' },
+        { id: 'bougie_calibration', label: '3. 36 Fr Bougie' },
+        { id: 'staple_transection', label: '4. 5× EndoGIA' },
+        { id: 'hemostasis_leak', label: '5. Leak Test' },
+        { id: 'specimen_extract', label: '6. Extract Remnant' },
+      ],
+      create: (caseId) => new GastrectomyCase(caseId),
+    },
   };
 
   const DEFAULT_SURGEONS = [
@@ -128,6 +151,9 @@
   let apiOnline = false;
   let surgeons = [];
   let savedCases = [];
+  let customScenarios = [];
+  let activeExam = null;
+  let examCrisisTriggered = false;
   let activeSurgeonId = 'surg_1';
   let activeProcedure = 'cholecystectomy';
   let sim = PROCEDURES.cholecystectomy.create('standard_cholelithiasis');
@@ -174,9 +200,11 @@
     try {
       surgeons = JSON.parse(localStorage.getItem(STORAGE_KEY_SURGEONS) || 'null') || DEFAULT_SURGEONS.slice();
       savedCases = JSON.parse(localStorage.getItem(STORAGE_KEY_CASES) || '[]');
+      customScenarios = JSON.parse(localStorage.getItem(STORAGE_KEY_SCENARIOS) || '[]');
     } catch {
       surgeons = DEFAULT_SURGEONS.slice();
       savedCases = [];
+      customScenarios = [];
     }
     if (!surgeons.length) surgeons = DEFAULT_SURGEONS.slice();
     activeSurgeonId = surgeons[0].id;
@@ -186,6 +214,7 @@
     try {
       localStorage.setItem(STORAGE_KEY_SURGEONS, JSON.stringify(surgeons));
       localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(savedCases.slice(0, 100)));
+      localStorage.setItem(STORAGE_KEY_SCENARIOS, JSON.stringify(customScenarios.slice(0, 50)));
     } catch {}
   }
 
@@ -196,9 +225,10 @@
       return;
     }
     try {
-      const [sRes, cRes] = await Promise.all([fetch('/api/surgeons'), fetch('/api/cases')]);
+      const [sRes, cRes, scRes] = await Promise.all([fetch('/api/surgeons'), fetch('/api/cases'), fetch('/api/scenarios')]);
       if (sRes.ok) surgeons = await sRes.json();
       if (cRes.ok) savedCases = await cRes.json();
+      if (scRes.ok) customScenarios = await scRes.json();
       if (!surgeons.length) surgeons = DEFAULT_SURGEONS.slice();
       if (!surgeons.some((s) => s.id === activeSurgeonId)) activeSurgeonId = surgeons[0].id;
       renderSurgeonSelector();
@@ -206,6 +236,27 @@
       loadLocalState();
       renderSurgeonSelector();
     }
+  }
+
+  async function saveCustomScenario(raw) {
+    const scenario = normalizeScenario(raw);
+    if (apiOnline) {
+      try {
+        const res = await fetch('/api/scenarios', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(scenario),
+        });
+        if (res.ok) {
+          const saved = await res.json();
+          await loadSurgeonsAndCases();
+          return saved;
+        }
+      } catch {}
+    }
+    customScenarios.unshift(scenario);
+    persistLocalState();
+    return scenario;
   }
 
   async function createSurgeonProfile(name, role, institution) {
@@ -281,7 +332,7 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed),
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed || record.metrics.pleuralEntryConfirmed || record.metrics.bougieConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
@@ -415,6 +466,28 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'gastrectomy') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Bariatric WHO Time-Out', 'Review Upper GI axial CT (fundus, spleen, short gastrics, left lobe) and complete all 5 Bariatric WHO Time-Out checks before mobilization.'];
+        case 'greater_curve':
+          return ['Mobilize Greater Curvature & Short Gastrics', 'Use Harmonic Scalpel [2] across all 4 amber zones from 5 cm proximal to pylorus up to the left crus. Stay strictly MEDIAL to the crimson Splenic Hilum danger ring!'];
+        case 'bougie_calibration':
+          return sim.bougieInserted
+            ? ['Confirm 36 Fr Bougie & Incisura Calibration', '36 Fr calibration bougie is seated snugly along the lesser curvature! Verify incisura patency and click "Confirm Bougie Calibration".']
+            : ['Insert 36 Fr Calibration Bougie', 'Click "Insert 36 Fr Bougie" below the viewport so anesthesia advances the calibration tube along the lesser curvature before stapling.'];
+        case 'staple_transection':
+          return ['Sequential 60 mm Linear EndoGIA Stapling (5 Loads)', 'Select 60 mm Linear Stapler [3] and fire 5 sequential cyan loads strictly LATERAL to the 36 Fr bougie from antrum to Angle of His. Never fire medially across the incisura!'];
+        case 'hemostasis_leak':
+          return ['Staple-Line Hemostasis & Methylene-Blue Leak Test', 'Control any bleeding with Hemostatic Clip/Gauze [6] + Suction [5], then select Leak Test [4] and check both blue staple-line zones (Incisura & Angle of His).'];
+        case 'specimen_extract':
+          return sim.specimenExtracted
+            ? ['Sleeve Gastrectomy Ready to Finalize', 'Excluded gastric remnant extracted cleanly via 15 mm port! Click "End Operation & OSATS Debrief".']
+            : ['Extract Excluded Gastric Remnant', 'Methylene-blue leak test is negative! Click "Extract Gastric Remnant" below the viewport, then finish for your OSATS debrief.'];
+        default:
+          return ['Laparoscopic Sleeve Gastrectomy Complete', '36 Fr calibrated sleeve with negative leak test and dry hemostasis.'];
+      }
+    }
     if (activeProcedure === 'thoracostomy') {
       switch (sim.phase) {
         case 'briefing':
@@ -532,9 +605,10 @@
     const isVasc = activeProcedure === 'vascular';
     const isHernia = activeProcedure === 'hernia';
     const isThor = activeProcedure === 'thoracostomy';
+    const isGast = activeProcedure === 'gastrectomy';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
-    $('hudPhase').textContent = `${title.toUpperCase()} · ${toolName}`;
+    $('hudPhase').textContent = `${activeExam ? '[OSCE] ' : ''}${title.toUpperCase()} · ${toolName}`;
     $('opPhaseTitle').textContent = title;
     $('opGuidance').textContent = guide;
 
@@ -552,7 +626,27 @@
     const mins = Math.floor(sim.elapsedSeconds / 60);
     const secs = Math.floor(sim.elapsedSeconds % 60);
     $('valTimer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    if (isThor) {
+
+    const osceBox = $('osceTimerBox');
+    if (activeExam) {
+      osceBox.hidden = false;
+      const rem = Math.max(0, activeExam.timeLimitS - sim.elapsedSeconds);
+      const rm = Math.floor(rem / 60);
+      const rs = Math.floor(rem % 60);
+      $('valOsceTimer').textContent = `${String(rm).padStart(2, '0')}:${String(rs).padStart(2, '0')}`;
+      $('valOsceTimer').style.color = rem <= 30 ? '#ff6470' : '#ffbe55';
+      $('examBtn').classList.add('active-pill');
+      $('examBtn').textContent = 'OSCE: ACTIVE';
+    } else {
+      osceBox.hidden = true;
+      $('examBtn').classList.remove('active-pill');
+      $('examBtn').textContent = 'OSCE Exam';
+    }
+    $('autoRetractBtn').disabled = Boolean(activeExam && !activeExam.autoRetractAllowed);
+
+    if (isGast) {
+      $('hudTelemetry').textContent = `30° SCOPE · CO₂ 15 mmHg · 36 Fr ${sim.bougieInserted ? 'IN' : 'OUT'} · LOADS ${sim.metrics.staplesFired}/5`;
+    } else if (isThor) {
       $('hudTelemetry').textContent = `5TH ICS · LUNG ${Math.round(sim.lungExpansionPct)}% · PLEURAL AIR ${Math.round(sim.pleuralAirPct)}% · FLUID ${Math.round(sim.pleuralBloodMl)} mL`;
     } else if (isVasc) {
       $('hudTelemetry').textContent = `CLAMP ${sim.clampTimeSeconds.toFixed(1)}s / ${sim.config.maxIschemiaS}s · POOL ${sim.poolMl.toFixed(0)} mL · ${sim.flowRestored ? 'FLOW RESTORED' : sim.vesselsClamped ? 'CLAMPED' : 'OPEN BLEED'}`;
@@ -564,79 +658,99 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isThor
+    const items = isGast
       ? [
-          ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
-          ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
-          ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
+          ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
+          ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
+          ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
         ]
-      : isHernia
+      : isThor
         ? [
-            ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-            ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-            ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+            ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+            ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+            ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
           ]
-        : isVasc
+        : isHernia
           ? [
-              ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-              ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-              ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+              ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+              ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+              ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
             ]
-          : isApp
+          : isVasc
             ? [
-                ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-                ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-                ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+                ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+                ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
               ]
-            : [
-                ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-                ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-                ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-              ];
+            : isApp
+              ? [
+                  ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                  ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                  ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                ]
+              : [
+                  ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                  ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                  ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+                ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isThor
-      ? sim.pleuralEntryConfirmed
-      : isHernia
-        ? sim.mpoConfirmed
-        : isVasc
-          ? sim.edgesConfirmed
-          : isApp
-            ? sim.baseViewConfirmed
-            : sim.cvsConfirmed;
+    const confirmed = isGast
+      ? sim.bougieConfirmed
+      : isThor
+        ? sim.pleuralEntryConfirmed
+        : isHernia
+          ? sim.mpoConfirmed
+          : isVasc
+            ? sim.edgesConfirmed
+            : isApp
+              ? sim.baseViewConfirmed
+              : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isThor
+    cvsBtn.textContent = isGast
       ? confirmed
-        ? 'Pleural Entry Confirmed ✓'
-        : 'Confirm Pleural Entry'
-      : isHernia
+        ? 'Bougie Calibration Confirmed ✓'
+        : 'Confirm Bougie Calibration'
+      : isThor
         ? confirmed
-          ? 'CV-MPO Confirmed ✓'
-          : 'Confirm CV-MPO'
-        : isVasc
+          ? 'Pleural Entry Confirmed ✓'
+          : 'Confirm Pleural Entry'
+        : isHernia
           ? confirmed
-            ? 'Intimal Prep Confirmed ✓'
-            : 'Confirm Intimal Edge Prep'
-          : isApp
+            ? 'CV-MPO Confirmed ✓'
+            : 'Confirm CV-MPO'
+          : isVasc
             ? confirmed
-              ? 'Cecal Base View Confirmed ✓'
-              : 'Confirm Cecal Base View'
-            : confirmed
-              ? 'Critical View of Safety Confirmed ✓'
-              : 'Confirm Critical View of Safety';
+              ? 'Intimal Prep Confirmed ✓'
+              : 'Confirm Intimal Edge Prep'
+            : isApp
+              ? confirmed
+                ? 'Cecal Base View Confirmed ✓'
+                : 'Confirm Cecal Base View'
+              : confirmed
+                ? 'Critical View of Safety Confirmed ✓'
+                : 'Confirm Critical View of Safety';
 
-    const bagBtn = $('bagSpecimenBtn');
-    bagBtn.hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
-    const meshBtn = $('deployMeshBtn');
-    meshBtn.hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
-    const sealBtn = $('verifyWaterSealBtn');
-    sealBtn.hidden = !(isThor && sim.phase === 'secure_verify' && sim.metrics.suturesPlaced >= sim.metrics.suturesTotal && !sim.waterSealVerified);
+    $('bagSpecimenBtn').hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
+    $('deployMeshBtn').hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
+    $('verifyWaterSealBtn').hidden = !(isThor && sim.phase === 'secure_verify' && sim.metrics.suturesPlaced >= sim.metrics.suturesTotal && !sim.waterSealVerified);
+    $('insertBougieBtn').hidden = !(isGast && sim.phase === 'bougie_calibration' && !sim.bougieInserted);
+    $('extractRemnantBtn').hidden = !(isGast && sim.phase === 'specimen_extract' && !sim.specimenExtracted);
 
     const m = sim.metrics;
-    if (isThor) {
+    if (isGast) {
+      $('opMetrics').innerHTML = `
+        <span>Short Gastrics</span><b>${m.mobilizationCleared} / ${m.mobilizationTotal}</b>
+        <span>36 Fr Bougie</span><b style="color:${m.bougieConfirmed ? '#65f0d8' : '#ffbe5c'}">${m.bougieConfirmed ? 'Calibrated ✓' : m.bougieInserted ? 'Inserted' : 'Pending'}</b>
+        <span>60 mm EndoGIA</span><b>${m.staplesFired} / ${m.staplesTotal} loads</b>
+        <span>Methylene Leak Test</span><b>${m.leakChecksPassed} / ${m.leakChecksTotal} Neg</b>
+        <span>Remnant Extraction</span><b>${m.specimenExtracted ? 'Extracted ✓' : 'Pending'}</b>
+        <span>Spleen / Incisura</span><b style="color:${m.spleenInjury || m.strictureInjury ? '#ff6a78' : '#65f0d8'}">${m.spleenInjury ? 'SPLEEN INJURY!' : m.strictureInjury ? 'STRICTURED!' : 'Protected ✓'}</b>
+      `;
+    } else if (isThor) {
       $('opMetrics').innerHTML = `
         <span>Incision / Kelly</span><b>${m.incisionCleared}/2 · ${m.dissectionCleared}/3 layers</b>
         <span>360° Finger Sweep</span><b>${m.sweepCleared}/2 · ${m.pleuralEntryConfirmed ? 'Confirmed ✓' : 'Pending'}</b>
@@ -761,6 +875,22 @@
     tierEl.textContent = assessment.tier;
     tierEl.className = 'badge ' + (assessment.tier === 'Attending Ready' || assessment.tier === 'Proficient' ? 'live' : assessment.tier === 'Developing' ? 'warn' : 'critical');
 
+    const osceBanner = $('debriefOsceBanner');
+    if (activeExam) {
+      const osceRes = evaluateOSCE(record, assessment, activeExam);
+      note.osceExam = osceRes;
+      osceBanner.hidden = false;
+      osceBanner.style.borderColor = osceRes.passed ? '#2f8b67' : '#b53545';
+      osceBanner.style.background = osceRes.passed ? '#0b2621' : '#2b1017';
+      osceBanner.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <div><h3 style="margin:0;color:${osceRes.passed ? '#65f2d6' : '#ff8b97'}">${osceRes.verdict} — ${osceRes.title}</h3>
+        <div style="font-size:12px;color:#cfe4f2;margin-top:3px">${osceRes.reasons.join(' · ')}</div></div>
+        <span class="badge ${osceRes.passed ? 'live' : 'critical'}">${osceRes.durationS}s / ${osceRes.timeLimitS}s</span>
+      </div>`;
+    } else {
+      osceBanner.hidden = true;
+    }
+
     if (assessment.criticalSafetyEvents.length) {
       $('debriefSafety').hidden = false;
       $('debriefSafetyList').innerHTML = assessment.criticalSafetyEvents.map((e) => `<li>${e}</li>`).join('');
@@ -820,14 +950,21 @@
                   `  Lung Expansion / Seal:   ${f.lungExpansionPct}% expanded · Water-Seal ${f.waterSealVerified ? 'Tidaling Confirmed ✓' : 'Pending'}`,
                   `  VAN / Diaphragm Safety:  VAN ${f.vanInjury ? 'INJURY!' : 'Intact ✓'} · Organ ${f.organInjury ? 'INJURY!' : 'Intact ✓'}`,
                 ]
-              : [
-                  `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                  `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                  `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-                ];
+              : pType === 'gastrectomy'
+                ? [
+                    `  Greater Curve / Short G: ${f.greaterCurvatureMobilized} · 36 Fr Bougie ${f.bougieCalibrated ? 'Calibrated ✓' : 'Pending'}`,
+                    `  Linear EndoGIA Stapler:  ${f.stapleLoadsFired}`,
+                    `  Methylene-Blue Leak:     ${f.methyleneBlueLeakTest} · Remnant ${f.specimenExtracted ? 'Extracted ✓' : 'Pending'}`,
+                    `  Spleen / Incisura Safe:  Spleen ${f.spleenInjury ? 'INJURY!' : 'Intact ✓'} · Incisura ${f.strictureInjury ? 'STRICTURED!' : 'Patent ✓'}`,
+                  ]
+                : [
+                    `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                    `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                    `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                  ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.4 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.5 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1235,6 +1372,18 @@
         updateHud();
       }
     });
+    $('insertBougieBtn').addEventListener('click', () => {
+      if (typeof sim.insertBougie === 'function' && sim.insertBougie()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
+    $('extractRemnantBtn').addEventListener('click', () => {
+      if (typeof sim.extractSpecimen === 'function' && sim.extractSpecimen()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1254,7 +1403,7 @@
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
           sim.setJawAngle(0);
-        } else if (activeProcedure === 'hernia' || activeProcedure === 'thoracostomy') {
+        } else if (activeProcedure === 'hernia' || activeProcedure === 'thoracostomy' || activeProcedure === 'gastrectomy') {
           sim.selectTool('clipper');
           sim.setJawAngle(0);
         } else {
@@ -1274,6 +1423,10 @@
 
     $('toggleGuides').addEventListener('click', () => {
       if (!scene) return;
+      if (activeExam && !activeExam.guidesAllowed) {
+        showAlarm({ level: 'warn', text: 'Guides are locked OFF during Blind OSCE Examination mode!' });
+        return;
+      }
       scene.showGuides = !scene.showGuides;
       $('toggleGuides').textContent = `Guides: ${scene.showGuides ? 'ON' : 'OFF'}`;
       $('toggleGuides').classList.toggle('active-pill', scene.showGuides);
@@ -1328,6 +1481,37 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
 
+    $('examBtn').addEventListener('click', async () => {
+      await loadSurgeonsAndCases();
+      populateCustomCases($('customProcedure').value);
+      renderExamDialog();
+      $('examDialog').showModal();
+    });
+    $('closeExamBtn').addEventListener('click', () => $('examDialog').close());
+    $('exitOsceBtn').addEventListener('click', () => {
+      exitOsceExam();
+      $('examDialog').close();
+    });
+    $('customProcedure').addEventListener('change', (e) => populateCustomCases(e.target.value));
+    $('saveScenarioBtn').addEventListener('click', async () => {
+      const proc = $('customProcedure').value;
+      const title = $('customTitle').value.trim() || `Custom ${PROCEDURES[proc]?.title || proc} OSCE`;
+      const created = await saveCustomScenario({
+        title,
+        procedureType: proc,
+        caseId: $('customCase').value,
+        timeLimitS: Number($('customTimeLimit').value) || 240,
+        passingScore: Number($('customPassingScore').value) || 85,
+        crisisAtS: Number($('customCrisisAt').value) || 0,
+        guidesAllowed: !$('customBlindMode').checked,
+        autoRetractAllowed: !$('customBlindMode').checked,
+        author: (surgeons.find((s) => s.id === activeSurgeonId) || surgeons[0])?.name || 'Attending Instructor',
+      });
+      $('customTitle').value = '';
+      launchOsceExam(created);
+      $('examDialog').close();
+    });
+
     $('portfolioBtn').addEventListener('click', async () => {
       await loadSurgeonsAndCases();
       $('facultyReviewBox').hidden = true;
@@ -1362,6 +1546,69 @@
     });
 
     window.addEventListener('resize', () => scene && scene.resize());
+  }
+
+  function populateCustomCases(procId) {
+    const sel = $('customCase');
+    const meta = PROCEDURES[procId] || PROCEDURES.gastrectomy;
+    sel.innerHTML = '';
+    for (const c of Object.values(meta.cases)) {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = `${c.label} (${c.difficulty})`;
+      sel.appendChild(opt);
+    }
+  }
+
+  function launchOsceExam(scenario) {
+    const cfg = normalizeScenario(scenario);
+    activeExam = cfg;
+    examCrisisTriggered = false;
+    startNewCase(cfg.caseId, cfg.procedureType);
+    if (scene) {
+      scene.showGuides = !!cfg.guidesAllowed;
+      $('toggleGuides').textContent = `Guides: ${scene.showGuides ? 'ON' : 'OFF'}`;
+      $('toggleGuides').classList.toggle('active-pill', scene.showGuides);
+    }
+    showAlarm({
+      level: 'warn',
+      text: `OSCE EXAM STARTED: ${cfg.title} (${cfg.timeLimitS}s limit · Pass ≥ ${cfg.passingScore}${cfg.guidesAllowed ? '' : ' · Blind Mode'})`,
+    });
+    updateHud();
+  }
+
+  function exitOsceExam() {
+    activeExam = null;
+    examCrisisTriggered = false;
+    if (scene) {
+      scene.showGuides = true;
+      $('toggleGuides').textContent = 'Guides: ON';
+      $('toggleGuides').classList.add('active-pill');
+    }
+    updateHud();
+  }
+
+  function renderExamDialog() {
+    $('exitOsceBtn').hidden = !activeExam;
+    const allScenarios = [...customScenarios, ...DEFAULT_OSCE_PRESETS];
+    const box = $('oscePresetList');
+    box.innerHTML = '';
+    for (const sc of allScenarios) {
+      const card = document.createElement('div');
+      card.className = 'domain-card';
+      card.innerHTML = `
+        <div style="font-weight:700;font-size:12.5px;color:#e4f2fb">${sc.title}</div>
+        <div style="font-size:11px;color:#93b3c8;margin:4px 0 8px">
+          ${PROCEDURES[sc.procedureType]?.title || sc.procedureType} · ${sc.timeLimitS}s · Pass ≥ ${sc.passingScore} · ${sc.guidesAllowed ? 'Guided' : 'Blind Exam'}${sc.crisisAtS > 0 ? ` · Crisis @ ${sc.crisisAtS}s` : ''}
+        </div>
+        <button class="primary" style="width:100%;padding:5px 8px;font-size:11.5px">Launch OSCE Station</button>
+      `;
+      card.querySelector('button').addEventListener('click', () => {
+        launchOsceExam(sc);
+        $('examDialog').close();
+      });
+      box.appendChild(card);
+    }
   }
 
   function togglePause() {
@@ -1403,6 +1650,11 @@
         accumulator -= 0.02;
       }
 
+      if (activeExam && activeExam.crisisAtS > 0 && !examCrisisTriggered && sim.elapsedSeconds >= activeExam.crisisAtS) {
+        examCrisisTriggered = true;
+        sim.triggerArterialBleed(`OSCE Scheduled Crisis @ ${activeExam.crisisAtS}s`);
+      }
+
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
       audio.setCautery(!['vascular', 'thoracostomy'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
@@ -1432,6 +1684,8 @@
     startNewCase,
     openDebrief,
     openReplay,
+    launchOsceExam,
+    exitOsceExam,
     updateHud,
   };
 

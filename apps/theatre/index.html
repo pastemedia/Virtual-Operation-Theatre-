@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="6.4.0">
+  <meta name="omega-version" content="6.5.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 6.4 · Multi-Specialty Surgical Operating Theatre</title>
+  <title>Omega Virtual OT 6.5 · Multi-Specialty Surgical Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Multi-Specialty Operating Theatre</div>
-        <div class="brand-sub">Version 6.4 · 5 Specialties · 15 Clinical Cases · Replay &amp; Curriculum</div>
+        <div class="brand-sub">Version 6.5 · 6 Specialties · 18 Clinical Cases · OSCE Exam &amp; Replay</div>
       </div>
     </div>
     <div class="toolbar">
@@ -28,6 +28,7 @@
           <option value="vascular">Vascular Trauma &amp; Arterial Repair</option>
           <option value="hernia">Laparoscopic Inguinal Hernia (TAPP)</option>
           <option value="thoracostomy">Emergency Tube Thoracostomy</option>
+          <option value="gastrectomy">Laparoscopic Sleeve Gastrectomy</option>
         </select>
       </label>
       <label>Case
@@ -37,6 +38,7 @@
       <button id="toggleGuides" class="active-pill" title="Toggle anatomical overlays">Guides: ON</button>
       <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
       <button id="pauseBtn" title="Pause simulation (P)">Pause</button>
+      <button id="examBtn" title="Launch Timed OSCE Exam or create custom instructor scenarios">OSCE Exam</button>
       <button id="portfolioBtn">Surgeon Log &amp; Curriculum</button>
       <button id="resetCaseBtn">New Case</button>
     </div>
@@ -52,9 +54,15 @@
       <div class="vital-cell"><span class="vital-label">EtCO₂ / Press</span><span id="valCo2" class="vital-val v-etco2">36 / 12</span></div>
       <div class="vital-cell"><span class="vital-label">EBL (mL)</span><span id="valEbl" class="vital-val v-ebl">0</span></div>
     </div>
-    <div style="text-align:right">
-      <div class="vital-label">OPERATIVE TIME</div>
-      <div id="valTimer" class="vital-val" style="color:#e9f4fc">00:00</div>
+    <div style="display:flex;gap:14px;align-items:center;justify-content:flex-end">
+      <div id="osceTimerBox" hidden style="text-align:right">
+        <div class="vital-label" style="color:#ffbe55">OSCE EXAM</div>
+        <div id="valOsceTimer" class="vital-val" style="color:#ffbe55">04:00</div>
+      </div>
+      <div style="text-align:right">
+        <div class="vital-label">OPERATIVE TIME</div>
+        <div id="valTimer" class="vital-val" style="color:#e9f4fc">00:00</div>
+      </div>
     </div>
   </section>
 
@@ -80,6 +88,8 @@
           <button id="bagSpecimenBtn" hidden class="primary" title="Retrieve divided appendix in Endobag">Extract in Endobag</button>
           <button id="deployMeshBtn" hidden class="primary" title="Unroll 15x10 cm macroporous polypropylene mesh over MPO">Deploy 15×10 cm Mesh</button>
           <button id="verifyWaterSealBtn" hidden class="primary" title="Confirm water-seal tidaling, sentinel hole intrapleural & re-expanded lung">Confirm Water-Seal Tidaling</button>
+          <button id="insertBougieBtn" hidden class="primary" title="Anesthesia advances 36 Fr calibration bougie along lesser curvature">Insert 36 Fr Bougie</button>
+          <button id="extractRemnantBtn" hidden class="primary" title="Extract excluded gastric remnant specimen via 15 mm port">Extract Gastric Remnant</button>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -165,7 +175,7 @@
   </main>
 
   <div class="disclaimer-bar">
-    Omega Virtual OT 6.4 · Multi-specialty surgical training &amp; engineering simulation platform. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
+    Omega Virtual OT 6.5 · Multi-specialty surgical training &amp; OSCE simulation platform. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
   </div>
 
   <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
@@ -181,6 +191,8 @@
         <div id="debriefTier" class="badge">Incomplete</div>
       </div>
     </div>
+
+    <div id="debriefOsceBanner" class="card" style="margin-bottom:10px" hidden></div>
 
     <div id="debriefSafety" class="card" style="border-color:#b53545;background:#2b1017;margin-bottom:12px" hidden>
       <h3 style="color:#ff8b97">Critical Safety Events</h3>
@@ -218,13 +230,13 @@
 
     <div class="card" style="margin-bottom:10px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <h3 style="margin:0">5-Specialty Competency Progression</h3>
+        <h3 style="margin:0">6-Specialty Competency Progression</h3>
         <div style="display:flex;align-items:center;gap:8px">
           <select id="curriculumSurgeonFilter" aria-label="Filter curriculum by surgeon" style="font-size:11.5px"></select>
           <span id="curriculumCompletionBadge" class="badge live">0% Autonomous</span>
         </div>
       </div>
-      <canvas id="curriculumChartCanvas" class="replay-canvas" width="780" height="165" aria-label="Specialty mastery bars and longitudinal OSATS learning curve"></canvas>
+      <canvas id="curriculumChartCanvas" class="replay-canvas" width="780" height="175" aria-label="Specialty mastery bars and longitudinal OSATS learning curve"></canvas>
       <div id="curriculumGrid" class="curriculum-grid"></div>
     </div>
 
@@ -315,6 +327,48 @@
     <div class="card" style="margin-top:8px;padding:8px 10px">
       <h3 style="margin-bottom:4px">Jump to Coaching Event</h3>
       <div id="replayCueChips" class="cue-strip"></div>
+    </div>
+  </dialog>
+
+  <!-- Timed OSCE Exam Mode & Instructor Custom Scenario Builder Modal -->
+  <dialog id="examDialog">
+    <div class="debrief-head">
+      <div>
+        <div class="brand-sub">TIMED OSCE EXAMINATION &amp; INSTRUCTOR SCENARIO BUILDER</div>
+        <h2 style="margin:4px 0 0">Surgical OSCE Stations &amp; Custom Exams</h2>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button id="exitOsceBtn" class="danger" hidden>Exit Active OSCE</button>
+        <button id="closeExamBtn" class="primary">Close</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <h3>Standard &amp; Saved OSCE Exam Stations</h3>
+      <div id="oscePresetList" class="domain-grid" style="margin:6px 0 0"></div>
+    </div>
+
+    <div class="card">
+      <h3>Create Custom Instructor Scenario (Persisted to SQLite)</h3>
+      <div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,0.9fr) minmax(0,1.2fr);gap:8px;margin-top:8px">
+        <input id="customTitle" type="text" placeholder="e.g. PGY-4 Bariatric Sleeve Timed Exam">
+        <select id="customProcedure" aria-label="Custom scenario specialty">
+          <option value="cholecystectomy">Lap. Cholecystectomy</option>
+          <option value="appendectomy">Lap. Appendectomy</option>
+          <option value="vascular">Vascular Trauma</option>
+          <option value="hernia">Inguinal Hernia (TAPP)</option>
+          <option value="thoracostomy">Emergency Thoracostomy</option>
+          <option value="gastrectomy" selected>Sleeve Gastrectomy</option>
+        </select>
+        <select id="customCase" aria-label="Custom scenario base case"></select>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <label style="font-size:12px;color:#9fc0d6">Time Limit (s) <input id="customTimeLimit" type="number" min="30" max="900" value="240" style="width:74px"></label>
+        <label style="font-size:12px;color:#9fc0d6">Pass Score <input id="customPassingScore" type="number" min="60" max="100" value="85" style="width:64px"></label>
+        <label style="font-size:12px;color:#9fc0d6">Crisis Bleed @ (s, 0=off) <input id="customCrisisAt" type="number" min="0" max="300" value="0" style="width:64px"></label>
+        <label style="font-size:12px;color:#cfe4f2"><input id="customBlindMode" type="checkbox" checked> Blind Exam (Guides OFF)</label>
+        <button id="saveScenarioBtn" class="primary" style="margin-left:auto">Save &amp; Launch OSCE</button>
+      </div>
     </div>
   </dialog>
 

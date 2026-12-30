@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -300,6 +300,8 @@
         this._renderHerniaField(sim, pulsePhase);
       } else if (sim.procedureType === 'thoracostomy') {
         this._renderThoracostomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'gastrectomy') {
+        this._renderGastrectomyField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -308,7 +310,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -351,6 +353,127 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderGastrectomyField(sim, pulsePhase) {
+      const T = this.T;
+      const stapleFrac = sim.metrics.staplesFired / Math.max(1, sim.metrics.staplesTotal);
+
+      // 1. Retracted Left Hepatic Lobe (superior-medial warm reddish-brown)
+      const liverGeo = new T.SphereGeometry(16, 28, 22);
+      liverGeo.scale(1.35, 0.58, 0.5);
+      const liver = new T.Mesh(
+        liverGeo,
+        new T.MeshStandardMaterial({ color: 0x7d322c, roughness: 0.34, bumpMap: this.tissueBump, bumpScale: 0.16 })
+      );
+      liver.position.set(-16, 19, -4.5);
+      this.dynamicGroup.add(liver);
+
+      // 2. Spleen & Splenic Hilum Danger Zone (upper-right lateral deep burgundy!)
+      const spCenter = sim.anatomy.spleenCenter;
+      const spleenGeo = new T.SphereGeometry(6.2, 26, 20);
+      spleenGeo.scale(0.95, 1.35, 0.65);
+      const spleen = new T.Mesh(
+        spleenGeo,
+        new T.MeshStandardMaterial({ color: sim.spleenInjury ? 0xc4182a : 0x5c1926, roughness: 0.25, bumpMap: this.tissueBump, bumpScale: 0.18 })
+      );
+      spleen.position.set(spCenter[0], spCenter[1], -1.8);
+      this.dynamicGroup.add(spleen);
+      if (this.showGuides || sim.spleenInjury) {
+        this.guidesGroup.add(
+          this._makeRing(spCenter[0], spCenter[1], 1.2, sim.config.spleenDangerRadius - 0.5, sim.config.spleenDangerRadius, 0xff3b4e, sim.spleenInjury ? 0.72 : 0.28)
+        );
+      }
+
+      // 3. Calibrated Tubular Gastric Sleeve (medial lesser curvature)
+      const sleevePts = [
+        [-9.2, 16.5, -0.5],
+        [-9.0, 8.0, 0.1],
+        [-8.4, -1.0, 0.2],
+        [-6.2, -10.0, 0.0],
+        [-1.0, -16.5, -0.6],
+      ];
+      this.dynamicGroup.add(
+        this._makeTube(sleevePts, 3.6, sim.strictureInjury ? 0xa33240 : 0xd07c86, {
+          roughness: 0.28,
+          bumpMap: this.tissueBump,
+          bumpScale: 0.15,
+        })
+      );
+
+      // 4. Lateral Excluded Gastric Fundus & Greater Curvature Remnant (drifts laterally once divided & vanishes when extracted!)
+      if (!sim.specimenExtracted) {
+        const sepX = stapleFrac * 5.2;
+        const remnantGeo = new T.SphereGeometry(9.2, 28, 22);
+        remnantGeo.scale(0.88, 1.55, 0.55);
+        const remnant = new T.Mesh(
+          remnantGeo,
+          new T.MeshStandardMaterial({
+            color: stapleFrac >= 1 ? 0xa8606c : 0xc9737e,
+            roughness: 0.3,
+            bumpMap: this.tissueBump,
+            bumpScale: 0.18,
+          })
+        );
+        remnant.position.set(2.5 + sepX, 1.5, -0.8);
+        this.dynamicGroup.add(remnant);
+      }
+
+      // 5. 36 Fr Calibration Bougie (translucent glowing cyan tube visible along lesser curvature once inserted!)
+      if (sim.bougieInserted) {
+        const bPts = sim.anatomy.bougiePath.map((p) => [p[0], p[1], 1.85]);
+        this.dynamicGroup.add(
+          this._makeTube(bPts, 1.25, 0x56f0dc, { transparent: true, opacity: 0.62, roughness: 0.2 })
+        );
+      }
+
+      // 6. Gastrocolic Ligament & Short Gastric Vascular Pedicles (Phase 2 — shrink & dissolve as Harmonic divides them!)
+      for (const site of sim.anatomy.mobilizationSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const pedicle = this._makeTube(
+          [
+            [site.pos[0] - 3.0, site.pos[1], -0.2],
+            [site.pos[0] + 3.5, site.pos[1] + 0.8, -0.5],
+          ],
+          0.65 * remain + 0.22 + 0.05 * pulsePhase,
+          site.id === 'mob_shortg' ? 0xc82638 : 0xdebe72,
+          { roughness: 0.32 }
+        );
+        this.dynamicGroup.add(pedicle);
+        if (this.showGuides && sim.phase === 'greater_curve') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.1, 2.65, 0xffbe55, 0.94));
+        }
+      }
+
+      // 7. 5 Sequential 60 mm EndoGIA Linear Triple-Row Titanium Staple Loads (Phase 4)
+      for (let i = 0; i < sim.anatomy.stapleTargets.length; i++) {
+        const t = sim.anatomy.stapleTargets[i];
+        if (t.fired) {
+          const stapleBar = new T.Mesh(
+            new T.BoxGeometry(0.85, 5.4, 0.75),
+            new T.MeshStandardMaterial({ color: 0xe2eef8, metalness: 0.88, roughness: 0.18 })
+          );
+          stapleBar.position.set(t.pos[0], t.pos[1], 1.65);
+          this.dynamicGroup.add(stapleBar);
+        } else if (this.showGuides && sim.phase === 'staple_transection' && i === sim.metrics.staplesFired) {
+          this.guidesGroup.add(this._makeRing(t.pos[0], t.pos[1], 2.6, 1.8, 2.35, 0x5ef2d6, 0.96));
+        }
+      }
+
+      // 8. Methylene-Blue / Saline Leak Test Checkpoints (Phase 5)
+      for (const ls of sim.anatomy.leakSites) {
+        if (ls.checked) {
+          const glow = new T.Mesh(
+            new T.RingGeometry(0.8, 1.65, 24),
+            new T.MeshBasicMaterial({ color: 0x3ba8ff, transparent: true, opacity: 0.78, side: T.DoubleSide })
+          );
+          glow.position.set(ls.pos[0], ls.pos[1], 2.2);
+          this.dynamicGroup.add(glow);
+        } else if (this.showGuides && sim.phase === 'hemostasis_leak') {
+          this.guidesGroup.add(this._makeRing(ls.pos[0], ls.pos[1], 2.6, 1.8, 2.35, 0x57b8ff, 0.96));
+        }
+      }
     }
 
     _renderThoracostomyField(sim, pulsePhase) {

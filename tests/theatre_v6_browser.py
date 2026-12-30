@@ -465,14 +465,104 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/5 Specialties Autonomous progression chart!
+                # Open Surgeon Log & Curriculum and verify 5/6 Specialties Autonomous before completing Sleeve Gastrectomy
+                page.click("#portfolioBtn")
+                page.wait_for_selector("#portfolioDialog[open]")
+                curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
+                assert "83% Autonomous (5/6 Specialties)" in curr_badge_5, f"Unexpected 5/6 curriculum badge: {curr_badge_5}"
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
+                page.click("#closePortfolioBtn")
+
+                # 11. Timed OSCE Examination Mode & Custom Scenario Builder -> Laparoscopic Sleeve Gastrectomy (6th specialty)
+                page.click("#examBtn")
+                page.wait_for_selector("#examDialog[open]")
+                page.fill("#customTitle", "PGY-4 Blind Sleeve Gastrectomy OSCE")
+                page.select_option("#customProcedure", "gastrectomy")
+                page.select_option("#customCase", "standard_obesity")
+                page.fill("#customTimeLimit", "240")
+                page.fill("#customPassingScore", "85")
+                page.fill("#customCrisisAt", "0")
+                page.check("#customBlindMode")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "15_osce_builder.png"))
+
+                # Save scenario to SQLite & launch Blind Timed OSCE Exam
+                page.click("#saveScenarioBtn")
+                page.wait_for_function("() => !document.getElementById('examDialog').open")
+                page.wait_for_function("() => !document.getElementById('osceTimerBox').hidden")
+                assert "Guides: OFF" in (page.locator("#toggleGuides").text_content() or ""), "Blind OSCE must lock Guides OFF"
+                assert page.locator("#autoRetractBtn").is_disabled(), "Blind OSCE must disable Auto-Retract"
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      // Manual lateral traction (since Auto-Retract is locked in Blind OSCE)
+                      sim.moveLeft(10, 4);
+                      sim.toggleLeftGrasp();
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.mobilizationSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 60 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#insertBougieBtn")
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      for (const t of sim.anatomy.stapleTargets) {
+                        sim.moveRight(t.pos[0], t.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 10; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "16_gastrectomy_bougie_stapler.png"))
+
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('shears');
+                      for (const leak of sim.anatomy.leakSites) {
+                        sim.moveRight(leak.pos[0], leak.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 10; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#extractRemnantBtn")
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                gast_score = page.locator("#debriefScore").text_content()
+                gast_tier = page.locator("#debriefTier").text_content()
+                osce_verdict = page.locator("#debriefOsceBanner").text_content() or ""
+                assert "/100" in gast_score, f"Unexpected Sleeve Gastrectomy OSATS score: {gast_score}"
+                assert "OSCE PASS" in osce_verdict, f"Expected OSCE PASS verdict banner, got: {osce_verdict}"
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (6/6 Specialties)
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (5/5 Specialties)" in curr_badge, f"Unexpected curriculum badge: {curr_badge}"
+                assert "100% Autonomous (6/6 Specialties)" in curr_badge, f"Unexpected 6/6 curriculum badge: {curr_badge}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
+                    page.screenshot(path=str(screenshot_dir / "17_curriculum_6_specialties.png"))
                 page.click("#closePortfolioBtn")
 
                 browser.close()
@@ -482,9 +572,10 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.4 Playwright E2E -> Chole {score_text} + Append {app_score} + "
-            f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} ({thor_tier}) + "
-            f"Replay ({cue_count} cues) + Curriculum ({curr_badge}), SQLite verified"
+            f"PASS Omega Virtual OT 6.5 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
+            f"Sleeve {gast_score} ({gast_tier}, OSCE PASS) + Replay ({cue_count} cues) + "
+            f"Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

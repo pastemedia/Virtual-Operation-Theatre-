@@ -730,6 +730,115 @@
     ctx.restore();
   }
 
+  function drawGastrectomyCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'standard_obesity';
+    const showLabels = options.showLabels !== false;
+    const isRev = caseId === 'revisional_band_sleeve';
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+    ctx.save();
+
+    // Thickened bariatric abdominal wall & subcutaneous fat
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.45, h * 0.36, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(28);
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = shade(72);
+    ctx.stroke();
+
+    // Peritoneal cavity boundary
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.36, h * 0.27, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(42);
+    ctx.fill();
+
+    // Spine & Aorta
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.17, 15, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shade(175);
+    ctx.beginPath();
+    ctx.arc(cx + 6, cy + h * 0.08, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Enlarged fatty left & right hepatic lobes (image LEFT anterior)
+    ctx.fillStyle = shade(88);
+    ctx.beginPath();
+    ctx.ellipse(cx - w * 0.16, cy - h * 0.06, w * 0.17, h * 0.15, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distended Stomach (Fundus / Body — image RIGHT anterior)
+    const stomX = cx + w * 0.09;
+    const stomY = cy - h * 0.08 + (z - 12) * 0.5;
+    ctx.fillStyle = '#111920';
+    ctx.beginPath();
+    ctx.ellipse(stomX, stomY, 32, 23, 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isRev ? shade(172) : shade(120);
+    ctx.lineWidth = isRev ? 3.5 : 2.2;
+    ctx.stroke();
+
+    // Spleen & Splenic Hilum (image FAR RIGHT posterior)
+    const splX = cx + w * 0.25;
+    const splY = cy + h * 0.06;
+    ctx.fillStyle = shade(112);
+    ctx.beginPath();
+    ctx.ellipse(splX, splY, 20, 14, 0.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Short gastric vascular arcade between stomach fundus and spleen
+    ctx.strokeStyle = '#ff7b89';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(stomX + 22, stomY + 8);
+    ctx.lineTo(splX - 12, splY - 6);
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx - w * 0.16, cy - h * 0.06, 10, 36, 'Steatotic Liver', '#8fe6d6', false);
+      annotate(stomX, stomY, w - 10, 34, isRev ? 'Fibrotic Gastric Fundus' : 'Gastric Fundus / Body', '#ffd17a', true);
+      annotate(splX, splY, w - 10, h - 24, 'Spleen / Short Gastrics', '#ff7b89', true);
+      annotate(cx + 6, cy + h * 0.08, 10, h - 24, 'Aorta / Left Crus', '#8eb6d8', false);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`UPPER GI AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · BARIATRIC`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -744,6 +853,9 @@
     if (options.procedureType === 'thoracostomy') {
       return drawThoracostomyCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'gastrectomy') {
+      return drawGastrectomyCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -754,6 +866,7 @@
     drawVascularCTASlice,
     drawHerniaCTSlice,
     drawThoracostomyCTSlice,
+    drawGastrectomyCTSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

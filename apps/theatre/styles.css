@@ -59,13 +59,15 @@ html, body {
   flex-wrap: wrap;
 }
 
-select, button, input[type="text"], textarea {
+select, button, input[type="text"], input[type="number"], textarea {
   font: inherit;
   color: var(--text);
   background: #13283a;
   border: 1px solid #2b4d67;
   border-radius: 7px;
   padding: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 button {
@@ -495,7 +497,7 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 
 .curriculum-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 8px;
   margin-top: 8px;
 }

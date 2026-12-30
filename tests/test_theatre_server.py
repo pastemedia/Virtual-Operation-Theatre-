@@ -45,20 +45,25 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.4", body)
+        self.assertIn("Omega Virtual OT 6.5", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
         self.assertIn("OmegaHernia", body)
         self.assertIn("OmegaThoracostomy", body)
+        self.assertIn("OmegaGastrectomy", body)
+        self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
 
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.4.0")
-        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy"])
+        self.assertEqual(data["version"], "6.5.0")
+        self.assertEqual(
+            data["procedures"],
+            ["cholecystectomy", "appendectomy", "vascular", "hernia", "thoracostomy", "gastrectomy"],
+        )
         self.assertTrue(Path(data["dbPath"]).exists())
 
         # When local Pulse binaries are not staged, /api/live/pulse/step returns 503 without mocking
@@ -66,6 +71,96 @@ class TheatreServerTests(unittest.TestCase):
             with self.assertRaises(urllib.request.HTTPError) as ctx:
                 self._post("/api/live/pulse/step", {"level": 1})
             self.assertEqual(ctx.exception.code, 503)
+
+    def test_custom_scenarios_and_gastrectomy_note(self):
+        # Initially empty custom scenarios table
+        s0, body0, _ = self._get("/api/scenarios")
+        self.assertEqual(s0, 200)
+        self.assertEqual(json.loads(body0), [])
+
+        # Persist a custom instructor OSCE scenario
+        s_post, created = self._post(
+            "/api/scenarios",
+            {
+                "title": "PGY-4 Blind Sleeve OSCE",
+                "procedureType": "gastrectomy",
+                "caseId": "standard_obesity",
+                "timeLimitS": 210,
+                "passingScore": 88,
+                "crisisAtS": 20,
+                "guidesAllowed": False,
+                "autoRetractAllowed": False,
+                "author": "Dr. A. Sharma",
+            },
+        )
+        self.assertEqual(s_post, 201)
+        self.assertTrue(created["id"].startswith("scn_"))
+        self.assertEqual(created["procedureType"], "gastrectomy")
+        self.assertEqual(created["guidesAllowed"], False)
+
+        # Verify GET /api/scenarios returns persisted scenario
+        s_list, body_list, _ = self._get("/api/scenarios")
+        self.assertEqual(s_list, 200)
+        scenarios = json.loads(body_list)
+        self.assertEqual(len(scenarios), 1)
+        self.assertEqual(scenarios[0]["title"], "PGY-4 Blind Sleeve OSCE")
+        self.assertEqual(scenarios[0]["timeLimitS"], 210)
+        self.assertEqual(scenarios[0]["crisisAtS"], 20)
+
+        # Verify gastrectomy case + OSCE exam verdict renders in HTML operative note
+        s_save, saved = self._post(
+            "/api/cases",
+            {
+                "surgeonId": "surg_1",
+                "record": {
+                    "version": "6.5.0",
+                    "procedureType": "gastrectomy",
+                    "caseId": "standard_obesity",
+                    "caseLabel": "Class III Obesity Sleeve Gastrectomy (BMI 44.2)",
+                    "completed": True,
+                    "durationS": 96.5,
+                    "engineSource": "SYNTHETIC",
+                    "metrics": {"bougieConfirmed": True, "spleenInjury": False, "strictureInjury": False, "eblMl": 8.0},
+                },
+                "assessment": {"verified": True, "compositeScore": 96, "tier": "Attending Ready"},
+                "note": {
+                    "surgeon": {"name": "Dr. A. Sharma", "role": "PGY-3 Resident", "institution": "Sim Lab"},
+                    "patient": {"id": "SIM-SG-8410", "ageSex": "39F", "asa": "ASA III"},
+                    "procedure": {"type": "gastrectomy", "title": "Laparoscopic Sleeve Gastrectomy", "caseLabel": "Class III Obesity"},
+                    "osceExam": {
+                        "verdict": "OSCE PASS",
+                        "title": "PGY-4 Blind Sleeve OSCE",
+                        "durationS": 96.5,
+                        "timeLimitS": 210,
+                        "passingScore": 88,
+                        "reasons": ["All OSCE technical, safety & timing criteria met"],
+                    },
+                    "safetyChecklist": {
+                        "whoTimeOutCompleted": True,
+                        "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True, "label": "36 Fr Bougie"},
+                    },
+                    "operativeFindings": {
+                        "greaterCurvatureMobilized": "4/4",
+                        "bougieCalibrated": True,
+                        "stapleLoadsFired": "5/5 (60 mm EndoGIA)",
+                        "methyleneBlueLeakTest": "2/2 Negative",
+                        "specimenExtracted": True,
+                        "spleenInjury": False,
+                        "strictureInjury": False,
+                        "complications": ["None recorded"],
+                    },
+                    "assessment": {"domains": []},
+                    "disclaimer": "Synthetic training record only.",
+                },
+            },
+        )
+        self.assertEqual(s_save, 201)
+        s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
+        self.assertEqual(s_note, 200)
+        self.assertIn("Omega Virtual OT 6.5", note_html)
+        self.assertIn("OSCE PASS", note_html)
+        self.assertIn("5/5 (60 mm EndoGIA)", note_html)
+        self.assertIn("2/2 Negative", note_html)
 
     def test_surgeon_case_faculty_and_exports(self):
         # Add surgeon profile
@@ -80,7 +175,7 @@ class TheatreServerTests(unittest.TestCase):
         case_payload = {
             "surgeonId": surgeon["id"],
             "record": {
-                "version": "6.3.0",
+                "version": "6.5.0",
                 "procedureType": "cholecystectomy",
                 "caseId": "standard_cholelithiasis",
                 "caseLabel": "Symptomatic Cholelithiasis",
