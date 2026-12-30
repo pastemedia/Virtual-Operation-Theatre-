@@ -296,6 +296,98 @@ def main() -> int:
                 vasc_score = page.locator("#debriefScore").text_content()
                 vasc_tier = page.locator("#debriefTier").text_content()
                 assert "/100" in vasc_score, f"Unexpected Vascular OSATS score: {vasc_score}"
+                page.click("#closeDebriefBtn")
+
+                # 9. Switch Procedure -> Laparoscopic Inguinal Hernia Repair (TAPP) + Interactive Kinematic Replay
+                page.select_option("#procedureSelect", "hernia")
+                page.select_option("#caseSelect", "indirect_inguinal")
+                page.locator("#ctSlice").fill("14")
+                page.locator("#ctSlice").dispatch_event("input")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "09_hernia_mpo_ct.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.flapSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 60 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.sacSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 70 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.click("#deployMeshBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      for (const t of sim.anatomy.tackTargets) {
+                        sim.moveRight(t.pos[0], t.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 12; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "10_hernia_mesh_tacks.png"))
+
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('shears');
+                      for (const c of sim.anatomy.closureSites) {
+                        sim.moveRight(c.pos[0], c.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 12; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                hernia_score = page.locator("#debriefScore").text_content()
+                hernia_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in hernia_score, f"Unexpected Hernia OSATS score: {hernia_score}"
+
+                # Launch Interactive Operative Kinematic Replay directly from Debrief
+                page.click("#openReplayBtn")
+                page.wait_for_selector("#replayDialog[open]")
+                cue_count = page.locator("#replayCueChips .cue-chip").count()
+                assert cue_count >= 3, f"Expected >= 3 coaching cue chips in Replay, got {cue_count}"
+                page.locator("#replayCueChips .cue-chip").nth(1).click()
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "11_operative_replay.png"))
+                page.click("#closeReplayBtn")
+                page.click("#closeDebriefBtn")
+
+                # Verify Replay button inside SQLite Faculty Portfolio loads persisted replayFrames via /api/cases/<id>
+                page.click("#portfolioBtn")
+                page.wait_for_selector("#portfolioDialog[open]")
+                page.locator("#portfolioRows button[data-replay]").first.click()
+                page.wait_for_selector("#replayDialog[open]")
+                replay_meta = page.locator("#replayMeta").text_content()
+                assert "telemetry frames @ 5 Hz" in replay_meta, f"Unexpected replay meta: {replay_meta}"
+                page.click("#closeReplayBtn")
+                page.click("#closePortfolioBtn")
 
                 browser.close()
         finally:
@@ -304,8 +396,9 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.2 Playwright E2E -> Chole {score_text} ({tier_text}) + "
-            f"Appendectomy {app_score} ({app_tier}) + Vascular {vasc_score} ({vasc_tier}), SQLite + Faculty verified"
+            f"PASS Omega Virtual OT 6.3 Playwright E2E -> Chole {score_text} ({tier_text}) + "
+            f"Appendectomy {app_score} ({app_tier}) + Vascular {vasc_score} ({vasc_tier}) + "
+            f"Hernia TAPP {hernia_score} ({hernia_tier}) + Kinematic Replay ({cue_count} cues), SQLite + Faculty verified"
         )
     return 0
 

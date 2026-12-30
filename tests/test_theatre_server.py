@@ -45,16 +45,18 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.2", body)
+        self.assertIn("Omega Virtual OT 6.3", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
+        self.assertIn("OmegaHernia", body)
+        self.assertIn("OmegaReplay", body)
 
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.2.0")
-        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular"])
+        self.assertEqual(data["version"], "6.3.0")
+        self.assertEqual(data["procedures"], ["cholecystectomy", "appendectomy", "vascular", "hernia"])
         self.assertTrue(Path(data["dbPath"]).exists())
 
         # When local Pulse binaries are not staged, /api/live/pulse/step returns 503 without mocking
@@ -72,22 +74,32 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertEqual(surgeon["name"], "Dr. Priya Nair")
 
-        # Save completed case
+        # Save completed case including 5 Hz replayFrames
         case_payload = {
             "surgeonId": surgeon["id"],
             "record": {
+                "version": "6.3.0",
+                "procedureType": "cholecystectomy",
                 "caseId": "standard_cholelithiasis",
                 "caseLabel": "Symptomatic Cholelithiasis",
                 "completed": True,
                 "durationS": 112.4,
                 "engineSource": "SYNTHETIC",
                 "metrics": {"cvsConfirmed": True, "cbdInjury": False, "eblMl": 14.5},
+                "replayFrames": [
+                    [0.0, -14.0, 8.0, 18.0, -4.0, "dissector", "exposure", 74, 120, 0.0],
+                    [12.4, -18.0, 12.0, 2.0, 4.0, "clipper", "clip_divide", 78, 118, 14.5],
+                ],
+                "events": [
+                    {"s": 0.0, "type": "who_timeout_complete", "detail": "WHO Time-Out completed"},
+                    {"s": 12.4, "type": "operation_complete", "detail": "Operation completed"},
+                ],
             },
             "assessment": {"verified": True, "compositeScore": 94, "tier": "Attending Ready"},
             "note": {
                 "surgeon": {"name": surgeon["name"], "role": surgeon["role"], "institution": surgeon["institution"]},
                 "patient": {"id": "SIM-CH-1042", "ageSex": "52F", "asa": "ASA II"},
-                "procedure": {"title": "Laparoscopic Cholecystectomy", "caseLabel": "Symptomatic Cholelithiasis"},
+                "procedure": {"type": "cholecystectomy", "title": "Laparoscopic Cholecystectomy", "caseLabel": "Symptomatic Cholelithiasis"},
                 "safetyChecklist": {
                     "whoTimeOutCompleted": True,
                     "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True},
@@ -126,6 +138,14 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(len(cases), 1)
         self.assertEqual(cases[0]["compositeScore"], 94)
         self.assertEqual(cases[0]["facultyVerdict"], "Approved")
+
+        # Verify GET /api/cases/<id> returns full persisted record & replayFrames for Operative Replay
+        s_detail, detail_body, _ = self._get(f"/api/cases/{cid}")
+        self.assertEqual(s_detail, 200)
+        detail = json.loads(detail_body)
+        self.assertEqual(detail["id"], cid)
+        self.assertEqual(len(detail["record"]["replayFrames"]), 2)
+        self.assertEqual(detail["record"]["replayFrames"][1][5], "clipper")
 
         # Verify print-ready operative note HTML escapes untrusted characters
         s_note, note_html, _ = self._get(f"/api/cases/{cid}/operative-note")

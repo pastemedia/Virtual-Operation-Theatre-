@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="6.2.0">
+  <meta name="omega-version" content="6.3.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 6.2 · Multi-Specialty Surgical Operating Theatre</title>
+  <title>Omega Virtual OT 6.3 · Multi-Specialty Surgical Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Multi-Specialty Operating Theatre</div>
-        <div class="brand-sub">Version 6.2 · Cholecystectomy · Appendectomy · Vascular Trauma</div>
+        <div class="brand-sub">Version 6.3 · Cholecystectomy · Appendectomy · Vascular · Hernia TAPP</div>
       </div>
     </div>
     <div class="toolbar">
@@ -26,6 +26,7 @@
           <option value="cholecystectomy">Laparoscopic Cholecystectomy</option>
           <option value="appendectomy">Laparoscopic Appendectomy</option>
           <option value="vascular">Vascular Trauma &amp; Arterial Repair</option>
+          <option value="hernia">Laparoscopic Inguinal Hernia (TAPP)</option>
         </select>
       </label>
       <label>Case
@@ -76,6 +77,7 @@
           <button id="autoRetractBtn" title="Position left atraumatic grasper into optimal retraction">Lock Hartmann Retraction</button>
           <button id="leftGraspBtn" title="Toggle left-hand grasper (G)">Left Grasp (G)</button>
           <button id="bagSpecimenBtn" hidden class="primary" title="Retrieve divided appendix in Endobag">Extract in Endobag</button>
+          <button id="deployMeshBtn" hidden class="primary" title="Unroll 15x10 cm macroporous polypropylene mesh over MPO">Deploy 15×10 cm Mesh</button>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -161,7 +163,7 @@
   </main>
 
   <div class="disclaimer-bar">
-    Omega Virtual OT 6.0 · Surgical training &amp; engineering simulation platform. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
+    Omega Virtual OT 6.3 · Surgical training &amp; engineering simulation platform. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
   </div>
 
   <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
@@ -192,6 +194,7 @@
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px">
       <span id="saveStatus" style="margin-right:auto;align-self:center;font-size:12px;color:#62ebd3"></span>
+      <button id="openReplayBtn">Operative Replay</button>
       <button id="printNoteBtn">Print / Save PDF Note</button>
       <button id="exportJsonBtn">Export JSON</button>
       <button id="closeDebriefBtn" class="primary">Close &amp; Return</button>
@@ -239,7 +242,7 @@
             <th>Case</th>
             <th>Score</th>
             <th>Tier</th>
-            <th>CVS</th>
+            <th>Safety</th>
             <th>EBL</th>
             <th>Faculty</th>
             <th>Actions</th>
@@ -264,6 +267,40 @@
         <button id="cancelFacultyBtn">Cancel</button>
         <button id="saveFacultyBtn" class="primary">Save Faculty Sign-off</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Interactive Operative Kinematic Replay & Coaching Scrubber Modal -->
+  <dialog id="replayDialog" style="padding:16px 20px">
+    <div class="debrief-head" style="padding-bottom:8px;margin-bottom:10px;flex-wrap:nowrap">
+      <div style="min-width:0">
+        <div class="brand-sub">OPERATIVE KINEMATIC REPLAY &amp; COACHING SCRUBBER</div>
+        <h2 id="replayTitle" style="margin:2px 0 0;font-size:18px;line-height:1.25">Operative Replay</h2>
+        <div id="replayMeta" style="font-size:12px;color:#92afc4;margin-top:2px"></div>
+      </div>
+      <button id="closeReplayBtn" class="primary" style="flex-shrink:0">Close Replay</button>
+    </div>
+
+    <div id="replayStats" class="vitals-grid" style="margin-bottom:8px;padding:8px 10px;background:#102436;border-radius:10px;border:1px solid #264257"></div>
+
+    <canvas id="replayKinematicCanvas" class="replay-canvas" width="780" height="295" aria-label="Top-down bimanual surgical instrument trajectory replay"></canvas>
+    <canvas id="replayVitalsCanvas" class="replay-canvas" width="780" height="104" style="margin-top:6px" aria-label="Synchronized hemodynamic and EBL chart"></canvas>
+
+    <div class="replay-controls" style="margin-top:8px;padding:6px 10px">
+      <button id="replayPlayBtn" class="primary">Pause</button>
+      <select id="replaySpeedSelect" aria-label="Replay speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+      <input id="replayScrubber" type="range" min="0" max="1" step="0.05" value="0" style="flex:1;accent-color:#4de8cf" aria-label="Operative replay timeline scrubber">
+      <span id="replayTimeLabel" style="font:600 12px ui-monospace,monospace;color:#dcebf7;min-width:105px;text-align:right">0.0s / 0.0s</span>
+    </div>
+
+    <div class="card" style="margin-top:8px;padding:8px 10px">
+      <h3 style="margin-bottom:4px">Jump to Coaching Event</h3>
+      <div id="replayCueChips" class="cue-strip"></div>
     </div>
   </dialog>
 

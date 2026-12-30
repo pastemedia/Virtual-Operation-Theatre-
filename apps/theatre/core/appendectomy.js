@@ -202,6 +202,7 @@
         eblMl: 0,
       };
       this.vitalHistory = [];
+      this.replayFrames = [];
       this.events = [];
       this.tractionGoodTicks = 0;
       this.tractionTotalTicks = 0;
@@ -705,6 +706,7 @@
       }
 
       if (this.tick % 25 === 0) this._recordVital();
+      if (this.tick % 10 === 0) this._recordReplayFrame();
     }
 
     get readyToFinish() {
@@ -734,6 +736,7 @@
         this.logEvent('operation_ended_early', `Ended early during phase: ${this.phase}`);
       }
       this._recordVital();
+      this._recordReplayFrame();
       return this.exportRecord();
     }
 
@@ -749,9 +752,25 @@
       });
     }
 
+    _recordReplayFrame() {
+      if (this.replayFrames.length >= 1200) this.replayFrames.shift();
+      this.replayFrames.push([
+        Number(this.elapsedSeconds.toFixed(2)),
+        Number(this.leftTip[0].toFixed(1)),
+        Number(this.leftTip[1].toFixed(1)),
+        Number(this.rightTip[0].toFixed(1)),
+        Number(this.rightTip[1].toFixed(1)),
+        this.rightTool,
+        this.phase,
+        Math.round(this.vitals.hr),
+        Math.round(this.vitals.sys),
+        Number(this.vitals.eblMl.toFixed(1)),
+      ]);
+    }
+
     exportRecord() {
       return {
-        version: '6.1.0',
+        version: '6.3.0',
         procedureType: 'appendectomy',
         procedureTitle: this.procedureTitle,
         caseId: this.caseId,
@@ -766,6 +785,7 @@
         metrics: { ...this.metrics },
         vitals: { ...this.vitals },
         vitalHistory: this.vitalHistory.slice(),
+        replayFrames: this.replayFrames.slice(),
         events: this.events.slice(),
       };
     }

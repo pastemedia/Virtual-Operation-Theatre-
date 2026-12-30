@@ -1,0 +1,500 @@
+// Interactive Operative Kinematic Replay & Coaching Analytics Engine (v6.3)
+// Analyzes 5 Hz instrument trajectories, bimanual path economy, coaching event markers,
+// and renders synchronized 2D top-down kinematic + hemodynamic playback canvases.
+(function (root) {
+  'use strict';
+
+  const MM_PER_UNIT = 2.2;
+
+  function parseFrame(f) {
+    if (!Array.isArray(f) || f.length < 7) return null;
+    return {
+      s: Number(f[0]) || 0,
+      lx: Number(f[1]) || 0,
+      ly: Number(f[2]) || 0,
+      rx: Number(f[3]) || 0,
+      ry: Number(f[4]) || 0,
+      tool: String(f[5] || 'dissector'),
+      phase: String(f[6] || 'unknown'),
+      hr: Number(f[7]) || 72,
+      sys: Number(f[8]) || 120,
+      eblMl: Number(f[9]) || 0,
+    };
+  }
+
+  const CUE_CATALOG = {
+    who_timeout_complete: { label: 'WHO Time-Out', severity: 'info' },
+    cvs_confirmed: { label: 'CVS Verified', severity: 'good' },
+    base_view_confirmed: { label: 'Base & Ureter View', severity: 'good' },
+    intimal_edges_confirmed: { label: 'Intimal Edges Ready', severity: 'good' },
+    mpo_confirmed: { label: 'CV-MPO Verified', severity: 'good' },
+    mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
+    doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
+    bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
+    bleed_controlled: { label: 'Hemostasis Achieved', severity: 'good' },
+    cbd_injury: { label: 'CBD Injury', severity: 'critical' },
+    ureter_injury: { label: 'Ureter Injury', severity: 'critical' },
+    nerve_vein_injury: { label: 'Nerve / Vein Injury', severity: 'critical' },
+    doom_violation: { label: 'Triangle of Doom Violation', severity: 'critical' },
+    pain_violation: { label: 'Triangle of Pain Violation', severity: 'critical' },
+    suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
+    fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
+    thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
+    premature_clip_attempt: { label: 'Premature Clip Block', severity: 'warn' },
+    premature_tack_attempt: { label: 'Premature Tack Block', severity: 'warn' },
+    premature_tack_blocked: { label: 'Premature Tack Block', severity: 'warn' },
+    wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
+    traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
+    operation_complete: { label: 'Operation Complete', severity: 'good' },
+  };
+
+  function coachingCues(record) {
+    const events = Array.isArray(record?.events) ? record.events : [];
+    const cues = [];
+    for (const ev of events) {
+      const meta = CUE_CATALOG[ev.type];
+      if (!meta) continue;
+      cues.push({
+        s: Number(ev.s) || 0,
+        type: ev.type,
+        label: meta.label,
+        severity: meta.severity,
+        detail: ev.detail || meta.label,
+      });
+    }
+    return cues;
+  }
+
+  function analyzeKinematics(record) {
+    const rawFrames = Array.isArray(record?.replayFrames) ? record.replayFrames : [];
+    const frames = rawFrames.map(parseFrame).filter(Boolean);
+    const cues = coachingCues(record);
+    const durationS =
+      Number(record?.durationS) ||
+      (frames.length ? frames[frames.length - 1].s : 0);
+
+    let leftUnits = 0;
+    let rightUnits = 0;
+    let toolSwitches = 0;
+    let leftMovingSteps = 0;
+    let rightMovingSteps = 0;
+    let peakHr = frames.length ? frames[0].hr : Number(record?.vitals?.hr) || 72;
+    let minSys = frames.length ? frames[0].sys : Number(record?.vitals?.sys) || 120;
+    let finalEblMl = frames.length ? frames[frames.length - 1].eblMl : Number(record?.metrics?.eblMl) || 0;
+
+    for (let i = 0; i < frames.length; i++) {
+      const cur = frames[i];
+      if (cur.hr > peakHr) peakHr = cur.hr;
+      if (cur.sys < minSys) minSys = cur.sys;
+      if (i === 0) continue;
+      const prev = frames[i - 1];
+      const dl = Math.hypot(cur.lx - prev.lx, cur.ly - prev.ly);
+      const dr = Math.hypot(cur.rx - prev.rx, cur.ry - prev.ry);
+      leftUnits += dl;
+      rightUnits += dr;
+      if (dl > 0.15) leftMovingSteps++;
+      if (dr > 0.15) rightMovingSteps++;
+      if (cur.tool !== prev.tool) toolSwitches++;
+    }
+
+    const leftPathMm = Number((leftUnits * MM_PER_UNIT).toFixed(1));
+    const rightPathMm = Number((rightUnits * MM_PER_UNIT).toFixed(1));
+    const totalPathMm = Number((leftPathMm + rightPathMm).toFixed(1));
+    const effDuration = Math.max(0.2, durationS);
+
+    return {
+      frameCount: frames.length,
+      durationS: Number(durationS.toFixed(2)),
+      leftPathMm,
+      rightPathMm,
+      totalPathMm,
+      leftPathCm: Number((leftPathMm / 10).toFixed(1)),
+      rightPathCm: Number((rightPathMm / 10).toFixed(1)),
+      totalPathCm: Number((totalPathMm / 10).toFixed(1)),
+      leftMeanSpeedMmS: Number((leftPathMm / effDuration).toFixed(1)),
+      rightMeanSpeedMmS: Number((rightPathMm / effDuration).toFixed(1)),
+      bimanualActivityRatio:
+        rightMovingSteps > 0 ? Number(Math.min(1, leftMovingSteps / rightMovingSteps).toFixed(2)) : 0,
+      toolExchanges: Math.max(toolSwitches, Number(record?.metrics?.toolExchanges) || 0),
+      peakHr: Math.round(peakHr),
+      minSys: Math.round(minSys),
+      finalEblMl: Number(finalEblMl.toFixed(1)),
+      criticalCueCount: cues.filter((c) => c.severity === 'critical').length,
+      warningCueCount: cues.filter((c) => c.severity === 'warn').length,
+      cues,
+    };
+  }
+
+  function frameAtTime(record, timeS) {
+    const rawFrames = Array.isArray(record?.replayFrames) ? record.replayFrames : [];
+    if (!rawFrames.length) return { index: -1, frame: null, frames: [] };
+    const frames = rawFrames.map(parseFrame).filter(Boolean);
+    if (!frames.length) return { index: -1, frame: null, frames: [] };
+    const t = Math.max(0, Number(timeS) || 0);
+    let idx = 0;
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].s <= t) idx = i;
+      else break;
+    }
+    return { index: idx, frame: frames[idx], frames };
+  }
+
+  function drawAnatomyBackdrop(ctx, pType, toX, toY) {
+    ctx.save();
+    if (pType === 'hernia') {
+      // Triangle of Doom (crimson) & Triangle of Pain (amber)
+      const fillTri = (pts, fill, stroke, label, lx, ly) => {
+        ctx.beginPath();
+        ctx.moveTo(toX(pts[0][0]), toY(pts[0][1]));
+        ctx.lineTo(toX(pts[1][0]), toY(pts[1][1]));
+        ctx.lineTo(toX(pts[2][0]), toY(pts[2][1]));
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = stroke;
+        ctx.font = '600 10px ui-monospace, monospace';
+        ctx.fillText(label, toX(lx), toY(ly));
+      };
+      fillTri([[2, -1], [-11, -20], [14, -20]], 'rgba(255,65,88,0.16)', 'rgba(255,95,112,0.75)', 'TRIANGLE OF DOOM', -6, -14);
+      fillTri([[2, -1], [14, -20], [32, -2]], 'rgba(255,188,66,0.14)', 'rgba(255,204,96,0.75)', 'TRIANGLE OF PAIN', 14, -7);
+
+      // Iliopubic tract & Cooper's ligament
+      ctx.strokeStyle = 'rgba(240,235,215,0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(toX(-26), toY(-1));
+      ctx.lineTo(toX(32), toY(-1));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(245,242,230,0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(toX(-24), toY(-5));
+      ctx.lineTo(toX(-5), toY(-3));
+      ctx.stroke();
+
+      // Inferior epigastric vessels
+      ctx.strokeStyle = 'rgba(230,68,84,0.8)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(toX(-2), toY(-2));
+      ctx.lineTo(toX(-3.5), toY(20));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(220,236,248,0.65)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText("COOPER'S LIG", toX(-24), toY(-7));
+      ctx.fillText('INF EPIGASTRIC', toX(-1.2), toY(18.5));
+    } else if (pType === 'vascular') {
+      // Main Artery + Vein + Nerve
+      ctx.strokeStyle = 'rgba(220,56,70,0.72)';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(toX(-32), toY(2));
+      ctx.lineTo(toX(32), toY(2));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(72,102,190,0.52)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(toX(-32), toY(-7.5));
+      ctx.lineTo(toX(32), toY(-7.5));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(235,214,148,0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(toX(-32), toY(-12.5));
+      ctx.lineTo(toX(32), toY(-12.5));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(235,244,252,0.65)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('ARTERIAL TRUNK (ARTERIOTOMY)', toX(-16), toY(6.5));
+      ctx.fillText('COMPANION VEIN / NERVE', toX(-14), toY(-15));
+    } else if (pType === 'appendectomy') {
+      // Cecum & Appendix & Ureter
+      ctx.fillStyle = 'rgba(205,132,126,0.18)';
+      ctx.strokeStyle = 'rgba(218,150,142,0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(toX(-16), toY(4), 38, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(214,108,108,0.72)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(toX(-10), toY(3));
+      ctx.lineTo(toX(2), toY(0));
+      ctx.lineTo(toX(14), toY(-5));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(240,218,128,0.6)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(toX(-8), toY(-20));
+      ctx.lineTo(toX(-12), toY(20));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(220,236,248,0.65)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('CECUM', toX(-22), toY(11));
+      ctx.fillText('APPENDIX', toX(4), toY(3.5));
+      ctx.fillText('URETER', toX(-18), toY(-17));
+    } else {
+      // Cholecystectomy: Gallbladder, Cystic Duct/Artery, CBD danger zone
+      ctx.fillStyle = 'rgba(84,158,112,0.18)';
+      ctx.strokeStyle = 'rgba(104,194,138,0.52)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(toX(-16), toY(10), 42, 24, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255,154,74,0.22)';
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(toX(12.5), toY(18));
+      ctx.lineTo(toX(13.0), toY(-18));
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(116,178,108,0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(toX(12.5), toY(18));
+      ctx.lineTo(toX(13.0), toY(-18));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(220,236,248,0.65)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('GALLBLADDER', toX(-24), toY(16));
+      ctx.fillText('CBD DANGER ZONE', toX(15), toY(-15));
+    }
+    ctx.restore();
+  }
+
+  function renderKinematicFrame(canvas, record, timeS) {
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.fillStyle = '#07111a';
+    ctx.fillRect(0, 0, w, h);
+
+    // Coordinate transform: surgical world x in [-34, 34], y in [-22, 22]
+    const padX = 28;
+    const padY = 26;
+    const toX = (wx) => padX + ((wx + 34) / 68) * (w - padX * 2);
+    const toY = (wy) => h - padY - ((wy + 22) / 44) * (h - padY * 2);
+
+    // Subtle millimeter grid
+    ctx.strokeStyle = 'rgba(115, 165, 200, 0.09)';
+    ctx.lineWidth = 1;
+    for (let gx = -30; gx <= 30; gx += 10) {
+      ctx.beginPath();
+      ctx.moveTo(toX(gx), padY);
+      ctx.lineTo(toX(gx), h - padY);
+      ctx.stroke();
+    }
+    for (let gy = -20; gy <= 20; gy += 10) {
+      ctx.beginPath();
+      ctx.moveTo(padX, toY(gy));
+      ctx.lineTo(w - padX, toY(gy));
+      ctx.stroke();
+    }
+
+    drawAnatomyBackdrop(ctx, record?.procedureType || 'cholecystectomy', toX, toY);
+
+    const { index, frame, frames } = frameAtTime(record, timeS);
+    if (!frames.length || !frame) {
+      ctx.fillStyle = '#8fa9be';
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.fillText('No kinematic telemetry frames recorded for this case.', 28, h / 2);
+      return;
+    }
+
+    // Draw Left-hand trajectory (mint) & Right-hand trajectory (amber) up to current playhead
+    const drawTrail = (isLeft, strokeBase) => {
+      for (let i = 1; i <= index; i++) {
+        const a = frames[i - 1];
+        const b = frames[i];
+        const ageRatio = 0.22 + 0.78 * (i / Math.max(1, index));
+        ctx.strokeStyle = strokeBase.replace('ALPHA', ageRatio.toFixed(2));
+        ctx.lineWidth = isLeft ? 2.0 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(toX(isLeft ? a.lx : a.rx), toY(isLeft ? a.ly : a.ry));
+        ctx.lineTo(toX(isLeft ? b.lx : b.rx), toY(isLeft ? b.ly : b.ry));
+        ctx.stroke();
+      }
+    };
+    drawTrail(true, 'rgba(94, 242, 214, ALPHA)');
+    drawTrail(false, 'rgba(255, 190, 85, ALPHA)');
+
+    // Mark coaching cues along the trajectory where they occurred
+    const cues = coachingCues(record);
+    for (const cue of cues) {
+      if (cue.s > frame.s + 0.05) continue;
+      const cueHit = frameAtTime(record, cue.s).frame;
+      if (!cueHit) continue;
+      const cx = toX(cueHit.rx);
+      const cy = toY(cueHit.ry);
+      ctx.beginPath();
+      ctx.arc(cx, cy, cue.severity === 'critical' ? 6.5 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle =
+        cue.severity === 'critical'
+          ? '#ff4d5c'
+          : cue.severity === 'warn'
+            ? '#ffb84d'
+            : cue.severity === 'good'
+              ? '#4ef2b8'
+              : '#6bb8ff';
+      ctx.fill();
+      ctx.strokeStyle = '#07111a';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    // Active Left Hand & Right Hand Tips
+    const lx = toX(frame.lx);
+    const ly = toY(frame.ly);
+    const rx = toX(frame.rx);
+    const ry = toY(frame.ry);
+
+    ctx.beginPath();
+    ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#5ef2d6';
+    ctx.fill();
+    ctx.strokeStyle = '#07111a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(rx, ry, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffbe55';
+    ctx.fill();
+    ctx.strokeStyle = '#07111a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.font = '700 11px ui-monospace, monospace';
+    ctx.fillStyle = '#5ef2d6';
+    ctx.fillText('L-GRASP', Math.min(w - 72, lx + 10), Math.max(18, ly - 8));
+    ctx.fillStyle = '#ffbe55';
+    ctx.fillText(`R-${frame.tool.toUpperCase()}`, Math.min(w - 92, rx + 10), Math.max(18, ry - 8));
+
+    // Top-left HUD strip
+    ctx.fillStyle = 'rgba(10, 22, 34, 0.84)';
+    ctx.fillRect(10, 8, 310, 24);
+    ctx.fillStyle = '#dcebf7';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(
+      `T=${frame.s.toFixed(1)}s · PHASE: ${frame.phase.replace(/_/g, ' ').toUpperCase()} · TOOL: ${frame.tool.toUpperCase()}`,
+      16,
+      24
+    );
+  }
+
+  function renderVitalsChart(canvas, record, timeS) {
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.fillStyle = '#08121c';
+    ctx.fillRect(0, 0, w, h);
+
+    const { frame, frames } = frameAtTime(record, timeS);
+    const maxS = Math.max(1, Number(record?.durationS) || (frames.length ? frames[frames.length - 1].s : 1));
+    const padL = 36;
+    const padR = 14;
+    const padT = 22;
+    const padB = 20;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const toX = (s) => padL + (Math.min(maxS, Math.max(0, s)) / maxS) * plotW;
+
+    // Horizontal reference lines
+    ctx.strokeStyle = 'rgba(130, 175, 208, 0.14)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 3; i++) {
+      const y = padT + (plotH * i) / 3;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+    }
+
+    if (frames.length >= 2) {
+      const drawSeries = (getter, minV, maxV, color) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        frames.forEach((f, idx) => {
+          const v = Math.max(minV, Math.min(maxV, getter(f)));
+          const x = toX(f.s);
+          const y = padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+      drawSeries((f) => f.hr, 50, 150, '#4ef2a8');
+      drawSeries((f) => f.sys, 60, 150, '#ffbe55');
+      drawSeries((f) => f.eblMl, 0, Math.max(120, ...frames.map((f) => f.eblMl + 10)), '#ff5964');
+    }
+
+    // Coaching cue tick pins along top of chart
+    for (const cue of coachingCues(record)) {
+      const cx = toX(cue.s);
+      ctx.strokeStyle =
+        cue.severity === 'critical'
+          ? 'rgba(255,77,92,0.75)'
+          : cue.severity === 'warn'
+            ? 'rgba(255,184,77,0.65)'
+            : 'rgba(78,242,184,0.6)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, padT + 9);
+      ctx.stroke();
+    }
+
+    // Playhead vertical line
+    const px = toX(timeS);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(px, padT - 4);
+    ctx.lineTo(px, h - padB);
+    ctx.stroke();
+
+    // Legend
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillStyle = '#4ef2a8';
+    ctx.fillText(`HR ${frame ? frame.hr : '--'} bpm`, padL, 14);
+    ctx.fillStyle = '#ffbe55';
+    ctx.fillText(`SYS ${frame ? frame.sys : '--'} mmHg`, padL + 105, 14);
+    ctx.fillStyle = '#ff5964';
+    ctx.fillText(`EBL ${frame ? frame.eblMl.toFixed(1) : '0.0'} mL`, padL + 225, 14);
+  }
+
+  const api = {
+    parseFrame,
+    coachingCues,
+    analyzeKinematics,
+    frameAtTime,
+    renderKinematicFrame,
+    renderVitalsChart,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else {
+    root.OmegaReplay = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

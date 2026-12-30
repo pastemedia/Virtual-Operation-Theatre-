@@ -176,8 +176,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -346,7 +346,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 6.2 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 6.3 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -360,7 +360,7 @@ def render_operative_note_html(row: dict) -> str:
 
   <h2>Safety Checklist &amp; Anatomical Safety View</h2>
   <p><b>WHO Surgical Safety Time-Out:</b> {'Completed prior to incision' if safety.get('whoTimeOutCompleted') else 'Incomplete'}<br>
-  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing'}</p>
+  <b>{esc(str(cvs.get('label', 'Strasberg Critical View of Safety')))}:</b> {'Confirmed (verified prior to ligation/clipping/suturing/tacking)' if cvs.get('confirmed') and cvs.get('verifiedBeforeClipping') else 'NOT verified prior to ligation/clipping/suturing/tacking'}</p>
 
   <h2>Operative Findings &amp; Hemostasis</h2>
   <p>{(
@@ -372,6 +372,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>Arterial Repair:</b> {esc(str(findings.get('suturesPlaced', 0)))}/6 continuous 5-0 Prolene sutures · <b>Clamp Ischemia Time:</b> {esc(str(findings.get('clampTimeS', 0)))} s<br>"
       f"<b>De-Air Sequence:</b> {'Distal clamp released first ✓' if findings.get('distalUnclampedFirst') else 'Non-standard'} · <b>Distal Doppler:</b> {'Triphasic confirmed ✓' if findings.get('dopplerVerified') else 'Not confirmed'}<br>"
   ) if proc.get('type') == 'vascular' else (
+      f"<b>Peritoneal Flap &amp; Sac Reduction:</b> Flap {esc(str(findings.get('peritonealFlapCleared', '0/3')))} · Sac/Cord {esc(str(findings.get('sacReducedAndParietalized', '0/3')))}<br>"
+      f"<b>15×10 cm Polypropylene Mesh:</b> {'Deployed ✓' if findings.get('meshDeployed') else 'Not deployed'} · <b>Safe Tacks:</b> {esc(str(findings.get('safeTacksPlaced', '0/4')))}<br>"
+      f"<b>Peritoneal Closure:</b> {esc(str(findings.get('peritonealClosureStitches', '0/3')))} stitches · <b>No-Tack Zones:</b> Doom {'VIOLATED' if findings.get('triangleOfDoomViolation') else 'Spared ✓'} · Pain {'VIOLATED' if findings.get('triangleOfPainViolation') else 'Spared ✓'}<br>"
+  ) if proc.get('type') == 'hernia' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -492,9 +496,9 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "6.2.0",
+                        "version": "6.3.0",
                         "dbPath": str(store.db_path),
-                        "procedures": ["cholecystectomy", "appendectomy", "vascular"],
+                        "procedures": ["cholecystectomy", "appendectomy", "vascular", "hernia"],
                         **engines,
                     }
                 )
@@ -526,6 +530,33 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 self.send_header("Content-Length", str(len(note_html)))
                 self.end_headers()
                 self.wfile.write(note_html)
+                return
+            if path.startswith("/api/cases/") and path.count("/") == 3:
+                cid = path.split("/")[3]
+                row = store.get_case(cid)
+                if not row:
+                    self._send_json({"error": "Case not found"}, 404)
+                    return
+                self._send_json(
+                    {
+                        "id": row["id"],
+                        "createdAt": row["created_at"],
+                        "surgeonId": row["surgeon_id"],
+                        "surgeonName": row["surgeon_name"],
+                        "surgeonRole": row["surgeon_role"],
+                        "caseId": row["case_id"],
+                        "caseLabel": row["case_label"],
+                        "completed": bool(row["completed"]),
+                        "verified": bool(row["verified"]),
+                        "compositeScore": row["composite_score"],
+                        "tier": row["tier"],
+                        "cvsConfirmed": bool(row["cvs_confirmed"]),
+                        "eblMl": row["ebl_ml"],
+                        "durationS": row["duration_s"],
+                        "record": json.loads(row["record_json"]),
+                        "note": json.loads(row["note_json"]),
+                    }
+                )
                 return
             self._send_json({"error": "Not found"}, 404)
 

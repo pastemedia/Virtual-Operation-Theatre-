@@ -291,11 +291,13 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = sim.procedureType !== 'appendectomy' && sim.procedureType !== 'vascular';
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
         this._renderVascularField(sim, pulsePhase);
+      } else if (sim.procedureType === 'hernia') {
+        this._renderHerniaField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -304,7 +306,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -347,6 +349,225 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderHerniaField(sim, pulsePhase) {
+      const T = this.T;
+
+      // 1. Preperitoneal abdominal wall (superior) & pelvic retroperitoneum (inferior)
+      const supWall = new T.Mesh(
+        new T.PlaneGeometry(78, 30, 12, 6),
+        new T.MeshStandardMaterial({
+          color: 0x8f3f48,
+          roughness: 0.46,
+          bumpMap: this.tissueBump,
+          bumpScale: 0.22,
+        })
+      );
+      supWall.position.set(0, 13.5, -3.4);
+      this.dynamicGroup.add(supWall);
+
+      const infBed = new T.Mesh(
+        new T.PlaneGeometry(78, 28, 12, 6),
+        new T.MeshStandardMaterial({
+          color: 0x73303a,
+          roughness: 0.52,
+          bumpMap: this.tissueBump,
+          bumpScale: 0.24,
+        })
+      );
+      infBed.position.set(0, -14.5, -3.8);
+      this.dynamicGroup.add(infBed);
+
+      // Iliopubic tract (pearly white fibrous horizontal landmark at y = -1)
+      this.dynamicGroup.add(
+        this._makeTube(
+          [
+            [-28, -1, -1.6],
+            [2, -1, -1.3],
+            [34, -1.6, -1.6],
+          ],
+          0.92,
+          0xe9e3d2,
+          { roughness: 0.34 }
+        )
+      );
+
+      // 2. Cooper's Ligament (bright ivory pectineal ligament along superior pubic ramus)
+      const cooperPts = sim.anatomy.cooperLigament.map((p) => [p[0], p[1], -0.9]);
+      this.dynamicGroup.add(this._makeTube(cooperPts, 1.55, 0xf2ece0, { roughness: 0.32 }));
+
+      // 3. Inferior Epigastric Vessels (pulsatile crimson artery + blue companion vein)
+      const iePts = sim.anatomy.inferiorEpigastric.map((p) => [p[0], p[1], -0.4]);
+      const ieVeinPts = sim.anatomy.inferiorEpigastric.map((p) => [p[0] + 1.1, p[1], -0.55]);
+      this.dynamicGroup.add(
+        this._makeTube(iePts, 0.9 + 0.08 * pulsePhase, 0xd12232, { roughness: 0.2 }),
+        this._makeTube(ieVeinPts, 0.72, 0x3b4d8a, { roughness: 0.28 })
+      );
+
+      // 4. Deep External Iliac Artery & Vein inside Triangle of Doom
+      const iaPts = sim.anatomy.iliacArtery.map((p) => [p[0], p[1], -1.8]);
+      const ivPts = sim.anatomy.iliacVein.map((p) => [p[0], p[1], -2.1]);
+      this.dynamicGroup.add(
+        this._makeTube(iaPts, 2.05 + 0.16 * pulsePhase, sim.doomViolation ? 0xff2238 : 0xc21e30, { roughness: 0.22 }),
+        this._makeTube(ivPts, 2.35, 0x354682, { roughness: 0.28 })
+      );
+
+      // 5. Vas Deferens (medial ivory duct) & Spermatic Vessels (lateral gonadal plexus)
+      const vasPts = sim.anatomy.vasDeferens.map((p) => [p[0], p[1], -0.5]);
+      const sperPts = sim.anatomy.spermaticVessels.map((p) => [p[0], p[1], -0.5]);
+      const sperVeinPts = sim.anatomy.spermaticVessels.map((p) => [p[0] + 0.9, p[1] - 0.3, -0.65]);
+      this.dynamicGroup.add(
+        this._makeTube(vasPts, 0.85, 0xf0e8c8, { roughness: 0.32 }),
+        this._makeTube(sperPts, 0.88 + 0.06 * pulsePhase, 0xc72939, { roughness: 0.24 }),
+        this._makeTube(sperVeinPts, 0.72, 0x455898, { roughness: 0.3 })
+      );
+
+      // 6. Triangle of Doom (Vessels) & Triangle of Pain (Nerves) Translucent No-Tack Overlays
+      const makeTriMesh = (pts, color, opacity, z) => {
+        const shape = new T.Shape();
+        shape.moveTo(pts[0][0], pts[0][1]);
+        shape.lineTo(pts[1][0], pts[1][1]);
+        shape.lineTo(pts[2][0], pts[2][1]);
+        shape.closePath();
+        const mesh = new T.Mesh(
+          new T.ShapeGeometry(shape),
+          new T.MeshBasicMaterial({ color, transparent: true, opacity, side: T.DoubleSide })
+        );
+        mesh.position.z = z;
+        return mesh;
+      };
+      if (this.showGuides || sim.doomViolation) {
+        this.guidesGroup.add(
+          makeTriMesh(sim.anatomy.triangleOfDoom, 0xff2f45, sim.doomViolation ? 0.42 : 0.18, 0.2)
+        );
+      }
+      if (this.showGuides || sim.painViolation) {
+        this.guidesGroup.add(
+          makeTriMesh(sim.anatomy.triangleOfPain, 0xffb845, sim.painViolation ? 0.42 : 0.16, 0.2)
+        );
+      }
+
+      // 7. Hernia Defect Ring (Direct Hesselbach medial vs Indirect internal ring lateral)
+      const defectX = sim.config.defectType === 'direct' ? -7.2 : 3.2;
+      const defectY = 2.0;
+      const sacRatio = 1 - sim.metrics.sacCleared / Math.max(1, sim.metrics.sacTotal);
+      const defectRing = new T.Mesh(
+        new T.RingGeometry(0.4, 3.0 + sacRatio * 1.1, 28),
+        new T.MeshStandardMaterial({ color: 0x26080d, roughness: 0.7, side: T.DoubleSide })
+      );
+      defectRing.position.set(defectX, defectY, -2.2);
+      this.dynamicGroup.add(defectRing);
+
+      // 8. Peritoneal Flap Pads (Phase 2)
+      for (const site of sim.anatomy.flapSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const geo = new T.IcosahedronGeometry(3.8 * (0.45 + 0.55 * remain), 2);
+        geo.scale(1.35, 0.72, 0.35);
+        const pad = new T.Mesh(
+          geo,
+          new T.MeshStandardMaterial({
+            color: 0xdca596,
+            roughness: 0.42,
+            transparent: true,
+            opacity: 0.52 + 0.35 * remain,
+          })
+        );
+        pad.position.set(site.pos[0], site.pos[1], 1.2);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'peritoneal_flap') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.3, 2.85, 0xffbe55, 0.92));
+        }
+      }
+
+      // 9. Hernia Sac & Retzius/Bogros Dissection Pads (Phase 3)
+      for (const site of sim.anatomy.sacSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const geo = new T.IcosahedronGeometry(3.4 * (0.42 + 0.58 * remain), 2);
+        geo.scale(1.15, 0.85, 0.5);
+        const pad = new T.Mesh(
+          geo,
+          new T.MeshStandardMaterial({
+            color: 0xe3c382,
+            roughness: 0.5,
+            transparent: true,
+            opacity: 0.54 + 0.34 * remain,
+          })
+        );
+        pad.position.set(site.pos[0], site.pos[1], 0.95);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'sac_reduction') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.5, 2.2, 2.75, 0x62f2d8, 0.9));
+        }
+      }
+
+      // 10. 15x10 cm Macroporous Polypropylene Mesh (Phase 5 & 6 once deployed)
+      if (sim.meshDeployed) {
+        const meshGeo = new T.PlaneGeometry(34, 20, 16, 10);
+        const meshSolid = new T.Mesh(
+          meshGeo,
+          new T.MeshStandardMaterial({
+            color: 0xdff5ff,
+            roughness: 0.45,
+            metalness: 0.1,
+            transparent: true,
+            opacity: 0.32,
+            side: T.DoubleSide,
+          })
+        );
+        meshSolid.position.set(-0.5, 3.8, 1.55);
+        const meshGrid = new T.Mesh(
+          meshGeo,
+          new T.MeshBasicMaterial({ color: 0x9ce3ff, wireframe: true, transparent: true, opacity: 0.52 })
+        );
+        meshGrid.position.set(-0.5, 3.8, 1.62);
+        this.dynamicGroup.add(meshSolid, meshGrid);
+      }
+
+      // 11. Absorbable Spiral Mesh Tacks (ONLY on safe superior / Cooper zones)
+      for (const t of sim.anatomy.tackTargets) {
+        if (t.tacked) {
+          const coil = new T.Mesh(
+            new T.TorusGeometry(0.95, 0.24, 10, 20),
+            new T.MeshStandardMaterial({ color: 0xc8f4ff, metalness: 0.72, roughness: 0.2 })
+          );
+          coil.position.set(t.pos[0], t.pos[1], 1.85);
+          this.dynamicGroup.add(coil);
+        } else if (this.showGuides && sim.phase === 'mesh_fixation' && sim.meshDeployed) {
+          this.guidesGroup.add(this._makeRing(t.pos[0], t.pos[1], 2.5, 1.6, 2.15, 0x5ef2d6, 0.95));
+        }
+      }
+
+      // 12. Peritoneal Flap Closure Stitches (Phase 6)
+      const closeRatio = sim.metrics.closurePlaced / Math.max(1, sim.metrics.closureTotal);
+      if (closeRatio > 0) {
+        const flapCurtain = new T.Mesh(
+          new T.PlaneGeometry(36, 12 * closeRatio, 8, 4),
+          new T.MeshStandardMaterial({
+            color: 0xd79a8e,
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.42 + 0.28 * closeRatio,
+            side: T.DoubleSide,
+          })
+        );
+        flapCurtain.position.set(0, 14.5 - 4.2 * closeRatio, 2.05);
+        this.dynamicGroup.add(flapCurtain);
+      }
+      for (const c of sim.anatomy.closureSites) {
+        if (c.closed) {
+          const knot = new T.Mesh(
+            new T.TorusGeometry(0.85, 0.22, 10, 18),
+            new T.MeshStandardMaterial({ color: 0x7c9eff, metalness: 0.35, roughness: 0.28 })
+          );
+          knot.position.set(c.pos[0], c.pos[1], 2.35);
+          this.dynamicGroup.add(knot);
+        } else if (this.showGuides && sim.phase === 'peritoneal_closure') {
+          this.guidesGroup.add(this._makeRing(c.pos[0], c.pos[1], 2.7, 1.7, 2.25, 0xa892ff, 0.95));
+        }
+      }
     }
 
     _renderVascularField(sim, pulsePhase) {

@@ -1,14 +1,16 @@
-// Omega Virtual OT 6.1 — Multi-Procedure Laparoscopic Operating Theatre Controller
-// Supports Laparoscopic Cholecystectomy and Laparoscopic Appendectomy with unified
-// 3D WebGL viewport, RUQ/RLQ axial CT viewer, WHO Time-Out, OSATS/GOALS debriefs,
-// procedural OR audio, live anesthesia waveforms, and SQLite desktop persistence.
+// Omega Virtual OT 6.3 — Multi-Specialty Operating Theatre Controller
+// Supports Cholecystectomy, Appendectomy, Vascular Trauma, and Inguinal Hernia (TAPP)
+// with unified 3D WebGL viewport, axial CT/CTA viewer, WHO Time-Out, OSATS/GOALS debriefs,
+// Interactive Kinematic Replay, procedural OR audio, live waveforms, and SQLite persistence.
 (function () {
   'use strict';
 
   const { CLINICAL_CASES, WHO_CHECKLIST_ITEMS, TOOLS, CholecystectomyCase } = window.OmegaCholecystectomy;
   const { APPENDECTOMY_CASES, APPENDECTOMY_WHO_ITEMS, APPENDECTOMY_TOOLS, AppendectomyCase } = window.OmegaAppendectomy;
   const { VASCULAR_CASES, VASCULAR_WHO_ITEMS, VASCULAR_TOOLS, VascularCase } = window.OmegaVascular;
+  const { HERNIA_CASES, HERNIA_WHO_ITEMS, HERNIA_TOOLS, HerniaTAPPCase } = window.OmegaHernia;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
+  const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
   const { LaparoscopicScene } = window.OmegaScene;
@@ -75,6 +77,25 @@
       ],
       create: (caseId) => new VascularCase(caseId),
     },
+    hernia: {
+      title: 'Laparoscopic Inguinal Hernia Repair (TAPP)',
+      cases: HERNIA_CASES,
+      whoItems: HERNIA_WHO_ITEMS,
+      tools: HERNIA_TOOLS,
+      ctHeading: 'Pre-Op Pelvic / Inguinal Axial CT',
+      safetyHeading: 'Critical View of Myopectineal Orifice (CV-MPO)',
+      retractLabel: 'Retract Peritoneal Flap',
+      defaultCase: 'indirect_inguinal',
+      phases: [
+        { id: 'briefing', label: '1. WHO Time-Out' },
+        { id: 'peritoneal_flap', label: '2. Peritoneal Flap' },
+        { id: 'sac_reduction', label: '3. Sac & Cord' },
+        { id: 'mpo_verification', label: '4. CV-MPO Verify' },
+        { id: 'mesh_fixation', label: '5. Mesh & Tacks' },
+        { id: 'peritoneal_closure', label: '6. Flap Closure' },
+      ],
+      create: (caseId) => new HerniaTAPPCase(caseId),
+    },
   };
 
   const DEFAULT_SURGEONS = [
@@ -93,6 +114,7 @@
   let lastDebriefRecord = null;
   let lastSavedCaseId = null;
   let reviewingCaseId = null;
+  let replayState = { record: null, timeS: 0, maxS: 1, playing: false, speed: 1 };
   let ecgPhase = 0;
   let alarmTimeout = null;
   let lastAlarmText = '';
@@ -237,13 +259,14 @@
       completed: record.completed,
       compositeScore: assessment.compositeScore,
       tier: assessment.tier,
-      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed),
+      cvsConfirmed: !!(record.metrics.cvsConfirmed || record.metrics.baseViewConfirmed || record.metrics.edgesConfirmed || record.metrics.mpoConfirmed),
       eblMl: record.metrics.eblMl,
       durationS: record.durationS,
       facultyVerdict: null,
       facultyReviewer: null,
       facultyNotes: null,
       note,
+      record,
     };
     savedCases.unshift(entry);
     lastSavedCaseId = entry.id;
@@ -370,6 +393,26 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'hernia') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Pre-Operative Inguinal Time-Out', 'Review pelvic axial CT (direct vs. indirect defect relative to inferior epigastric vessels) and complete all 5 WHO Safety Time-Out checks.'];
+        case 'peritoneal_flap':
+          return ['Incise & Develop Peritoneal Flap', 'Use L-Hook Cautery [2] or Maryland Dissector [1] across the 3 superior amber flap zones (above the internal ring) to enter the preperitoneal spaces of Retzius and Bogros.'];
+        case 'sac_reduction':
+          return ['Reduce Hernia Sac & Parietalize Cord', 'Use Maryland Dissector [1] on the 3 cyan zones to expose Cooper ligament, reduce the hernia sac, and parietalize the vas deferens & spermatic vessels. Never cauterize inside Triangle of Doom/Pain!'];
+        case 'mpo_verification':
+          return ['Verify Critical View of Myopectineal Orifice', 'All 3 CV-MPO criteria are satisfied! Confirm Cooper ligament, inferior epigastrics, and both no-tack triangles are identified, then click "Confirm CV-MPO".'];
+        case 'mesh_fixation':
+          return sim.meshDeployed
+            ? ['Safe Superior & Cooper Mesh Fixation', 'Select Mesh Tacker [3] and fire 4 absorbable tacks ONLY in the 4 cyan SAFE superior/Cooper targets. NEVER tack below the iliopubic tract (Triangle of Doom = iliac bleed; Triangle of Pain = chronic neuralgia)!']
+            : ['Deploy 15×10 cm Polypropylene Mesh', 'Click "Deploy 15×10 cm Mesh" below the viewport to unroll wide macroporous mesh over Cooper ligament, Hesselbach triangle, and internal ring.'];
+        case 'peritoneal_closure':
+          return ['Close Peritoneal Flap Over Mesh', 'Select Flap Suture Driver [4] and place all 3 violet peritoneal closure stitches so zero synthetic mesh remains exposed to bowel.'];
+        default:
+          return ['Inguinal Hernia TAPP Complete', '15×10 cm mesh secured exclusively in safe zones with complete peritoneal reperitonealization. Review your OSATS debrief & Replay.'];
+      }
+    }
     if (activeProcedure === 'vascular') {
       switch (sim.phase) {
         case 'briefing':
@@ -443,6 +486,7 @@
     renderPhaseStepper();
     const isApp = activeProcedure === 'appendectomy';
     const isVasc = activeProcedure === 'vascular';
+    const isHernia = activeProcedure === 'hernia';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     $('hudPhase').textContent = `${title.toUpperCase()} · ${toolName}`;
@@ -461,53 +505,76 @@
     $('valTimer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     if (isVasc) {
       $('hudTelemetry').textContent = `CLAMP ${sim.clampTimeSeconds.toFixed(1)}s / ${sim.config.maxIschemiaS}s · POOL ${sim.poolMl.toFixed(0)} mL · ${sim.flowRestored ? 'FLOW RESTORED' : sim.vesselsClamped ? 'CLAMPED' : 'OPEN BLEED'}`;
+    } else if (isHernia) {
+      $('hudTelemetry').textContent = `30° SCOPE · CO₂ 12 mmHg · MESH ${sim.meshDeployed ? 'DEPLOYED' : 'PENDING'} · TACKS ${sim.metrics.tacksPlaced}/${sim.metrics.tacksTotal}`;
     } else {
       const fluidLabel = isApp ? `RLQ ${(sim.poolMl + (sim.purulentMl || 0)).toFixed(0)} mL` : `POOL ${sim.poolMl.toFixed(0)} mL`;
       $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · ${fluidLabel}`;
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isVasc
+    const items = isHernia
       ? [
-          ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-          ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-          ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+          ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+          ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+          ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
         ]
-      : isApp
+      : isVasc
         ? [
-            ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-            ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-            ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+            ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+            ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+            ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
           ]
-        : [
-            ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-            ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-            ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-          ];
+        : isApp
+          ? [
+              ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+              ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+              ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+            ]
+          : [
+              ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+              ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+              ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+            ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isVasc ? sim.edgesConfirmed : isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
+    const confirmed = isHernia ? sim.mpoConfirmed : isVasc ? sim.edgesConfirmed : isApp ? sim.baseViewConfirmed : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isVasc
+    cvsBtn.textContent = isHernia
       ? confirmed
-        ? 'Intimal Prep Confirmed ✓'
-        : 'Confirm Intimal Edge Prep'
-      : isApp
+        ? 'CV-MPO Confirmed ✓'
+        : 'Confirm CV-MPO'
+      : isVasc
         ? confirmed
-          ? 'Cecal Base View Confirmed ✓'
-          : 'Confirm Cecal Base View'
-        : confirmed
-          ? 'Critical View of Safety Confirmed ✓'
-          : 'Confirm Critical View of Safety';
+          ? 'Intimal Prep Confirmed ✓'
+          : 'Confirm Intimal Edge Prep'
+        : isApp
+          ? confirmed
+            ? 'Cecal Base View Confirmed ✓'
+            : 'Confirm Cecal Base View'
+          : confirmed
+            ? 'Critical View of Safety Confirmed ✓'
+            : 'Confirm Critical View of Safety';
 
     const bagBtn = $('bagSpecimenBtn');
     bagBtn.hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
+    const meshBtn = $('deployMeshBtn');
+    meshBtn.hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
 
     const m = sim.metrics;
-    if (isVasc) {
+    if (isHernia) {
+      $('opMetrics').innerHTML = `
+        <span>Peritoneal Flap</span><b>${m.flapCleared} / ${m.flapTotal}</b>
+        <span>Sac &amp; Cord Prep</span><b>${m.sacCleared} / ${m.sacTotal}</b>
+        <span>15×10 cm Mesh</span><b style="color:${m.meshDeployed ? '#65f0d8' : '#ffbe5c'}">${m.meshDeployed ? 'Deployed ✓' : 'Pending'}</b>
+        <span>Safe Tacks</span><b>${m.tacksPlaced} / ${m.tacksTotal}</b>
+        <span>Flap Closure</span><b>${m.closurePlaced} / ${m.closureTotal}</b>
+        <span>Doom / Pain Zones</span><b style="color:${m.doomViolation || m.painViolation ? '#ff6a78' : '#65f0d8'}">${m.doomViolation ? 'DOOM VIOLATION!' : m.painViolation ? 'PAIN VIOLATION!' : 'Protected ✓'}</b>
+      `;
+    } else if (isVasc) {
       $('opMetrics').innerHTML = `
         <span>Vascular Control</span><b>Prox ${m.proximalClamped ? (m.proximalReleased ? 'Released' : 'Clamped') : 'Open'} · Dist ${m.distalClamped ? (m.distalReleased ? 'Released' : 'Clamped') : 'Open'}</b>
         <span>Clamp Ischemia</span><b>${sim.clampTimeSeconds.toFixed(1)} s / ${m.maxIschemiaS} s</b>
@@ -659,14 +726,21 @@
               `  Clamp Ischemia Time:     ${f.clampTimeS} s · De-Air Order: ${f.distalUnclampedFirst ? 'Distal First ✓' : 'Non-standard'}`,
               `  Distal Doppler Flow:     ${f.dopplerVerified ? 'Triphasic Confirmed ✓' : 'Not confirmed'}`,
             ]
-          : [
-              `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-              `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-              `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-            ];
+          : pType === 'hernia'
+            ? [
+                `  Peritoneal Flap / Sac:   Flap ${f.peritonealFlapCleared} · Sac/Cord ${f.sacReducedAndParietalized}`,
+                `  15x10 cm Mesh & Tacks:   ${f.meshDeployed ? 'Deployed' : 'Not deployed'} · Safe Tacks ${f.safeTacksPlaced}`,
+                `  Peritoneal Flap Closure: ${f.peritonealClosureStitches} stitches`,
+                `  No-Tack Danger Zones:    Doom ${f.triangleOfDoomViolation ? 'VIOLATED!' : 'Spared ✓'} · Pain ${f.triangleOfPainViolation ? 'VIOLATED!' : 'Spared ✓'}`,
+              ]
+            : [
+                `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+              ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.2 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.3 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -708,6 +782,71 @@
     w.document.close();
   }
 
+  function renderReplayDisplay() {
+    if (!replayState.record) return;
+    const t = Math.max(0, Math.min(replayState.maxS, replayState.timeS));
+    replayState.timeS = t;
+    $('replayScrubber').value = t.toFixed(2);
+    $('replayTimeLabel').textContent = `${t.toFixed(1)}s / ${replayState.maxS.toFixed(1)}s`;
+    renderKinematicFrame($('replayKinematicCanvas'), replayState.record, t);
+    renderVitalsChart($('replayVitalsCanvas'), replayState.record, t);
+  }
+
+  function openReplay(record) {
+    if (!record) return;
+    const stats = analyzeKinematics(record);
+    const maxS = Math.max(0.2, stats.durationS);
+    replayState = {
+      record,
+      timeS: maxS,
+      maxS,
+      playing: false,
+      speed: Number($('replaySpeedSelect').value) || 1,
+    };
+
+    $('replayTitle').textContent = `${record.procedureTitle || 'Operative Replay'} — ${record.caseLabel || record.caseId}`;
+    $('replayMeta').textContent = `Patient ${record.patient?.id || 'N/A'} (${record.patient?.ageSex || ''}) · ${stats.frameCount} telemetry frames @ 5 Hz · Duration ${stats.durationS.toFixed(1)} s`;
+
+    $('replayStats').innerHTML = `
+      <div class="vital-cell"><span class="vital-label">Left Hand Path</span><span class="vital-val v-spo2">${stats.leftPathCm.toFixed(1)} cm</span></div>
+      <div class="vital-cell"><span class="vital-label">Right Hand Path</span><span class="vital-val v-bp">${stats.rightPathCm.toFixed(1)} cm</span></div>
+      <div class="vital-cell"><span class="vital-label">Tool Exchanges</span><span class="vital-val" style="color:#e9f4fc">${stats.toolExchanges}</span></div>
+      <div class="vital-cell"><span class="vital-label">Peak HR / Min SYS</span><span class="vital-val v-hr">${stats.peakHr} / ${stats.minSys}</span></div>
+      <div class="vital-cell"><span class="vital-label">Final EBL</span><span class="vital-val v-ebl">${stats.finalEblMl.toFixed(0)} mL</span></div>
+      <div class="vital-cell"><span class="vital-label">Coaching Cues</span><span class="vital-val" style="color:${stats.criticalCueCount ? '#ff6a78' : '#65f0d8'}">${stats.cues.length} (${stats.criticalCueCount} crit)</span></div>
+    `;
+
+    const scrubber = $('replayScrubber');
+    scrubber.min = '0';
+    scrubber.max = maxS.toFixed(2);
+    scrubber.step = '0.05';
+    scrubber.value = maxS.toFixed(2);
+    $('replayPlayBtn').textContent = 'Play';
+
+    const chips = $('replayCueChips');
+    chips.innerHTML = '';
+    if (!stats.cues.length) {
+      chips.innerHTML = '<span style="font-size:12px;color:#8ba7bc">No coaching cues captured for this run.</span>';
+    } else {
+      for (const cue of stats.cues) {
+        const btn = document.createElement('button');
+        btn.className = `cue-chip ${cue.severity}`;
+        btn.textContent = `${cue.s.toFixed(1)}s · ${cue.label}`;
+        btn.title = cue.detail;
+        btn.addEventListener('click', () => {
+          replayState.playing = false;
+          $('replayPlayBtn').textContent = 'Play';
+          replayState.timeS = cue.s;
+          renderReplayDisplay();
+        });
+        chips.appendChild(btn);
+      }
+    }
+
+    if (!$('replayDialog').open) $('replayDialog').showModal();
+    renderReplayDisplay();
+  }
+
   function renderPortfolioTable() {
     const completed = savedCases.filter((c) => c.completed && Number.isFinite(c.compositeScore));
     const avgScore = completed.length
@@ -747,12 +886,33 @@
         <td>${Number(c.eblMl || 0).toFixed(0)} mL</td>
         <td>${c.facultyVerdict ? `<b>${c.facultyVerdict}</b><br><span style="font-size:11px;color:#8ba7bc">${c.facultyReviewer || ''}</span>` : '<span style="color:#8ba7bc">Pending</span>'}</td>
         <td style="white-space:nowrap">
+          <button data-replay="${c.id}" style="padding:4px 8px;font-size:11.5px">Replay</button>
           <button data-review="${c.id}" style="padding:4px 8px;font-size:11.5px">Review</button>
           <button data-note="${c.id}" style="padding:4px 8px;font-size:11.5px">Note</button>
         </td>
       `;
       tbody.appendChild(tr);
     }
+
+    tbody.querySelectorAll('[data-replay]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.replay;
+        const item = savedCases.find((x) => String(x.id) === String(id));
+        if (apiOnline && !String(id).startsWith('local_')) {
+          try {
+            const res = await fetch(`/api/cases/${encodeURIComponent(id)}`);
+            if (res.ok) {
+              const full = await res.json();
+              if (full.record) {
+                openReplay(full.record);
+                return;
+              }
+            }
+          } catch {}
+        }
+        if (item?.record) openReplay(item.record);
+      });
+    });
 
     tbody.querySelectorAll('[data-review]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -945,6 +1105,14 @@
         updateHud();
       }
     });
+    $('deployMeshBtn').addEventListener('click', () => {
+      if (typeof sim.deployMesh === 'function' && sim.deployMesh()) {
+        audio.playAlarm('ok');
+        sim.selectTool('clipper');
+        renderToolTray();
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -963,6 +1131,9 @@
         audio.playAlarm('ok');
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
+          sim.setJawAngle(0);
+        } else if (activeProcedure === 'hernia') {
+          sim.selectTool('clipper');
           sim.setJawAngle(0);
         } else {
           sim.selectTool('clipper');
@@ -991,6 +1162,33 @@
     $('finishOpBtn').addEventListener('click', openDebrief);
 
     $('closeDebriefBtn').addEventListener('click', () => $('debriefDialog').close());
+    $('openReplayBtn').addEventListener('click', () => {
+      if (!lastDebriefRecord) return;
+      openReplay(lastDebriefRecord);
+    });
+    $('closeReplayBtn').addEventListener('click', () => {
+      replayState.playing = false;
+      $('replayDialog').close();
+    });
+    $('replayPlayBtn').addEventListener('click', () => {
+      if (!replayState.record) return;
+      if (!replayState.playing && replayState.timeS >= replayState.maxS - 0.02) {
+        replayState.timeS = 0;
+      }
+      replayState.playing = !replayState.playing;
+      $('replayPlayBtn').textContent = replayState.playing ? 'Pause' : 'Play';
+      renderReplayDisplay();
+    });
+    $('replaySpeedSelect').addEventListener('change', (e) => {
+      replayState.speed = Number(e.target.value) || 1;
+    });
+    $('replayScrubber').addEventListener('input', (e) => {
+      replayState.playing = false;
+      $('replayPlayBtn').textContent = 'Play';
+      replayState.timeS = Number(e.target.value) || 0;
+      renderReplayDisplay();
+    });
+
     $('printNoteBtn').addEventListener('click', () => {
       if (!lastDebriefRecord) return;
       const surgeon = surgeons.find((s) => s.id === activeSurgeonId) || surgeons[0];
@@ -1083,8 +1281,18 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(sim.rightActive && sim.rightTool === 'hook');
+      audio.setCautery(activeProcedure !== 'vascular' && sim.rightActive && sim.rightTool === 'hook');
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
+    }
+
+    if (replayState.playing && replayState.record && $('replayDialog').open) {
+      replayState.timeS += dt * replayState.speed;
+      if (replayState.timeS >= replayState.maxS) {
+        replayState.timeS = replayState.maxS;
+        replayState.playing = false;
+        $('replayPlayBtn').textContent = 'Play';
+      }
+      renderReplayDisplay();
     }
 
     drawEcgStrip(dt);
@@ -1100,6 +1308,7 @@
     getSim: () => sim,
     startNewCase,
     openDebrief,
+    openReplay,
     updateHud,
   };
 

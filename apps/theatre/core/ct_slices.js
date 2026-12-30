@@ -483,6 +483,118 @@
     ctx.restore();
   }
 
+  function drawHerniaCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'indirect_inguinal';
+    const showLabels = options.showLabels !== false;
+    const isDirect = caseId === 'direct_inguinal';
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+    ctx.save();
+
+    // Pelvic contour
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.42, h * 0.33, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(32);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = shade(78);
+    ctx.stroke();
+
+    // Bilateral femoral heads & pubic symphysis
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.arc(cx - w * 0.24, cy + 8, 17, 0, Math.PI * 2);
+    ctx.arc(cx + w * 0.24, cy + 8, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - h * 0.21, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Urinary bladder (midline anterior)
+    ctx.fillStyle = shade(46);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - h * 0.08, 28, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(100);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Right External Iliac Vessels & Inferior Epigastric Vessels (image LEFT = patient RIGHT)
+    const iliacX = cx - w * 0.14;
+    const iliacY = cy - h * 0.11;
+    ctx.fillStyle = shade(175);
+    ctx.beginPath();
+    ctx.arc(iliacX, iliacY, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    const epiX = cx - w * 0.09;
+    const epiY = cy - h * 0.22;
+    ctx.fillStyle = shade(205);
+    ctx.beginPath();
+    ctx.arc(epiX, epiY, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Right Inguinal Hernia Sac (protruding anterior-right: lateral to epigastrics if indirect, medial if direct!)
+    const showSac = z >= 6 && z <= 19;
+    const sacX = isDirect ? epiX + 12 : epiX - 18;
+    const sacY = cy - h * 0.28;
+    if (showSac) {
+      const sz = 0.55 + 0.45 * Math.sin(((z - 6) / 13) * Math.PI);
+      const rx = (caseId === 'sliding_inguinal' ? 22 : 16) * sz;
+      const ry = (caseId === 'sliding_inguinal' ? 14 : 11) * sz;
+      ctx.fillStyle = shade(54);
+      ctx.beginPath();
+      ctx.ellipse(sacX, sacY, rx, ry, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shade(142);
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      if (showSac) {
+        annotate(sacX, sacY, 10, 34, isDirect ? 'Direct Hernia (Medial)' : 'Indirect Hernia Sac', '#ffd17a', false);
+      }
+      annotate(epiX, epiY, w - 10, 36, 'Inf. Epigastric Vessels', '#ff7b89', true);
+      annotate(iliacX, iliacY, 10, h - 24, 'Ext. Iliac (Triangle of Doom)', '#ff8fa3', false);
+      annotate(cx, cy - h * 0.08, w - 10, h - 24, 'Bladder / Retzius', '#8fe6d6', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`PELVIC AXIAL CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · GROIN`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -491,10 +603,13 @@
     if (options.procedureType === 'vascular') {
       return drawVascularCTASlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'hernia') {
+      return drawHerniaCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
-  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice, drawVascularCTASlice };
+  const api = { WINDOWS, drawCTSlice: renderSlice, drawRLQCTSlice, drawVascularCTASlice, drawHerniaCTSlice };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else {

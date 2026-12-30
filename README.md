@@ -1,19 +1,20 @@
-# Omega Virtual OT • Multi-Specialty Surgical Simulation & Diagnostics 6.2
+# Omega Virtual OT • Multi-Specialty Surgical Simulation & Diagnostics 6.3
 
 This repository implements the Omega Virtual OT desktop-first multi-specialty surgical training workstation and Windows 11 x64 compatibility suite. The diagnostic runner launches the real SOFA and Pulse engines separately. Synthetic simulation models and training rubrics have no clinical validation or credentialing approval.
 
-## 6.2 Multi-Specialty Operating Theatre (Cholecystectomy · Appendectomy · Vascular Trauma)
+## 6.3 Multi-Specialty Operating Theatre (Cholecystectomy · Appendectomy · Vascular · Hernia TAPP + Kinematic Replay)
 
-Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, faculty review, print-ready Operative Notes, and optional live Pulse 4.4.1 physiology bridge (`/api/live/pulse/step`):
+Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, faculty review, **Interactive Operative Kinematic Replay & Coaching Scrubber**, print-ready Operative Notes, and optional live Pulse 4.4.1 physiology bridge (`/api/live/pulse/step`):
 
-- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.2** inside the Godot 4 `Dashboard.cmd` desktop shell).
+- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.3** inside the Godot 4 `Dashboard.cmd` desktop shell).
 - **Linux / macOS**: Run `python3 build/scripts/theatre_server.py --port 8760` and open `http://127.0.0.1:8760/`.
 - **Standalone offline HTML**: Run `python3 build/scripts/build_theatre.py` (uses SHA-256-verified vendored `three@0.160.0` with no external `evidence/` folder required).
 
-Switch seamlessly across **3 surgical specialties (9 clinical cases)** inside one 3D WebGL workstation:
+Switch seamlessly across **4 surgical specialties (12 clinical cases)** inside one 3D WebGL workstation, then review every completed run in the **Interactive Kinematic Replay** (`0.5×–4×` playback, bimanual path economy, synchronized HR/BP/EBL chart, and clickable coaching event markers):
 - **Laparoscopic Cholecystectomy** — RUQ axial CT, Strasberg Critical View of Safety, 2+1 clipping, CBD protection, liver-bed hemostasis ([6.0 guide](docs/Compatibility-60.md)).
 - **Laparoscopic Appendectomy** — RLQ axial CT, retrocecal mobilization, right ureter protection, mesoappendix artery control, 2+1 base ligation, RLQ purulent lavage & Endobag retrieval ([6.1 guide](docs/Compatibility-61.md)).
 - **Vascular Trauma & Arterial Repair** — Arterial CTA w/ extravasation blush, proximal/distal bulldog clamping, ischemia clamp timer, 6-bite 5-0 Prolene repair, distal-first de-air unclamping, companion vein/nerve protection & triphasic handheld Doppler check ([6.2 guide](docs/Compatibility-62.md)).
+- **Laparoscopic Inguinal Hernia Repair (TAPP)** — Pelvic/groin axial CT, peritoneal flap & sac reduction, Critical View of Myopectineal Orifice (CV-MPO), 15×10 cm macroporous polypropylene mesh, Triangle of Doom (iliac vessels) & Triangle of Pain (nerves) no-tack enforcement, and peritoneal flap closure ([6.3 guide](docs/Compatibility-63.md)).
 
 ## 5.5 offline emergency response
 

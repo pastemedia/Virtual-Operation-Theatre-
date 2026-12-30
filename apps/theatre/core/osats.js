@@ -366,12 +366,145 @@
     };
   }
 
+  function verifyHerniaTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const mpoEv = firstOf('mpo_confirmed');
+    const meshEv = firstOf('mesh_deployed');
+    const tackEvs = allOf('tack_placed');
+    const closeEvs = allOf('flap_sutured');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed TAPP repair missing WHO Time-Out');
+      if (!mpoEv) errors.push('Critical View of Myopectineal Orifice (CV-MPO) confirmation missing');
+      if (!meshEv) errors.push('15x10 cm prosthetic mesh deployment missing');
+      if (tackEvs.length < 4) errors.push('Requires 4 safe superior/Cooper mesh fixation tacks');
+      if (closeEvs.length < 3) errors.push('Peritoneal flap closure incomplete (requires 3 closure stitches)');
+      if (mpoEv && tackEvs.some((t) => t.tick < mpoEv.tick)) errors.push('Tack placed before CV-MPO confirmation');
+      if (metrics.activeBleed) errors.push('Case ended with active bleeding');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(mpoEv && tackEvs.length > 0 && tackEvs.every((t) => t.tick >= mpoEv.tick)),
+    };
+  }
+
+  function evaluateHerniaOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyHerniaTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const targetSeconds = record?.caseId === 'sliding_inguinal' ? 280 : 220;
+    const overtimePenalty = durationS > targetSeconds ? ((durationS - targetSeconds) / 90) * 0.7 : 0;
+    const efficiency = clamp(
+      Number((5.0 - overtimePenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.doomViolation ? 3.5 : 0) - (m.painViolation ? 3.2 : 0) - 0.6 * (m.prematureTackAttempts || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let mpoScore = 5.0;
+    if (!m.mpoConfirmed) mpoScore -= 2.2;
+    if (!m.meshDeployed) mpoScore -= 1.5;
+    if ((m.tacksPlaced || 0) < 4) mpoScore -= 1.0;
+    if ((m.closurePlaced || 0) < 3) mpoScore -= 1.0;
+    if (m.doomViolation || m.painViolation) mpoScore = 1.0;
+    const anatomicalMastery = clamp(Number(mpoScore.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number.isFinite(m.eblMl) ? m.eblMl : 0;
+    let crisisScore = 5.0;
+    if (ebl > 40) crisisScore -= Math.min(2.5, ((ebl - 40) / 100) * 1.2);
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Preperitoneal Spatial Control', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · ${m.instrumentCollisions || 0} collisions` },
+      { id: 'bimanual_dexterity', name: 'Flap & Sac Retraction', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stable retraction` },
+      { id: 'efficiency', name: 'Efficiency & Operative Flow', score: efficiency, detail: `${durationS.toFixed(1)} s operative time · ${m.toolExchanges || 0} tool changes` },
+      { id: 'tissue_handling', name: 'Triangle of Doom & Pain Safety', score: tissueHandling, detail: `${m.doomViolation ? 'TRIANGLE OF DOOM VIOLATION' : 'Iliac vessels intact'} · ${m.painViolation ? 'NERVE VIOLATION' : 'Nerves intact'}` },
+      { id: 'mpo_mastery', name: 'CV-MPO, Mesh Fixation & Flap Closure', score: anatomicalMastery, detail: `${m.mpoConfirmed ? 'CV-MPO ✓' : 'No CV-MPO'} · ${m.tacksPlaced || 0}/4 safe tacks · ${m.closurePlaced || 0}/3 flap stitches` },
+      { id: 'hemostasis', name: 'Hemostasis & Peritoneal Isolation', score: crisisManagement, detail: `EBL ${ebl.toFixed(0)} mL · ${m.closurePlaced === 3 ? 'Mesh fully covered ✓' : 'Mesh exposed'}` },
+    ];
+
+    const weights = [0.14, 0.14, 0.12, 0.22, 0.24, 0.14];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.doomViolation) {
+      criticalSafetyEvents.push('Triangle of Doom Violation (External Iliac Vascular Injury)');
+      composite = Math.min(composite, 45);
+    }
+    if (m.painViolation) {
+      criticalSafetyEvents.push('Triangle of Pain Violation (LFCN / Genitofemoral Nerve Entrapment)');
+      composite = Math.min(composite, 45);
+    }
+    if (m.prematureTackAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted mesh tacking prior to CV-MPO verification (${m.prematureTackAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.doomViolation || m.painViolation) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / GOALS (Synthetic Inguinal Hernia TAPP Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
     }
     if (record?.procedureType === 'vascular') {
       return evaluateVascularOSATS(record);
+    }
+    if (record?.procedureType === 'hernia') {
+      return evaluateHerniaOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -475,16 +608,25 @@
     const evalResult = evaluateOSATS(record);
     const m = record?.metrics || {};
     const profile = surgeon || { name: 'Unspecified Trainee', role: 'Surgical Resident', institution: 'Simulation Center' };
-    const pType = record?.procedureType === 'appendectomy' ? 'appendectomy' : record?.procedureType === 'vascular' ? 'vascular' : 'cholecystectomy';
+    const pType =
+      record?.procedureType === 'appendectomy'
+        ? 'appendectomy'
+        : record?.procedureType === 'vascular'
+          ? 'vascular'
+          : record?.procedureType === 'hernia'
+            ? 'hernia'
+            : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
       vascular: 'Vascular Trauma & Arterial Repair',
+      hernia: 'Laparoscopic Inguinal Hernia Repair (TAPP)',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
       appendectomy: 'Cecal-Appendiceal Base & Ureter Safety View',
       vascular: 'Vascular Control & Intimal Edge Preparation',
+      hernia: 'Critical View of Myopectineal Orifice (CV-MPO)',
     };
 
     const findings =
@@ -510,19 +652,31 @@
               estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
               complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
             }
-          : {
-              arteryClipsApplied: m.arteryClips || 0,
-              ductClipsApplied: m.ductClips || 0,
-              arteryDivided: !!m.arteryDivided,
-              ductDivided: !!m.ductDivided,
-              gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-            };
+          : pType === 'hernia'
+            ? {
+                peritonealFlapCleared: `${m.flapCleared || 0}/${m.flapTotal || 3}`,
+                sacReducedAndParietalized: `${m.sacCleared || 0}/${m.sacTotal || 3}`,
+                meshDeployed: !!m.meshDeployed,
+                safeTacksPlaced: `${m.tacksPlaced || 0}/${m.tacksTotal || 4}`,
+                peritonealClosureStitches: `${m.closurePlaced || 0}/${m.closureTotal || 3}`,
+                triangleOfDoomViolation: !!m.doomViolation,
+                triangleOfPainViolation: !!m.painViolation,
+                estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+              }
+            : {
+                arteryClipsApplied: m.arteryClips || 0,
+                ductClipsApplied: m.ductClips || 0,
+                arteryDivided: !!m.arteryDivided,
+                ductDivided: !!m.ductDivided,
+                gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+              };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.2.0',
+      version: '6.3.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -543,7 +697,14 @@
       safetyChecklist: {
         whoTimeOutCompleted: !!m.whoTimeOutCompleted,
         criticalViewOfSafety: {
-          confirmed: pType === 'appendectomy' ? !!m.baseViewConfirmed : pType === 'vascular' ? !!m.edgesConfirmed : !!m.cvsConfirmed,
+          confirmed:
+            pType === 'appendectomy'
+              ? !!m.baseViewConfirmed
+              : pType === 'vascular'
+                ? !!m.edgesConfirmed
+                : pType === 'hernia'
+                  ? !!m.mpoConfirmed
+                  : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -560,6 +721,7 @@
     verifyCholecystectomyTimeline,
     verifyAppendectomyTimeline,
     verifyVascularTimeline,
+    verifyHerniaTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };
