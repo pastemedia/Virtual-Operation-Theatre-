@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -304,6 +304,8 @@
         this._renderGastrectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'cricothyroidotomy') {
         this._renderCricothyroidotomyField(sim, pulsePhase);
+      } else if (sim.procedureType === 'colectomy') {
+        this._renderColectomyField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -312,7 +314,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel'].includes(sim.bleed.source);
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel'].includes(sim.bleed.source);
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -355,6 +357,178 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderColectomyField(sim, pulsePhase) {
+      const T = this.T;
+      const icg = Boolean(sim.icgActive);
+      const stapled = sim.metrics.staplesFired;
+      const driftX = stapled >= 2 ? 3.2 : 0;
+
+      // 1. Retroperitoneal Fascia Bed (darkens dramatically under Near-Infrared ICG Fluorescence mode!)
+      const retroBed = new T.Mesh(
+        new T.PlaneGeometry(76, 54, 10, 8),
+        new T.MeshStandardMaterial({
+          color: icg ? 0x0b1714 : 0x69343b,
+          roughness: 0.56,
+          bumpMap: this.tissueBump,
+          bumpScale: 0.22,
+        })
+      );
+      retroBed.position.set(0, 0, -5.2);
+      this.dynamicGroup.add(retroBed);
+
+      // 2. Retroperitoneal 2nd-Portion Duodenum (C-loop) & Right Ureter (must be preserved!)
+      const duodPts = [[-11, 12, -3.4], [-7.5, 7.5, -2.9], [-9.5, 2.5, -3.4]];
+      this.dynamicGroup.add(
+        this._makeTube(duodPts, 2.6, sim.duodenumUreterInjury ? 0xd93838 : icg ? 0x1e5c42 : 0xd6b09a, { roughness: 0.36 })
+      );
+      const uretPts = [[1.5, 4, -3.8], [2.0, -7, -3.5], [2.4, -17, -3.8]];
+      this.dynamicGroup.add(
+        this._makeTube(uretPts, 0.88, sim.duodenumUreterInjury ? 0xff283e : icg ? 0x2a6650 : 0xe5dcb8, { roughness: 0.32 })
+      );
+
+      // 3. Central Superior Mesenteric Vein (SMV) & Artery (SMA) Vascular Trunk (LEFT medial danger zone!)
+      this.dynamicGroup.add(
+        this._makeTube([[-15.5, 16, -2.0], [-14.5, 4, -1.6], [-13.5, -14, -2.0]], 2.05, sim.smvInjury ? 0xff1e38 : icg ? 0x145044 : 0x35508f, { roughness: 0.26 }),
+        this._makeTube([[-17.8, 16, -2.3], [-16.8, 4, -1.9], [-15.8, -14, -2.3]], 1.45 + 0.14 * pulsePhase, icg ? 0x22a86b : 0xc42032, { roughness: 0.22 })
+      );
+      if (this.showGuides || sim.smvInjury) {
+        this.guidesGroup.add(this._makeRing(sim.anatomy.smvCenter[0], sim.anatomy.smvCenter[1], 1.6, 3.8, 4.7, 0xff3b4e, sim.smvInjury ? 0.96 : 0.48));
+        this.guidesGroup.add(this._makeRing(sim.anatomy.duodenumCenter[0], sim.anatomy.duodenumCenter[1], 1.4, 3.2, 3.9, 0xffb347, 0.38));
+      }
+
+      // 4. Ileocolic Vascular Pedicle (runs from SMV root -> cecum; splits cleanly once divided!)
+      if (!sim.metrics.pedicleDivided) {
+        this.dynamicGroup.add(
+          this._makeTube([[-13.5, 2.2, -1.0], [-5.5, -0.8, 0.1], [2.5, -4.0, 0.2], [10.0, -7.2, -0.2]], 1.05 + 0.08 * pulsePhase, icg ? 0x30f296 : 0xcf2638, {
+            roughness: 0.22,
+            emissive: icg ? 0x128f4d : 0x000000,
+            emissiveIntensity: icg ? 0.75 : 0,
+          })
+        );
+      } else {
+        // Clipped central stump near SMV + ligated distal specimen stump
+        this.dynamicGroup.add(
+          this._makeTube([[-13.5, 2.2, -1.0], [-5.0, -1.0, 0.1]], 1.0, icg ? 0x30f296 : 0xcf2638, { roughness: 0.24 }),
+          this._makeTube([[-1.2 + driftX * 0.4, -2.8, 0.1], [10.0 + driftX, -7.2, -0.2]], 0.95, icg ? 0x192924 : 0x8f3842, { roughness: 0.36 })
+        );
+      }
+
+      // 5. Hem-o-lok Polymer Clips along Ileocolic Pedicle (purple surgical clips!)
+      for (const c of sim.anatomy.pedicleClips) {
+        if (c.applied) {
+          const clip = new T.Mesh(
+            new T.BoxGeometry(0.95, 2.4, 0.95),
+            new T.MeshStandardMaterial({ color: 0x8c56ff, roughness: 0.25, metalness: 0.25 })
+          );
+          clip.position.set(c.pos[0], c.pos[1], 0.9);
+          clip.rotation.z = 0.4;
+          this.dynamicGroup.add(clip);
+        } else if (this.showGuides && sim.phase === 'pedicle_control') {
+          this.guidesGroup.add(this._makeRing(c.pos[0], c.pos[1], 2.2, 1.5, 2.0, 0x9f7aff, 0.94));
+        }
+      }
+      if (this.showGuides && sim.phase === 'lateral_flexure' && !sim.metrics.pedicleDivided) {
+        const dp = sim.anatomy.pedicleDivideSite.pos;
+        this.guidesGroup.add(this._makeRing(dp[0], dp[1], 2.3, 1.8, 2.4, 0xffbe55, 0.96));
+      }
+
+      // 6. Perfused Terminal Ileum & Proximal Transverse Colon (glows bright emerald-green under ICG NIR fluorescence!)
+      const perfusedColor = icg ? 0x26f598 : 0xc87f78;
+      const perfusedOpts = {
+        roughness: 0.32,
+        emissive: icg ? 0x0ea85b : 0x000000,
+        emissiveIntensity: icg ? 0.85 : 0,
+      };
+      // Terminal ileum entering from bottom-left
+      this.dynamicGroup.add(
+        this._makeTube([[-12, -16, -1.6], [-2, -13, -1.0], [6.0, -10.5, -0.5]], 2.6, perfusedColor, perfusedOpts),
+        // Proximal transverse colon heading upper-left
+        this._makeTube([[-14, 15.5, -1.2], [-4, 14.2, -0.6], [1.5, 12.5, -0.2]], 3.3, perfusedColor, perfusedOpts)
+      );
+
+      // 7. Resected Right Colon Specimen (Cecum + Ascending Colon + Hepatic Flexure + Dark-Plum Tumor Mass!)
+      if (!sim.specimenExtracted) {
+        const specColor = icg ? 0x1a2c26 : 0xb86d68; // Devascularized dark under ICG!
+        this.dynamicGroup.add(
+          this._makeTube(
+            [
+              [10.5 + driftX, -11.5, -0.4],
+              [14.5 + driftX, -6.0, 0.2],
+              [15.2 + driftX, 3.0, 0.4],
+              [12.0 + driftX, 11.2, 0.1],
+              [3.8 + driftX, 12.5, -0.1],
+            ],
+            3.9,
+            specColor,
+            { roughness: 0.36 }
+          )
+        );
+        // Visible oncologic tumor mass bulge (cecum / ascending / hepatic flexure by case!)
+        const tumorPos =
+          sim.caseId === 'hepatic_flexure_tumor'
+            ? [11.5 + driftX, 10.2, 2.2]
+            : sim.caseId === 'ascending_colon_mass'
+              ? [14.8 + driftX, 1.5, 2.4]
+              : [12.5 + driftX, -8.5, 2.4];
+        const tumor = new T.Mesh(
+          new T.DodecahedronGeometry(3.1, 1),
+          new T.MeshStandardMaterial({ color: icg ? 0x1c1420 : 0x5c1f35, roughness: 0.42 })
+        );
+        tumor.position.set(tumorPos[0], tumorPos[1], tumorPos[2]);
+        this.dynamicGroup.add(tumor);
+      }
+
+      // 8. Side-to-Side Stapled Ileocolic Anastomosis (appears once 3rd EndoGIA load fires; glows vibrant ICG green!)
+      if (stapled >= 3) {
+        this.dynamicGroup.add(
+          this._makeTube([[-4, -12, -0.6], [-0.5, -3, 0.6], [0.0, 3.5, 0.9], [-2.5, 13.0, -0.2]], 3.2, perfusedColor, perfusedOpts)
+        );
+        const stapleBar = new T.Mesh(
+          new T.BoxGeometry(0.9, 6.2, 0.9),
+          new T.MeshStandardMaterial({ color: 0xdce7f2, metalness: 0.88, roughness: 0.18 })
+        );
+        stapleBar.position.set(0.0, 3.5, 3.5);
+        this.dynamicGroup.add(stapleBar);
+      }
+
+      // 9. Medial Mesocolic Toldt Sites (Phase 2) & Lateral White Line / Flexure Sites (Phase 4)
+      for (const site of sim.anatomy.medialSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const pad = new T.Mesh(
+          new T.IcosahedronGeometry(2.6 * (0.45 + 0.55 * remain), 2),
+          new T.MeshStandardMaterial({ color: 0xd6b86a, roughness: 0.55, transparent: true, opacity: 0.55 + 0.35 * remain })
+        );
+        pad.scale.set(1.2, 0.85, 0.4);
+        pad.position.set(site.pos[0], site.pos[1], 0.4);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'medial_mobilization') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.8, 2.35, 0xffbe55, 0.94));
+        }
+      }
+      for (const site of sim.anatomy.lateralSites) {
+        if (site.cleared) continue;
+        const remain = 1 - site.progress;
+        const band = new T.Mesh(
+          new T.BoxGeometry(3.2 * (0.4 + 0.6 * remain), 4.6, 0.65),
+          new T.MeshStandardMaterial({ color: 0xdec8a2, roughness: 0.5, transparent: true, opacity: 0.5 + 0.35 * remain })
+        );
+        band.position.set(site.pos[0], site.pos[1], 0.6);
+        this.dynamicGroup.add(band);
+        if (this.showGuides && sim.phase === 'lateral_flexure') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.2, 1.9, 2.45, 0x62f2d8, 0.94));
+        }
+      }
+
+      // 10. 60 mm Linear EndoGIA Resection & Anastomosis Guides (Phase 5)
+      if (this.showGuides && sim.phase === 'resection_anastomosis') {
+        const nextS = sim.anatomy.stapleTargets[stapled];
+        if (nextS) {
+          this.guidesGroup.add(this._makeRing(nextS.pos[0], nextS.pos[1], 2.6, 2.1, 2.75, 0x5ef2d6, 0.96));
+        }
+      }
     }
 
     _renderCricothyroidotomyField(sim, pulsePhase) {

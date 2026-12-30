@@ -975,6 +975,143 @@
     ctx.restore();
   }
 
+  function drawColectomyCTSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'cecal_adenocarcinoma';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04070b';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.53;
+    const isFlexure = caseId === 'hepatic_flexure_tumor';
+    ctx.save();
+
+    // Abdominal wall contour
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.43, h * 0.36, 0, 0, Math.PI * 2);
+    ctx.fillStyle = shade(42);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = shade(78);
+    ctx.stroke();
+
+    // Lumbar vertebra (L3/L4) & psoas muscles posteriorly
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.14, 22, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shade(84);
+    ctx.beginPath();
+    ctx.ellipse(cx - 28, cy + h * 0.14, 14, 11, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(cx + 28, cy + h * 0.14, 14, 11, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Aorta / IVC + SMV/SMA vascular root centrally
+    ctx.fillStyle = shade(235);
+    ctx.beginPath();
+    ctx.arc(cx + 6, cy + h * 0.03, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shade(165);
+    ctx.beginPath();
+    ctx.ellipse(cx - 10, cy + h * 0.03, 9, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // SMV / SMA anterior root
+    const smvX = cx - 4;
+    const smvY = cy - h * 0.08;
+    ctx.fillStyle = shade(190);
+    ctx.beginPath();
+    ctx.arc(smvX - 5, smvY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shade(244);
+    ctx.beginPath();
+    ctx.arc(smvX + 6, smvY + 2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Retroperitoneal 2nd-portion duodenum (right of SMV/IVC)
+    const duodX = cx - w * 0.13;
+    const duodY = cy - h * 0.04;
+    ctx.fillStyle = shade(95);
+    ctx.beginPath();
+    ctx.ellipse(duodX, duodY, 12, 9, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Right Kidney & Right Ureter posteriorly on patient's right (viewer left!)
+    const uretX = cx - w * 0.18;
+    const uretY = cy + h * 0.09;
+    if (z < 14) {
+      ctx.fillStyle = shade(128);
+      ctx.beginPath();
+      ctx.ellipse(cx - w * 0.22, cy + h * 0.11, 18, 13, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = shade(220);
+    ctx.beginPath();
+    ctx.arc(uretX, uretY, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cecum / Ascending Colon with concentric hyperdense tumor mass (viewer left = patient right!)
+    const colonX = cx - w * 0.27;
+    const colonY = cy - h * 0.06;
+    const tumorSlice = isFlexure ? z >= 4 && z <= 12 : z >= 9 && z <= 18;
+    ctx.fillStyle = shade(tumorSlice ? 124 : 76);
+    ctx.beginPath();
+    ctx.ellipse(colonX, colonY, tumorSlice ? 23 : 18, tumorSlice ? 20 : 15, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    // Narrowed intraluminal air ("apple-core" wall thickening on tumor slices)
+    ctx.fillStyle = '#080c12';
+    ctx.beginPath();
+    ctx.ellipse(colonX + 2, colonY, tumorSlice ? 7 : 12, tumorSlice ? 5.5 : 10, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small bowel loops on patient's left (viewer right)
+    ctx.fillStyle = shade(66);
+    for (const [bx, by] of [[cx + w * 0.18, cy - 10], [cx + w * 0.24, cy + 12], [cx + w * 0.1, cy - 26]]) {
+      ctx.beginPath();
+      ctx.ellipse(bx, by, 14, 10, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(colonX, colonY - 12, 10, 34, tumorSlice ? 'R. Colon Tumor Mass' : 'Ascending Colon', '#ffd17a', false);
+      annotate(smvX, smvY - 4, w - 10, 36, 'SMV / SMA Root', '#ff7b89', true);
+      annotate(duodX, duodY, w - 10, h - 42, '2nd-Portion Duodenum', '#8fe6d6', true);
+      annotate(uretX, uretY, 10, h - 24, 'R. Ureter / Toldt Plane', '#8eb6d8', false);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`COLORECTAL STAGING CT · SLICE ${String(z + 1).padStart(2, '0')}/24 · CME`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText('R', 8, cy);
+    ctx.fillText('L', w - 16, cy);
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -995,6 +1132,9 @@
     if (options.procedureType === 'cricothyroidotomy') {
       return drawCricothyroidotomyCTSlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'colectomy') {
+      return drawColectomyCTSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -1007,6 +1147,7 @@
     drawThoracostomyCTSlice,
     drawGastrectomyCTSlice,
     drawCricothyroidotomyCTSlice,
+    drawColectomyCTSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

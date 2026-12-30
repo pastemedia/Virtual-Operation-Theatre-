@@ -35,6 +35,7 @@ def build_bundle(output: Path) -> Path:
         theatre_dir / "core/thoracostomy.js",
         theatre_dir / "core/gastrectomy.js",
         theatre_dir / "core/cricothyroidotomy.js",
+        theatre_dir / "core/colectomy.js",
         theatre_dir / "core/replay.js",
         theatre_dir / "core/curriculum.js",
         theatre_dir / "core/exam.js",
@@ -62,7 +63,7 @@ def build_bundle(output: Path) -> Path:
 def main() -> int:
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "out/theatre/omega-theatre.html"
     built = build_bundle(target)
-    print(f"Built self-contained Omega Virtual OT 6.6 bundle: {built} ({built.stat().st_size:,} bytes)")
+    print(f"Built self-contained Omega Virtual OT 6.7 bundle: {built} ({built.stat().st_size:,} bytes)")
     return 0
 
 

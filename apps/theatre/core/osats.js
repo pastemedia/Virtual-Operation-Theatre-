@@ -884,6 +884,138 @@
     };
   }
 
+  function verifyColectomyTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const retroEv = firstOf('retroperitoneal_confirmed');
+    const divEv = firstOf('pedicle_divided');
+    const stapleEvs = allOf('colectomy_stapled');
+    const icgEv = firstOf('icg_verified');
+    const specEv = firstOf('specimen_extracted');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed colectomy missing WHO oncology Time-Out');
+      if (!retroEv) errors.push('Retroperitoneal duodenum & right ureter safety confirmation missing');
+      if (!divEv) errors.push('Ileocolic vascular pedicle division missing');
+      if (retroEv && divEv && divEv.tick < retroEv.tick) {
+        errors.push('Ileocolic pedicle divided prior to retroperitoneal safety confirmation');
+      }
+      if (stapleEvs.length < 3) errors.push('Oncologic resection & side-to-side ileocolic anastomosis incomplete (requires 3 EndoGIA loads)');
+      if (!icgEv) errors.push('Near-Infrared ICG anastomotic perfusion verification missing');
+      if (!specEv) errors.push('En-bloc right colon specimen extraction missing');
+      if (metrics.activeBleed) errors.push('Case ended with active mesocolic hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(retroEv && divEv && divEv.tick >= retroEv.tick),
+    };
+  }
+
+  function evaluateColectomyOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyColectomyTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 1.8 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let efficiency = 5.0;
+    if (durationS > 240) efficiency -= Math.min(2.0, (durationS - 240) / 90);
+    efficiency -= 0.15 * Math.max(0, (m.toolExchanges || 0) - 10);
+    efficiency = clamp(Number(efficiency.toFixed(1)), 1.0, 5.0);
+
+    let retroSafety = 5.0;
+    if (m.smvInjury) retroSafety = 1.0;
+    if (m.duodenumUreterInjury) retroSafety = 1.0;
+    retroSafety -= 0.6 * (m.prematureDivideAttempts || 0);
+    retroSafety = clamp(Number(retroSafety.toFixed(1)), 1.0, 5.0);
+
+    let cmeMastery = 1.0;
+    if (m.whoTimeOutCompleted) cmeMastery += 0.5;
+    if (m.retroperitonealConfirmed && verification.cvsConfirmedBeforeClipping) cmeMastery += 1.5;
+    if ((m.pedicleClipsApplied || 0) >= 3 && m.pedicleDivided) cmeMastery += 1.0;
+    if ((m.staplesFired || 0) >= 3 && m.specimenExtracted) cmeMastery += 1.0;
+    if (!verification.valid) cmeMastery = Math.min(cmeMastery, 2.0);
+    cmeMastery = clamp(Number(cmeMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number(m.eblMl || 0);
+    let perfusionControl = 5.0;
+    if (!m.icgVerified) perfusionControl -= 2.0;
+    if (ebl > 60) perfusionControl -= Math.min(2.0, (ebl - 60) / 140);
+    if (m.activeBleed) perfusionControl = 1.0;
+    perfusionControl = clamp(Number(perfusionControl.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Toldt Avascular Plane & Pedicle Accuracy', score: depthPerception, detail: `${m.offTargetActions || 0} off-target · CME medial-to-lateral sweep` },
+      { id: 'bimanual_dexterity', name: 'Bowstring Pedicle Retraction & Flexure Control', score: bimanualDexterity, detail: `Medial ${m.medialCleared || 0}/3 · Lateral/Flexure ${m.lateralCleared || 0}/3` },
+      { id: 'efficiency', name: 'Oncologic Dissection Efficiency & Flow', score: efficiency, detail: `${durationS.toFixed(1)} s · ${m.toolExchanges || 0} tool transitions` },
+      { id: 'retroperitoneal_safety', name: 'SMV Root, Duodenum & Right Ureter Protection', score: retroSafety, detail: `${m.smvInjury ? 'SMV ROOT INJURY' : 'SMV intact ✓'} · ${m.duodenumUreterInjury ? 'DUODENUM/URETER INJURY' : 'Retroperitoneum safe ✓'}` },
+      { id: 'cme_mastery', name: 'High Ileocolic Ligation & Stapled Anastomosis', score: cmeMastery, detail: `Clips ${m.pedicleClipsApplied || 0}/3 · Stapler ${m.staplesFired || 0}/3 · ${m.specimenExtracted ? 'Specimen extracted ✓' : 'Pending'}` },
+      { id: 'perfusion', name: 'ICG NIR Perfusion & Mesocolic Hemostasis', score: perfusionControl, detail: `${m.icgVerified ? 'ICG Perfusion Brisk ✓' : 'Unverified'} · EBL ${ebl.toFixed(0)} mL` },
+    ];
+
+    const weights = [0.14, 0.14, 0.12, 0.22, 0.22, 0.16];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.smvInjury) {
+      criticalSafetyEvents.push('Superior Mesenteric Vein (SMV) Central Root Vascular Injury');
+      composite = Math.min(composite, 45);
+    }
+    if (m.duodenumUreterInjury) {
+      criticalSafetyEvents.push('Retroperitoneal 2nd-Portion Duodenum / Right Ureter Thermal Injury');
+      composite = Math.min(composite, 45);
+    }
+    if (m.prematureDivideAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted pedicle/bowel division prior to retroperitoneal safety confirmation (${m.prematureDivideAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.smvInjury || m.duodenumUreterInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / CME Oncology (Synthetic Laparoscopic Right Hemicolectomy Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -902,6 +1034,9 @@
     }
     if (record?.procedureType === 'cricothyroidotomy') {
       return evaluateCricothyroidotomyOSATS(record);
+    }
+    if (record?.procedureType === 'colectomy') {
+      return evaluateColectomyOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -1018,7 +1153,9 @@
                 ? 'gastrectomy'
                 : record?.procedureType === 'cricothyroidotomy'
                   ? 'cricothyroidotomy'
-                  : 'cholecystectomy';
+                  : record?.procedureType === 'colectomy'
+                    ? 'colectomy'
+                    : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -1027,6 +1164,7 @@
       thoracostomy: 'Emergency Tube Thoracostomy',
       gastrectomy: 'Laparoscopic Sleeve Gastrectomy',
       cricothyroidotomy: 'Emergency Surgical Cricothyroidotomy',
+      colectomy: 'Laparoscopic Right Hemicolectomy',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -1036,6 +1174,7 @@
       thoracostomy: '360° Finger Thoracostomy & Pleural Entry Confirmation',
       gastrectomy: '36 Fr Bougie & Incisura Angularis Calibration View',
       cricothyroidotomy: 'Laryngeal Handshake & Intratracheal Bougie Ring-Click Confirmation',
+      colectomy: 'Retroperitoneal Duodenum, Right Ureter & SMV Root Safety View',
     };
 
     const findings =
@@ -1110,19 +1249,31 @@
                       estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                       complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                     }
-                  : {
-                      arteryClipsApplied: m.arteryClips || 0,
-                      ductClipsApplied: m.ductClips || 0,
-                      arteryDivided: !!m.arteryDivided,
-                      ductDivided: !!m.ductDivided,
-                      gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                      estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                      complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                    };
+                  : pType === 'colectomy'
+                    ? {
+                        medialAndLateralMobilization: `Medial ${m.medialCleared || 0}/3 · Flexure ${m.lateralCleared || 0}/3`,
+                        ileocolicPedicleControl: `${m.pedicleClipsApplied || 0}/3 Hem-o-lok · ${m.pedicleDivided ? 'Divided ✓' : 'Intact'}`,
+                        stapledResectionAnastomosis: `${m.staplesFired || 0}/${m.staplesTotal || 3} (60 mm EndoGIA Ileocolic)`,
+                        icgPerfusionVerified: !!m.icgVerified,
+                        specimenExtracted: !!m.specimenExtracted,
+                        smvInjury: !!m.smvInjury,
+                        duodenumUreterInjury: !!m.duodenumUreterInjury,
+                        estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                        complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                      }
+                    : {
+                        arteryClipsApplied: m.arteryClips || 0,
+                        ductClipsApplied: m.ductClips || 0,
+                        arteryDivided: !!m.arteryDivided,
+                        ductDivided: !!m.ductDivided,
+                        gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                        estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                        complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                      };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '6.6.0',
+      version: '6.7.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1156,7 +1307,9 @@
                       ? !!m.bougieConfirmed
                       : pType === 'cricothyroidotomy'
                         ? !!m.trachealConfirmed
-                        : !!m.cvsConfirmed,
+                        : pType === 'colectomy'
+                          ? !!m.retroperitonealConfirmed
+                          : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1177,6 +1330,7 @@
     verifyThoracostomyTimeline,
     verifyGastrectomyTimeline,
     verifyCricothyroidotomyTimeline,
+    verifyColectomyTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

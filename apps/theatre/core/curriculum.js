@@ -12,6 +12,7 @@
     { id: 'thoracostomy', short: 'Chest Tube', label: 'Tube Thoracostomy', casePrefixes: ['tension_pneumothorax', 'massive_hemothorax', 'empyema_loculated'] },
     { id: 'gastrectomy', short: 'Sleeve', label: 'Sleeve Gastrectomy', casePrefixes: ['standard_obesity', 'hiatal_hernia_gerd', 'revisional_band_sleeve'] },
     { id: 'cricothyroidotomy', short: 'Airway', label: 'Cricothyroidotomy', casePrefixes: ['facial_trauma_cico', 'anaphylactic_laryngeal_edema', 'obese_short_neck_cico'] },
+    { id: 'colectomy', short: 'Colon', label: 'Right Hemicolectomy', casePrefixes: ['cecal_adenocarcinoma', 'ascending_colon_mass', 'hepatic_flexure_tumor'] },
   ];
 
   function inferSpecialty(caseRow) {
@@ -26,6 +27,7 @@
     if (lbl.includes('pneumothorax') || lbl.includes('hemothorax') || lbl.includes('empyema') || lbl.includes('thoracostomy')) return 'thoracostomy';
     if (lbl.includes('sleeve') || lbl.includes('gastrectomy') || lbl.includes('obesity') || lbl.includes('bariatric')) return 'gastrectomy';
     if (lbl.includes('cico') || lbl.includes('cricothyroid') || lbl.includes('airway') || lbl.includes('laryngeal')) return 'cricothyroidotomy';
+    if (lbl.includes('cecal') || lbl.includes('colon') || lbl.includes('colectomy') || lbl.includes('hepatic flexure')) return 'colectomy';
     return 'cholecystectomy';
   }
 

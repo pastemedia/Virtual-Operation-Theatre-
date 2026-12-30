@@ -45,7 +45,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 6.6", body)
+        self.assertIn("Omega Virtual OT 6.7", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -53,6 +53,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaThoracostomy", body)
         self.assertIn("OmegaGastrectomy", body)
         self.assertIn("OmegaCricothyroidotomy", body)
+        self.assertIn("OmegaColectomy", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
@@ -60,7 +61,7 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "6.6.0")
+        self.assertEqual(data["version"], "6.7.0")
         self.assertEqual(
             data["procedures"],
             [
@@ -71,6 +72,7 @@ class TheatreServerTests(unittest.TestCase):
                 "thoracostomy",
                 "gastrectomy",
                 "cricothyroidotomy",
+                "colectomy",
             ],
         )
         self.assertTrue(Path(data["dbPath"]).exists())
@@ -166,7 +168,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 6.6", note_html)
+        self.assertIn("Omega Virtual OT 6.7", note_html)
         self.assertIn("OSCE PASS", note_html)
         self.assertIn("2/2 (6.0 mm Cuffed ETT)", note_html)
         self.assertIn("Square-Wave EtCO2 Confirmed", note_html)

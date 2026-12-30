@@ -53,6 +53,18 @@
       passingScore: 85,
       author: 'ATLS / Emergency Airway Faculty',
     },
+    {
+      id: 'osce_right_colectomy',
+      title: 'OSCE Station 5 — Stage II Cecal Adenocarcinoma CME & ICG',
+      procedureType: 'colectomy',
+      caseId: 'cecal_adenocarcinoma',
+      timeLimitS: 260,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'Colorectal Oncology Fellowship',
+    },
   ];
 
   const DEFAULT_OSCE_CIRCUITS = [
@@ -101,8 +113,8 @@
     },
     {
       id: 'circuit_mis_board',
-      title: 'MIS & General Surgery Board Circuit (3 Stations)',
-      description: 'Sequential laparoscopic mastery circuit: Acute Cholecystitis → Indirect Inguinal Hernia TAPP → Sleeve Gastrectomy.',
+      title: 'MIS & Colorectal Oncology Board Circuit (3 Stations)',
+      description: 'Sequential laparoscopic mastery circuit: Acute Cholecystitis → Sleeve Gastrectomy → Right Hemicolectomy CME.',
       stations: [
         {
           id: 'mis_st1_chole',
@@ -117,10 +129,10 @@
           author: 'MIS Board Circuit',
         },
         {
-          id: 'mis_st2_hernia',
-          title: 'Station 2/3 — Indirect Inguinal Hernia (TAPP CV-MPO)',
-          procedureType: 'hernia',
-          caseId: 'indirect_inguinal',
+          id: 'mis_st2_sleeve',
+          title: 'Station 2/3 — Laparoscopic Sleeve Gastrectomy',
+          procedureType: 'gastrectomy',
+          caseId: 'standard_obesity',
           timeLimitS: 240,
           guidesAllowed: false,
           autoRetractAllowed: false,
@@ -129,11 +141,11 @@
           author: 'MIS Board Circuit',
         },
         {
-          id: 'mis_st3_sleeve',
-          title: 'Station 3/3 — Laparoscopic Sleeve Gastrectomy',
-          procedureType: 'gastrectomy',
-          caseId: 'standard_obesity',
-          timeLimitS: 240,
+          id: 'mis_st3_colectomy',
+          title: 'Station 3/3 — Stage II Cecal Adenocarcinoma CME & ICG',
+          procedureType: 'colectomy',
+          caseId: 'cecal_adenocarcinoma',
+          timeLimitS: 260,
           guidesAllowed: false,
           autoRetractAllowed: false,
           crisisAtS: 0,
@@ -153,6 +165,7 @@
       'thoracostomy',
       'gastrectomy',
       'cricothyroidotomy',
+      'colectomy',
     ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {

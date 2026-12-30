@@ -465,11 +465,11 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/7 Specialties Autonomous before completing Sleeve & Airway
+                # Open Surgeon Log & Curriculum and verify 5/8 Specialties Autonomous before completing Sleeve, Airway & Colon
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
-                assert "71% Autonomous (5/7 Specialties)" in curr_badge_5, f"Unexpected 5/7 curriculum badge: {curr_badge_5}"
+                assert "63% Autonomous (5/8 Specialties)" in curr_badge_5, f"Unexpected 5/8 curriculum badge: {curr_badge_5}"
                 page.wait_for_timeout(120)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
@@ -558,7 +558,6 @@ def main() -> int:
                 # 12. Multi-Station Board OSCE Circuit -> Station 1/3: Emergency Surgical Cricothyroidotomy (7th specialty)
                 page.click("#examBtn")
                 page.wait_for_selector("#examDialog[open]")
-                # Click Start 3-Station Board Circuit (Trauma & ATLS Board Circuit starts on Cricothyroidotomy!)
                 page.locator("#osceCircuitList button").first.click()
                 page.wait_for_function("() => !document.getElementById('examDialog').open")
                 circuit_lbl = page.locator("#osceTimerLabel").text_content() or ""
@@ -571,7 +570,6 @@ def main() -> int:
                 page.evaluate(
                     """() => {
                       const sim = window.__omegaTheatre.getSim();
-                      // Manual Laryngeal Handshake (Auto-Retract locked in blind circuit)
                       sim.moveLeft(0, 9.5);
                       sim.toggleLeftGrasp();
                       sim.selectTool('hook');
@@ -635,7 +633,6 @@ def main() -> int:
                 cric_osce = page.locator("#debriefOsceBanner").text_content() or ""
                 assert "/100" in cric_score, f"Unexpected Cricothyroidotomy OSATS score: {cric_score}"
                 assert "OSCE PASS" in cric_osce, f"Expected OSCE PASS for Cricothyroidotomy, got: {cric_osce}"
-                # Verify Next OSCE Station (2/3) button is visible inside Board Circuit debrief!
                 assert page.locator("#nextCircuitBtn").is_visible(), "Expected Next OSCE Station button in Board Circuit"
                 assert "Next OSCE Station (2/3)" in (page.locator("#nextCircuitBtn").text_content() or "")
                 page.click("#closeDebriefBtn")
@@ -652,14 +649,81 @@ def main() -> int:
                 page.wait_for_selector("#replayDialog[open]")
                 page.click("#closeReplayBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (7/7 Specialties)
+                # 13. Procedure #8 -> Laparoscopic Right Hemicolectomy (CME + ICG NIR Fluorescence + Camera Presets)
+                page.evaluate("() => window.__omegaTheatre.exitOsceExam()")
+                page.select_option("#procedureSelect", "colectomy")
+                page.select_option("#caseSelect", "cecal_adenocarcinoma")
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                # Verify 3D Camera Angle Presets work live
+                page.click("#camCloseupBtn")
+                page.click("#camOverviewBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.medialSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 60 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      for (const c of sim.anatomy.pedicleClips) {
+                        sim.moveRight(c.pos[0], c.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('shears');
+                      sim.moveRight(sim.anatomy.pedicleDivideSite.pos[0], sim.anatomy.pedicleDivideSite.pos[1]);
+                      sim.performDiscreteAction();
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.lateralSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 60 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('clipper');
+                      for (const st of sim.anatomy.stapleTargets) {
+                        sim.moveRight(st.pos[0], st.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 10; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                # Activate Near-Infrared ICG Fluorescence Perfusion Mode & capture screenshot!
+                page.click("#verifyIcgBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "20_colectomy_icg_nir.png"))
+
+                page.click("#extractColonBtn")
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                col_score = page.locator("#debriefScore").text_content()
+                col_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in col_score, f"Unexpected Right Hemicolectomy OSATS score: {col_score}"
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (8/8 Specialties) in crisp 4x2 grid!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (7/7 Specialties)" in curr_badge, f"Unexpected 7/7 curriculum badge: {curr_badge}"
+                assert "100% Autonomous (8/8 Specialties)" in curr_badge, f"Unexpected 8/8 curriculum badge: {curr_badge}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "19_curriculum_7_specialties.png"))
+                    page.screenshot(path=str(screenshot_dir / "21_curriculum_8_specialties.png"))
                 page.click("#closePortfolioBtn")
 
                 browser.close()
@@ -669,10 +733,10 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 6.6 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 6.7 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
-            f"Sleeve {gast_score} + Cric {cric_score} ({cric_tier}, Board Circuit 1/3 PASS) + "
-            f"JSON Import Replay + Curriculum ({curr_badge}), SQLite verified"
+            f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} ({col_tier}, ICG NIR) + "
+            f"Board Circuit + JSON Import + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

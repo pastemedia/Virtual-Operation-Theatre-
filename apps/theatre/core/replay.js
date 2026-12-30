@@ -40,6 +40,10 @@
     tracheal_confirmed: { label: 'Tracheal Rings Confirmed', severity: 'good' },
     etco2_confirmed: { label: 'EtCO2 & BVM Confirmed', severity: 'good' },
     flange_suture_placed: { label: 'ETT Flange Secured', severity: 'good' },
+    retroperitoneal_confirmed: { label: 'Duodenum & Ureter Safe', severity: 'good' },
+    pedicle_divided: { label: 'Ileocolic Pedicle Divided', severity: 'good' },
+    colectomy_stapled: { label: 'EndoGIA Bowel Stapled', severity: 'info' },
+    icg_verified: { label: 'ICG Perfusion Verified', severity: 'good' },
     mesh_deployed: { label: 'Mesh Deployed', severity: 'good' },
     doppler_confirmed: { label: 'Doppler Confirmed', severity: 'good' },
     bleed_onset: { label: 'Hemorrhage Onset', severity: 'critical' },
@@ -55,6 +59,8 @@
     stricture_injury: { label: 'Incisura Stricture / Bougie Violation', severity: 'critical' },
     carotid_injury: { label: 'Carotid / IJV Sheath Injury', severity: 'critical' },
     posterior_wall_injury: { label: 'Posterior Tracheal Wall Injury', severity: 'critical' },
+    smv_injury: { label: 'SMV Vascular Root Injury', severity: 'critical' },
+    duodenum_ureter_injury: { label: 'Duodenum / Ureter Injury', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -64,6 +70,7 @@
     premature_tube_blocked: { label: 'Premature Tube Block', severity: 'warn' },
     premature_staple_blocked: { label: 'Premature Stapler Block', severity: 'warn' },
     premature_ett_blocked: { label: 'Premature ETT Block', severity: 'warn' },
+    premature_colectomy_blocked: { label: 'Premature Colectomy Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -162,7 +169,41 @@
 
   function drawAnatomyBackdrop(ctx, pType, toX, toY) {
     ctx.save();
-    if (pType === 'cricothyroidotomy') {
+    if (pType === 'colectomy') {
+      // SMV/SMA vascular root (left crimson/blue danger zone)
+      ctx.fillStyle = 'rgba(255,65,88,0.18)';
+      ctx.strokeStyle = 'rgba(255,95,112,0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(toX(-14.5), toY(4), 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Ascending colon & hepatic flexure curve (right side)
+      ctx.strokeStyle = 'rgba(218,144,136,0.7)';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(toX(14), toY(-12));
+      ctx.lineTo(toX(15), toY(8));
+      ctx.lineTo(toX(-2), toY(14));
+      ctx.stroke();
+
+      // Ileocolic vascular pedicle diagonal
+      ctx.strokeStyle = 'rgba(235,72,88,0.85)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(toX(-11), toY(2));
+      ctx.lineTo(toX(10), toY(-7));
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255,118,132,0.9)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.fillText('SMV / DUODENUM', toX(-24), toY(11));
+      ctx.fillStyle = 'rgba(95,240,218,0.9)';
+      ctx.fillText('ILEOCOLIC PEDICLE', toX(-8), toY(-5));
+      ctx.fillStyle = 'rgba(235,214,148,0.85)';
+      ctx.fillText('ASCENDING COLON / FLEXURE', toX(3), toY(16));
+    } else if (pType === 'cricothyroidotomy') {
       // Bilateral carotid/IJV danger zones
       ctx.fillStyle = 'rgba(255,65,88,0.18)';
       ctx.fillRect(toX(-24), toY(12), toX(-9) - toX(-24), toY(-10) - toY(12));

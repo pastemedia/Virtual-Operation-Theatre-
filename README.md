@@ -1,16 +1,16 @@
-# Omega Virtual OT • Multi-Specialty Surgical Simulation & Diagnostics 6.6
+# Omega Virtual OT • Multi-Specialty Surgical Simulation & Diagnostics 6.7
 
 This repository implements the Omega Virtual OT desktop-first multi-specialty surgical training workstation and Windows 11 x64 compatibility suite. The diagnostic runner launches the real SOFA and Pulse engines separately. Synthetic simulation models and training rubrics have no clinical validation or credentialing approval.
 
-## 6.6 Multi-Specialty Operating Theatre (7 Specialties · 21 Cases · OSCE Board Circuits · Replay & JSON Import)
+## 6.7 Multi-Specialty Operating Theatre (8 Specialties · 24 Cases · ICG NIR · OSCE Board Circuits · Replay)
 
-Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, **Timed OSCE Examination Mode, Multi-Station Board Circuits & Instructor Custom Scenario Builder**, **7-Specialty Longitudinal Competency Curriculum & Learning Curve Analytics**, **Interactive Operative Kinematic Replay & JSON Case Import**, faculty review, print-ready Operative Notes, and optional live Pulse 4.4.1 physiology bridge (`/api/live/pulse/step`):
+Launch the desktop-first surgical workstation with persistent SQLite surgeon profiles, **Near-Infrared ICG Fluorescence Perfusion Imaging**, **3D Scope Camera Angle Presets**, **Timed OSCE Examination Mode, Multi-Station Board Circuits & Instructor Custom Scenario Builder**, **8-Specialty Longitudinal Competency Curriculum & Learning Curve Analytics**, **Interactive Operative Kinematic Replay & JSON Case Import**, faculty review, print-ready Operative Notes, and optional live Pulse 4.4.1 physiology bridge (`/api/live/pulse/step`):
 
-- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.6** inside the Godot 4 `Dashboard.cmd` desktop shell).
+- **Windows**: Run `Theatre.cmd` (or click **Operating Theatre · 6.7** inside the Godot 4 `Dashboard.cmd` desktop shell).
 - **Linux / macOS**: Run `python3 build/scripts/theatre_server.py --port 8760` and open `http://127.0.0.1:8760/`.
 - **Standalone offline HTML**: Run `python3 build/scripts/build_theatre.py` (uses SHA-256-verified vendored `three@0.160.0` with no external `evidence/` folder required).
 
-Switch seamlessly across **7 surgical specialties (21 clinical cases)** inside one 3D WebGL workstation, launch blind timed **OSCE Exams** or **3-Station Board Circuits** (or author custom SQLite-persisted crisis scenarios), review or import any exported JSON run in the **Interactive Kinematic Replay**, and track ACGME/OSATS-style entrustment progression (`Not Started` → `Supervised` → `Proficient` → `Autonomous`) in **Surgeon Log & Curriculum**:
+Switch seamlessly across **8 surgical specialties (24 clinical cases)** inside one 3D WebGL workstation, launch blind timed **OSCE Exams** or **3-Station Board Circuits** (or author custom SQLite-persisted crisis scenarios), review or import any exported JSON run in the **Interactive Kinematic Replay**, and track ACGME/OSATS-style entrustment progression (`Not Started` → `Supervised` → `Proficient` → `Autonomous`) in **Surgeon Log & Curriculum**:
 - **Laparoscopic Cholecystectomy** — RUQ axial CT, Strasberg Critical View of Safety, 2+1 clipping, CBD protection, liver-bed hemostasis ([6.0 guide](docs/Compatibility-60.md)).
 - **Laparoscopic Appendectomy** — RLQ axial CT, retrocecal mobilization, right ureter protection, mesoappendix artery control, 2+1 base ligation, RLQ purulent lavage & Endobag retrieval ([6.1 guide](docs/Compatibility-61.md)).
 - **Vascular Trauma & Arterial Repair** — Arterial CTA w/ extravasation blush, proximal/distal bulldog clamping, ischemia clamp timer, 6-bite 5-0 Prolene repair, distal-first de-air unclamping, companion vein/nerve protection & triphasic handheld Doppler check ([6.2 guide](docs/Compatibility-62.md)).
@@ -18,6 +18,7 @@ Switch seamlessly across **7 surgical specialties (21 clinical cases)** inside o
 - **Emergency Tube Thoracostomy (Chest Tube Insertion)** — Thoracic axial CT (mediastinal shift, collapsed right lung, hemothorax meniscus), ATLS Triangle of Safety 5th ICS superior rib border incision, Intercostal Neurovascular Bundle (VAN) & diaphragm protection, blunt Kelly pleura pop, 360° finger thoracostomy sweep, 32 Fr apical chest tube placement, Water-Seal Pleur-evac lung re-expansion & shock recovery, and 0-silk stay sutures ([6.4 guide](docs/Compatibility-64.md)).
 - **Laparoscopic Sleeve Gastrectomy (Bariatric / Upper GI)** — Upper GI axial CT, greater curvature & short gastric Harmonic division with splenic hilum protection, 36 Fr calibration bougie & incisura angularis stricture safety, 5 sequential 60 mm linear EndoGIA staple fires, intra-operative methylene-blue leak test & excluded remnant extraction ([6.5 guide](docs/Compatibility-65.md)).
 - **Emergency Surgical Cricothyroidotomy (CICO Airway Rescue)** — Cervical airway axial CT, Laryngeal Handshake vertical midline skin incision, horizontal lower cricothyroid membrane stab & Trousseau dilation, bilateral carotid sheath & posterior tracheal wall protection, gum-elastic bougie tracheal-ring click confirmation, 6.0 mm cuffed ETT railroad, BVM square-wave EtCO₂ capnography & SpO₂ hypoxia recovery, and 2-0 silk flange fixation ([6.6 guide](docs/Compatibility-66.md)).
+- **Laparoscopic Right Hemicolectomy (Colorectal Oncology CME)** — Staging abdominal-pelvic CT, medial-to-lateral Toldt fascia mobilization, SMV root & retroperitoneal 2nd-portion duodenum/right ureter protection, high ileocolic ligation (Hem-o-lok), lateral White Line & hepatic flexure takedown, 60 mm EndoGIA bowel resection & side-to-side ileocolic anastomosis, **Near-Infrared ICG Fluorescence perfusion check**, and en-bloc specimen extraction ([6.7 guide](docs/Compatibility-67.md)).
 
 ## 5.5 offline emergency response
 

@@ -1,9 +1,10 @@
-// Omega Virtual OT 6.6 — Multi-Specialty Operating Theatre Controller
-// Supports 7 Specialties (21 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
-// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy, and
-// Emergency Surgical Cricothyroidotomy (CICO) with 3D WebGL viewport, axial CT/CTA, WHO Time-Out,
-// OSATS/GOALS debriefs, Timed OSCE Exam & Multi-Station Board Circuits, Interactive Kinematic
-// Replay + JSON Import, 7-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
+// Omega Virtual OT 6.7 — Multi-Specialty Operating Theatre Controller
+// Supports 8 Specialties (24 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
+// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy,
+// Emergency Surgical Cricothyroidotomy (CICO), and Laparoscopic Right Hemicolectomy (CME + ICG NIR)
+// with 3D WebGL viewport, camera presets, axial CT/CTA, WHO Time-Out, OSATS/GOALS debriefs,
+// Timed OSCE Exam & Multi-Station Board Circuits, Interactive Kinematic Replay + JSON Import,
+// 8-Specialty Curriculum Analytics, procedural OR audio, and SQLite persistence.
 (function () {
   'use strict';
 
@@ -14,6 +15,7 @@
   const { THORACOSTOMY_CASES, THORACOSTOMY_WHO_ITEMS, THORACOSTOMY_TOOLS, ThoracostomyCase } = window.OmegaThoracostomy;
   const { GASTRECTOMY_CASES, GASTRECTOMY_WHO_ITEMS, GASTRECTOMY_TOOLS, GastrectomyCase } = window.OmegaGastrectomy;
   const { CRIC_CASES, CRIC_WHO_ITEMS, CRIC_TOOLS, CricothyroidotomyCase } = window.OmegaCricothyroidotomy;
+  const { COLECTOMY_CASES, COLECTOMY_WHO_ITEMS, COLECTOMY_TOOLS, ColectomyCase } = window.OmegaColectomy;
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
@@ -160,6 +162,25 @@
         { id: 'tube_fixation', label: '6. 2-0 Silk Fix' },
       ],
       create: (caseId) => new CricothyroidotomyCase(caseId),
+    },
+    colectomy: {
+      title: 'Laparoscopic Right Hemicolectomy',
+      cases: COLECTOMY_CASES,
+      whoItems: COLECTOMY_WHO_ITEMS,
+      tools: COLECTOMY_TOOLS,
+      ctHeading: 'Pre-Op Colorectal Staging Axial CT (CME)',
+      safetyHeading: 'Retroperitoneal Duodenum, Ureter & SMV View',
+      retractLabel: 'Bowstring Ileocolic Pedicle',
+      defaultCase: 'cecal_adenocarcinoma',
+      phases: [
+        { id: 'briefing', label: '1. Oncology Time-Out' },
+        { id: 'medial_mobilization', label: '2. Medial Toldt' },
+        { id: 'pedicle_control', label: '3. High Ligation' },
+        { id: 'lateral_flexure', label: '4. Flexure & Divide' },
+        { id: 'resection_anastomosis', label: '5. Stapled Anast.' },
+        { id: 'icg_extraction', label: '6. ICG & Extract' },
+      ],
+      create: (caseId) => new ColectomyCase(caseId),
     },
   };
 
@@ -487,6 +508,32 @@
   }
 
   function phaseGuidanceText() {
+    if (activeProcedure === 'colectomy') {
+      switch (sim.phase) {
+        case 'briefing':
+          return ['Colorectal Oncology WHO Time-Out', 'Review staging CT (cecal/ascending mass, SMV/SMA vascular root, 2nd-portion duodenum, right ureter) and complete all 5 Oncology WHO checks.'];
+        case 'medial_mobilization':
+          return ['Medial-to-Lateral Toldt Fascia Mobilization', 'Bowstring the ileocolic pedicle anteriorly and sweep all 3 amber medial zones off Toldt fascia with Harmonic [2] or Dissector [1]. Protect the SMV root (crimson ring) & retroperitoneal duodenum!'];
+        case 'pedicle_control':
+          return sim.metrics.pedicleClipsApplied < 3
+            ? ['High Ligation of Ileocolic Vascular Pedicle', 'Select Clips / 60mm Stapler [3] and apply all 3 violet Hem-o-lok clips (2 proximal 1 cm off SMV + 1 distal) across the ileocolic pedicle.']
+            : ['Confirm Retroperitoneal Duodenum & Ureter Safety View', '3/3 Hem-o-lok clips seated! Verify the 2nd-portion duodenum, right ureter & SMV are protected, then click "Confirm Retroperitoneal View".'];
+        case 'lateral_flexure':
+          return !sim.metrics.pedicleDivided
+            ? ['Divide Clipped Ileocolic Pedicle & Mobilize Flexure', 'Use Laparoscopic Shears [4] to divide the clipped ileocolic pedicle at the amber ring, then switch to Harmonic [2] to take down the 3 lateral White Line & hepatic flexure bands.']
+            : ['Take Down White Line of Toldt & Hepatic Flexure', 'Ileocolic pedicle divided cleanly! Use Harmonic [2] across the remaining cyan lateral paracolic & hepatocolic flexure attachments.'];
+        case 'resection_anastomosis':
+          return ['Oncologic Resection & Stapled Ileocolic Anastomosis', 'Select Clips / 60mm Stapler [3] and fire 3 sequential cyan 60 mm EndoGIA loads: distal terminal ileum → proximal transverse colon → side-to-side ileocolic anastomosis.'];
+        case 'icg_extraction':
+          return !sim.icgVerified
+            ? ['Near-Infrared ICG Fluorescence Perfusion Check', 'Side-to-side ileocolic anastomosis complete! Click "Verify ICG Perfusion" below the viewport to confirm brisk green NIR arterial perfusion across both bowel limbs.']
+            : !sim.specimenExtracted
+              ? ['Extract En-Bloc Right Hemicolectomy Specimen', 'ICG fluorescence confirmed brisk green perfusion across the anastomosis ✓! Click "Extract Colon Specimen" to retrieve the resected right colon via wound protector.']
+              : ['Laparoscopic Right Hemicolectomy Ready to Finalize', 'CME high ligation, ICG-verified ileocolic anastomosis & en-bloc specimen extraction complete! Click "End Operation & OSATS Debrief".'];
+        default:
+          return ['Laparoscopic Right Hemicolectomy Complete', 'Oncologic CME high ligation with ICG-perfused side-to-side ileocolic anastomosis.'];
+      }
+    }
     if (activeProcedure === 'cricothyroidotomy') {
       switch (sim.phase) {
         case 'briefing':
@@ -652,6 +699,7 @@
     const isThor = activeProcedure === 'thoracostomy';
     const isGast = activeProcedure === 'gastrectomy';
     const isCric = activeProcedure === 'cricothyroidotomy';
+    const isCol = activeProcedure === 'colectomy';
     const [title, guide] = phaseGuidanceText();
     const toolName = procMeta().tools.find((t) => t.id === sim.rightTool)?.name || '';
     const examPrefix = activeCircuit
@@ -702,7 +750,9 @@
     }
     $('autoRetractBtn').disabled = Boolean(activeExam && !activeExam.autoRetractAllowed);
 
-    if (isCric) {
+    if (isCol) {
+      $('hudTelemetry').textContent = `30° SCOPE · ${sim.icgActive ? 'NIR ICG ACTIVE' : 'WHITE LIGHT'} · CLIPS ${sim.metrics.pedicleClipsApplied}/3 · STAPLES ${sim.metrics.staplesFired}/3`;
+    } else if (isCric) {
       $('hudTelemetry').textContent = `CICO AIRWAY · SpO₂ ${sim.vitals.spo2.toFixed(0)}% · EtCO₂ ${Math.round(sim.vitals.etco2)} mmHg · ETT ${sim.metrics.ettSegmentsPlaced}/2`;
     } else if (isGast) {
       $('hudTelemetry').textContent = `30° SCOPE · CO₂ 15 mmHg · 36 Fr ${sim.bougieInserted ? 'IN' : 'OUT'} · LOADS ${sim.metrics.staplesFired}/5`;
@@ -718,93 +768,105 @@
     }
 
     const cvs = sim.cvsCriteria;
-    const items = isCric
+    const items = isCol
       ? [
-          ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
-          ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
-          ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
+          ['1. Medial-to-lateral Toldt fascia swept off retroperitoneum (3/3)', cvs.calotCleared],
+          ['2. High ileocolic pedicle ligated w/ 3 Hem-o-lok clips off SMV', cvs.plateCleared],
+          ['3. SMV root, 2nd-portion duodenum & right ureter preserved', cvs.twoStructuresOnly],
         ]
-      : isGast
+      : isCric
         ? [
-            ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
-            ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
-            ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
+            ['1. Midline vertical skin (3/3) & lower membrane opening (2/2)', cvs.calotCleared],
+            ['2. Gum-elastic bougie passed w/ tracheal ring clicks', cvs.plateCleared],
+            ['3. Bilateral carotid sheaths & posterior tracheal wall intact', cvs.twoStructuresOnly],
           ]
-        : isThor
+        : isGast
           ? [
-              ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
-              ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
-              ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
+              ['1. Greater curvature & short gastrics mobilized to left crus (4/4)', cvs.calotCleared],
+              ['2. 36 Fr calibration bougie seated along lesser curvature', cvs.plateCleared],
+              ['3. Splenic hilum & incisura angularis preserved', cvs.twoStructuresOnly],
             ]
-          : isHernia
+          : isThor
             ? [
-                ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
-                ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
-                ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
+                ['1. Skin incised strictly over superior 5th rib border (2/2)', cvs.calotCleared],
+                ['2. Blunt Kelly pleura pop (3/3) & 360° finger sweep (2/2)', cvs.plateCleared],
+                ['3. Intercostal VAN bundle & lung/diaphragm preserved', cvs.twoStructuresOnly],
               ]
-            : isVasc
+            : isHernia
               ? [
-                  ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
-                  ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
-                  ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
+                  ['1. Peritoneal flap raised across Retzius & Bogros (3/3)', cvs.calotCleared],
+                  ['2. Cooper ligament exposed & hernia sac reduced/parietalized', cvs.plateCleared],
+                  ['3. Triangle of Doom (vessels) & Pain (nerves) spared', cvs.twoStructuresOnly],
                 ]
-              : isApp
+              : isVasc
                 ? [
-                    ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
-                    ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
-                    ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                    ['1. Proximal & distal vascular clamps secured', cvs.calotCleared],
+                    ['2. Intimal edges debrided & thrombus cleared (3/3)', cvs.plateCleared],
+                    ['3. Hematoma evacuated; vein & nerve preserved', cvs.twoStructuresOnly],
                   ]
-                : [
-                    ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
-                    ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
-                    ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
-                  ];
+                : isApp
+                  ? [
+                      ['1. Mesoappendix & retrocecal attachments cleared', cvs.calotCleared],
+                      ['2. Appendiceal artery secured & mesoappendix divided', cvs.plateCleared],
+                      ['3. Healthy cecal-appendiceal junction clear of ureter', cvs.twoStructuresOnly],
+                    ]
+                  : [
+                      ['1. Calot triangle cleared of fat & fibrous tissue', cvs.calotCleared],
+                      ['2. Lower 1/3 gallbladder off liver cystic plate', cvs.plateCleared],
+                      ['3. Exactly 2 structures entering gallbladder (no CBD risk)', cvs.twoStructuresOnly],
+                    ];
     $('cvsList').innerHTML = items
       .map(([lbl, met]) => `<div class="cvs-item ${met ? 'met' : ''}"><span>${lbl}</span><b>${met ? '✓ MET' : 'PENDING'}</b></div>`)
       .join('');
 
-    const confirmed = isCric
-      ? sim.trachealConfirmed
-      : isGast
-        ? sim.bougieConfirmed
-        : isThor
-          ? sim.pleuralEntryConfirmed
-          : isHernia
-            ? sim.mpoConfirmed
-            : isVasc
-              ? sim.edgesConfirmed
-              : isApp
-                ? sim.baseViewConfirmed
-                : sim.cvsConfirmed;
+    const confirmed = isCol
+      ? sim.retroperitonealConfirmed
+      : isCric
+        ? sim.trachealConfirmed
+        : isGast
+          ? sim.bougieConfirmed
+          : isThor
+            ? sim.pleuralEntryConfirmed
+            : isHernia
+              ? sim.mpoConfirmed
+              : isVasc
+                ? sim.edgesConfirmed
+                : isApp
+                  ? sim.baseViewConfirmed
+                  : sim.cvsConfirmed;
     const cvsBtn = $('confirmCvsBtn');
     cvsBtn.disabled = !cvs.allMet || confirmed;
-    cvsBtn.textContent = isCric
+    cvsBtn.textContent = isCol
       ? confirmed
-        ? 'Tracheal Bougie Confirmed ✓'
-        : 'Confirm Tracheal Entry'
-      : isGast
+        ? 'Retroperitoneal Safety View Confirmed ✓'
+        : 'Confirm Retroperitoneal View'
+      : isCric
         ? confirmed
-          ? 'Bougie Calibration Confirmed ✓'
-          : 'Confirm Bougie Calibration'
-        : isThor
+          ? 'Tracheal Bougie Confirmed ✓'
+          : 'Confirm Tracheal Entry'
+        : isGast
           ? confirmed
-            ? 'Pleural Entry Confirmed ✓'
-            : 'Confirm Pleural Entry'
-          : isHernia
+            ? 'Bougie Calibration Confirmed ✓'
+            : 'Confirm Bougie Calibration'
+          : isThor
             ? confirmed
-              ? 'CV-MPO Confirmed ✓'
-              : 'Confirm CV-MPO'
-            : isVasc
+              ? 'Pleural Entry Confirmed ✓'
+              : 'Confirm Pleural Entry'
+            : isHernia
               ? confirmed
-                ? 'Intimal Prep Confirmed ✓'
-                : 'Confirm Intimal Edge Prep'
-              : isApp
+                ? 'CV-MPO Confirmed ✓'
+                : 'Confirm CV-MPO'
+              : isVasc
                 ? confirmed
-                  ? 'Cecal Base View Confirmed ✓'
-                  : 'Confirm Cecal Base View'
-                : confirmed
-                  ? 'Critical View of Safety Confirmed ✓'
-                  : 'Confirm Critical View of Safety';
+                  ? 'Intimal Prep Confirmed ✓'
+                  : 'Confirm Intimal Edge Prep'
+                : isApp
+                  ? confirmed
+                    ? 'Cecal Base View Confirmed ✓'
+                    : 'Confirm Cecal Base View'
+                  : confirmed
+                    ? 'Critical View of Safety Confirmed ✓'
+                    : 'Confirm Critical View of Safety';
 
     $('bagSpecimenBtn').hidden = !(isApp && sim.phase === 'stump_lavage' && !sim.specimenBagged);
     $('deployMeshBtn').hidden = !(isHernia && sim.phase === 'mesh_fixation' && !sim.meshDeployed);
@@ -813,9 +875,20 @@
     $('extractRemnantBtn').hidden = !(isGast && sim.phase === 'specimen_extract' && !sim.specimenExtracted);
     $('insertAirwayBougieBtn').hidden = !(isCric && sim.phase === 'bougie_confirmation' && !sim.bougieInserted);
     $('confirmVentilationBtn').hidden = !(isCric && sim.phase === 'tube_ventilation' && sim.metrics.ettSegmentsPlaced >= sim.metrics.ettSegmentsTotal && !sim.ventilationConfirmed);
+    $('verifyIcgBtn').hidden = !(isCol && sim.phase === 'icg_extraction' && !sim.icgVerified);
+    $('extractColonBtn').hidden = !(isCol && sim.phase === 'icg_extraction' && sim.icgVerified && !sim.specimenExtracted);
 
     const m = sim.metrics;
-    if (isCric) {
+    if (isCol) {
+      $('opMetrics').innerHTML = `
+        <span>Medial / Flexure</span><b>${m.medialCleared}/3 · ${m.lateralCleared}/3</b>
+        <span>Ileocolic Pedicle</span><b>${m.pedicleClipsApplied}/3 clips · ${m.pedicleDivided ? 'Divided ✓' : 'Intact'}</b>
+        <span>EndoGIA Anastomosis</span><b>${m.staplesFired} / ${m.staplesTotal} loads</b>
+        <span>ICG NIR Perfusion</span><b style="color:${m.icgVerified ? '#65f0d8' : '#ffbe5c'}">${m.icgVerified ? 'Brisk Green ✓' : 'Pending'}</b>
+        <span>En-Bloc Specimen</span><b>${m.specimenExtracted ? 'Extracted ✓' : 'Pending'}</b>
+        <span>SMV / Duodenum</span><b style="color:${m.smvInjury || m.duodenumUreterInjury ? '#ff6a78' : '#65f0d8'}">${m.smvInjury ? 'SMV INJURY!' : m.duodenumUreterInjury ? 'DUODENUM/URETER!' : 'Protected ✓'}</b>
+      `;
+    } else if (isCric) {
       $('opMetrics').innerHTML = `
         <span>Skin / Membrane</span><b>${m.skinCleared}/3 · ${m.membraneCleared}/2</b>
         <span>Airway Bougie</span><b style="color:${m.trachealConfirmed ? '#65f0d8' : '#ffbe5c'}">${m.trachealConfirmed ? 'Ring Clicks ✓' : m.bougieInserted ? 'Inserted' : 'Pending'}</b>
@@ -1066,14 +1139,21 @@
                       `  BVM Ventilation / EtCO2: ${f.ventilationEtCO2Confirmed ? 'Square-Wave EtCO2 38 mmHg ✓' : 'Unconfirmed'} · Final SpO2 ${f.finalSpo2Pct}%`,
                       `  Carotid / Post. Trachea: Carotids ${f.carotidInjury ? 'INJURY!' : 'Intact ✓'} · Post. Wall ${f.posteriorWallInjury ? 'INJURY!' : 'Intact ✓'}`,
                     ]
-                  : [
-                      `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
-                      `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
-                      `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
-                    ];
+                  : pType === 'colectomy'
+                    ? [
+                        `  Medial / Flexure Sweep:  ${f.medialAndLateralMobilization} · Pedicle ${f.ileocolicPedicleControl}`,
+                        `  Resection / Anastomosis: ${f.stapledResectionAnastomosis}`,
+                        `  ICG NIR Perfusion Check: ${f.icgPerfusionVerified ? 'Brisk Green Perfusion Confirmed ✓' : 'Pending'} · Specimen ${f.specimenExtracted ? 'Extracted ✓' : 'Pending'}`,
+                        `  SMV / Duodenum / Ureter: SMV ${f.smvInjury ? 'INJURY!' : 'Intact ✓'} · Retroperitoneum ${f.duodenumUreterInjury ? 'INJURY!' : 'Safe ✓'}`,
+                      ]
+                    : [
+                        `  Cystic Artery:           ${f.arteryClipsApplied}/3 clips · ${f.arteryDivided ? 'Divided' : 'Intact'}`,
+                        `  Cystic Duct:             ${f.ductClipsApplied}/3 clips · ${f.ductDivided ? 'Divided' : 'Intact'}`,
+                        `  Liver Bed Separation:    ${f.gallbladderBedCleared}`,
+                      ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 6.6 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 6.7 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1507,6 +1587,18 @@
         updateHud();
       }
     });
+    $('verifyIcgBtn').addEventListener('click', () => {
+      if (typeof sim.verifyICGPerfusion === 'function' && sim.verifyICGPerfusion()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
+    $('extractColonBtn').addEventListener('click', () => {
+      if (typeof sim.extractSpecimen === 'function' && sim.extractSpecimen()) {
+        audio.playAlarm('ok');
+        updateHud();
+      }
+    });
 
     $('jawAngle').addEventListener('input', (e) => {
       sim.setJawAngle(Number(e.target.value));
@@ -1519,12 +1611,26 @@
     $('scopeZoom').addEventListener('input', (e) => {
       sim.scopeZoom = Number(e.target.value);
     });
+    const setCameraPreset = (tilt, zoom) => {
+      sim.scopeTilt = tilt;
+      sim.scopeZoom = zoom;
+      $('scopeTilt').value = tilt;
+      $('scopeTiltVal').textContent = `${tilt}°`;
+      $('scopeZoom').value = zoom;
+      updateHud();
+    };
+    $('camOverviewBtn').addEventListener('click', () => setCameraPreset(0, 1.0));
+    $('camCloseupBtn').addEventListener('click', () => setCameraPreset(0, 1.4));
+    $('camAngledBtn').addEventListener('click', () => setCameraPreset(sim.scopeTilt <= 0 ? 20 : -20, 1.15));
 
     $('confirmCvsBtn').addEventListener('click', () => {
       if (sim.confirmCVS()) {
         audio.playAlarm('ok');
         if (activeProcedure === 'vascular') {
           sim.selectTool('hook');
+          sim.setJawAngle(0);
+        } else if (activeProcedure === 'colectomy') {
+          sim.selectTool('shears');
           sim.setJawAngle(0);
         } else if (
           activeProcedure === 'hernia' ||
