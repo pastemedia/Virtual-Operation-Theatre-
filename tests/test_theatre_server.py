@@ -50,7 +50,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 9.0", body)
+        self.assertIn("Omega Virtual OT 9.5", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -70,6 +70,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaDeformable", body)
         self.assertIn("OmegaDicomVolume", body)
         self.assertIn("OmegaMedicalImport", body)
+        self.assertIn("OmegaVolume3D", body)
         self.assertIn("OmegaXRHaptics", body)
         self.assertIn("OmegaProcedureSpecs", body)
         self.assertIn("OmegaRegistry", body)
@@ -77,14 +78,19 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
 
-        s2, body2, _ = self._get("/api/status")
-        self.assertEqual(s2, 200)
-        data = json.loads(body2)
-        self.assertEqual(data["version"], "9.0.0")
+        with urllib.request.urlopen(self.base + "/api/status", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(resp.headers.get("X-Frame-Options"), "SAMEORIGIN")
+            self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(data["version"], "9.5.0")
         self.assertTrue(data["teamSync"])
         self.assertTrue(data["labScores"])
         self.assertTrue(data["researchExport"])
         self.assertTrue(data["medicalDataImport"])
+        self.assertTrue(data["volumeMesh3d"])
+        self.assertTrue(data["voiceAssistant"])
         self.assertEqual(
             data["procedures"],
             [

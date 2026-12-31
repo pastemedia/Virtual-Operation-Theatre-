@@ -457,10 +457,20 @@
     _clearGroup(group) {
       while (group.children.length > 0) {
         const obj = group.children[0];
-        if (obj.geometry && !obj.geometry.__cached) obj.geometry.dispose();
-        if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => !m.__cached && m.dispose());
-          else if (!obj.material.__cached) obj.material.dispose();
+        if (typeof obj.traverse === 'function') {
+          obj.traverse((child) => {
+            if (child.geometry && !child.geometry.__cached) child.geometry.dispose();
+            if (child.material) {
+              if (Array.isArray(child.material)) child.material.forEach((m) => !m.__cached && m.dispose());
+              else if (!child.material.__cached) child.material.dispose();
+            }
+          });
+        } else {
+          if (obj.geometry && !obj.geometry.__cached) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => !m.__cached && m.dispose());
+            else if (!obj.material.__cached) obj.material.dispose();
+          }
         }
         group.remove(obj);
       }
@@ -556,125 +566,132 @@
       }
       this.scopeLight.intensity = 1.6 + (sim.lampIntensity / 100) * 2.2;
 
-      // Rebuild dynamic anatomical structures smoothly each frame
-      this._clearGroup(this.dynamicGroup);
-      this._clearGroup(this.guidesGroup);
-      this._clearGroup(this.toolsGroup);
-
-      const useVolumeMesh = this.volumeMeshMode && !isFullBody && this.volumeMeshGroup.children.length > 0;
-      const useDeformable = !useVolumeMesh && this.deformableMode && this.deformableField && !isFullBody;
-      this.volumeMeshGroup.visible = useVolumeMesh;
-      this.deformableGroup.visible = useDeformable;
-      this.dynamicGroup.visible = !useDeformable && !useVolumeMesh;
-
-      const isLaparoscopicAbd = !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
-      if (this.cavityBackdropMesh) {
-        this.cavityBackdropMesh.visible = isLaparoscopicAbd && !isFullBody && !useDeformable && !useVolumeMesh;
-      }
-      this.anatomyGroup.visible = !isFullBody && !useDeformable && !useVolumeMesh && !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
-
-      if (useVolumeMesh) {
-        // Patient-Specific 3D CT/MRI Iso-Surface Reconstruction Mode (full 360° orbit + PBR dual-shell lesion glow!)
-        this.volumeMeshGroup.rotation.y = Math.sin(this.clock * 0.28) * 0.14;
-      } else if (useDeformable) {
-        // Real-time 3D Spring-Mass Deformable Soft-Tissue Mode (vertex indentation, freehand cutting, charring & suturing!)
-        if (sim.rightTip) {
-          this.deformableField.applyContact(sim.rightTip[0], sim.rightTip[1], this.instrumentDepthMm + 2.5, {
-            toolId: sim.rightTool,
-            active: sim.rightActive,
-            dt,
-          });
-        }
-        this.deformableField.step(dt);
-        this.deformableField.syncThreeObjects(T);
-        if (this.showGuides) {
-          // Subtle anatomical Langer's incision guide bar across the 3D deformable dermal surface
-          this.guidesGroup.add(
-            this._makeTube([[-15, 0, 1.0], [0, 0, 1.15], [15, 0, 1.0]], 0.14, 0x4de8cf, {
-              transparent: true,
-              opacity: 0.65,
-              segments: 12,
-              radial: 6,
-            })
-          );
-        }
-      } else if (sim.procedureType === 'appendectomy') {
-        this._renderAppendectomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'vascular') {
-        this._renderVascularField(sim, pulsePhase);
-      } else if (sim.procedureType === 'hernia') {
-        this._renderHerniaField(sim, pulsePhase);
-      } else if (sim.procedureType === 'thoracostomy') {
-        this._renderThoracostomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'gastrectomy') {
-        this._renderGastrectomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'cricothyroidotomy') {
-        this._renderCricothyroidotomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'colectomy') {
-        this._renderColectomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'craniotomy') {
-        this._renderCraniotomyField(sim, pulsePhase);
-      } else if (sim.procedureType === 'cesarean') {
-        this._renderCesareanField(sim, pulsePhase);
-      } else if (sim.procedureType === 'orthopedics') {
-        this._renderOrthopedicsField(sim, pulsePhase);
-      } else if (sim.procedureType === 'cabg') {
-        this._renderCabgField(sim, pulsePhase);
-      } else {
-        this._renderCholecystectomyField(sim, pulsePhase);
-      }
-
-      // 9. Active bleed visual stream + blood/bile/purulent pools + smoke
-      if (!useDeformable && !useVolumeMesh && sim.bleed && !sim.bleed.controlled) {
-        const bp = sim.bleed.pos;
-        const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator', 'coronary_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
-        const jet = this._makeTube(
-          [
-            [bp[0], bp[1], 0.8],
-            [bp[0] + 1.4, bp[1] - jetLen * 0.5, 1.6],
-            [bp[0] + 2.4, bp[1] - jetLen, -2.5],
-          ],
-          arterial ? 0.62 : 0.35,
-          0xdf1528,
-          { emissive: 0x6b040c, emissiveIntensity: 0.75 }
-        );
-        this.dynamicGroup.add(jet);
-        this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
-      }
-
-      const poolRatio = useDeformable || useVolumeMesh ? 0 : Math.min(1, sim.poolMl / 80);
-      this.bloodPoolMesh.material.opacity = poolRatio * 0.82;
-      this.bloodPoolMesh.scale.setScalar(0.35 + 0.85 * poolRatio);
-
-      const secondPool = useDeformable || useVolumeMesh ? 0 : sim.procedureType === 'appendectomy' ? Math.min(1, (sim.purulentMl || 0) / 55) : Math.min(1, sim.bilePool || 0);
-      this.bilePoolMesh.material.color.setHex(sim.procedureType === 'appendectomy' ? 0xc7be68 : 0x8ea818);
-      this.bilePoolMesh.material.opacity = Math.min(0.75, secondPool);
-      this.bilePoolMesh.scale.setScalar(0.4 + 0.75 * secondPool);
-
-      for (let i = 0; i < this.smokeSprites.length; i++) {
-        const sp = this.smokeSprites[i];
-        sp.material.opacity = useVolumeMesh ? 0 : sim.smoke * (0.28 + 0.14 * Math.sin(this.clock * 1.4 + i));
-        sp.position.y = ((this.clock * 3.2 + i * 5) % 34) - 14;
-      }
-
-      // 10. Articulated Surgical Instruments (hidden in Full-Body panorama & 3D Scan Reconstruction so anatomy is unobstructed!)
-      this.toolsGroup.visible = !isFullBody && !useVolumeMesh;
-      if (!isFullBody && !useVolumeMesh) {
-        this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
-        this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
-      }
-
-      // Cautery spark glow
-      if (!isFullBody && !useVolumeMesh && sim.rightActive && sim.rightTool === 'hook' && (useDeformable || !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType))) {
-        this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
-        this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
-      } else {
+      // Rebuild dynamic anatomical structures only when the operative window is visible!
+      if (hideOpInFullBody) {
+        if (this.dynamicGroup.children.length) this._clearGroup(this.dynamicGroup);
+        if (this.guidesGroup.children.length) this._clearGroup(this.guidesGroup);
+        if (this.toolsGroup.children.length) this._clearGroup(this.toolsGroup);
         this.sparkLight.intensity = 0;
-      }
+      } else {
+        this._clearGroup(this.dynamicGroup);
+        this._clearGroup(this.guidesGroup);
+        this._clearGroup(this.toolsGroup);
 
-      if (root.OmegaPBR && this.photoPbrEnabled) {
-        root.OmegaPBR.applyPhotorealismPass(this.operativeGroup, T, this.pbrTextures, true);
+        const useVolumeMesh = this.volumeMeshMode && !isFullBody && this.volumeMeshGroup.children.length > 0;
+        const useDeformable = !useVolumeMesh && this.deformableMode && this.deformableField && !isFullBody;
+        this.volumeMeshGroup.visible = useVolumeMesh;
+        this.deformableGroup.visible = useDeformable;
+        this.dynamicGroup.visible = !useDeformable && !useVolumeMesh;
+
+        const isLaparoscopicAbd = !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
+        if (this.cavityBackdropMesh) {
+          this.cavityBackdropMesh.visible = isLaparoscopicAbd && !isFullBody && !useDeformable && !useVolumeMesh;
+        }
+        this.anatomyGroup.visible = !isFullBody && !useDeformable && !useVolumeMesh && !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
+
+        if (useVolumeMesh) {
+          // Patient-Specific 3D CT/MRI Iso-Surface Reconstruction Mode (full 360° orbit + PBR dual-shell lesion glow!)
+          this.volumeMeshGroup.rotation.y = Math.sin(this.clock * 0.28) * 0.14;
+        } else if (useDeformable) {
+          // Real-time 3D Spring-Mass Deformable Soft-Tissue Mode (vertex indentation, freehand cutting, charring & suturing!)
+          if (sim.rightTip) {
+            this.deformableField.applyContact(sim.rightTip[0], sim.rightTip[1], this.instrumentDepthMm + 2.5, {
+              toolId: sim.rightTool,
+              active: sim.rightActive,
+              dt,
+            });
+          }
+          this.deformableField.step(dt);
+          this.deformableField.syncThreeObjects(T);
+          if (this.showGuides) {
+            // Subtle anatomical Langer's incision guide bar across the 3D deformable dermal surface
+            this.guidesGroup.add(
+              this._makeTube([[-15, 0, 1.0], [0, 0, 1.15], [15, 0, 1.0]], 0.14, 0x4de8cf, {
+                transparent: true,
+                opacity: 0.65,
+                segments: 12,
+                radial: 6,
+              })
+            );
+          }
+        } else if (sim.procedureType === 'appendectomy') {
+          this._renderAppendectomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'vascular') {
+          this._renderVascularField(sim, pulsePhase);
+        } else if (sim.procedureType === 'hernia') {
+          this._renderHerniaField(sim, pulsePhase);
+        } else if (sim.procedureType === 'thoracostomy') {
+          this._renderThoracostomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'gastrectomy') {
+          this._renderGastrectomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'cricothyroidotomy') {
+          this._renderCricothyroidotomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'colectomy') {
+          this._renderColectomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'craniotomy') {
+          this._renderCraniotomyField(sim, pulsePhase);
+        } else if (sim.procedureType === 'cesarean') {
+          this._renderCesareanField(sim, pulsePhase);
+        } else if (sim.procedureType === 'orthopedics') {
+          this._renderOrthopedicsField(sim, pulsePhase);
+        } else if (sim.procedureType === 'cabg') {
+          this._renderCabgField(sim, pulsePhase);
+        } else {
+          this._renderCholecystectomyField(sim, pulsePhase);
+        }
+
+        // 9. Active bleed visual stream + blood/bile/purulent pools + smoke
+        if (!useDeformable && !useVolumeMesh && sim.bleed && !sim.bleed.controlled) {
+          const bp = sim.bleed.pos;
+          const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
+          const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator', 'coronary_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
+          const jet = this._makeTube(
+            [
+              [bp[0], bp[1], 0.8],
+              [bp[0] + 1.4, bp[1] - jetLen * 0.5, 1.6],
+              [bp[0] + 2.4, bp[1] - jetLen, -2.5],
+            ],
+            arterial ? 0.62 : 0.35,
+            0xdf1528,
+            { emissive: 0x6b040c, emissiveIntensity: 0.75 }
+          );
+          this.dynamicGroup.add(jet);
+          this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
+        }
+
+        const poolRatio = useDeformable || useVolumeMesh ? 0 : Math.min(1, sim.poolMl / 80);
+        this.bloodPoolMesh.material.opacity = poolRatio * 0.82;
+        this.bloodPoolMesh.scale.setScalar(0.35 + 0.85 * poolRatio);
+
+        const secondPool = useDeformable || useVolumeMesh ? 0 : sim.procedureType === 'appendectomy' ? Math.min(1, (sim.purulentMl || 0) / 55) : Math.min(1, sim.bilePool || 0);
+        this.bilePoolMesh.material.color.setHex(sim.procedureType === 'appendectomy' ? 0xc7be68 : 0x8ea818);
+        this.bilePoolMesh.material.opacity = Math.min(0.75, secondPool);
+        this.bilePoolMesh.scale.setScalar(0.4 + 0.75 * secondPool);
+
+        for (let i = 0; i < this.smokeSprites.length; i++) {
+          const sp = this.smokeSprites[i];
+          sp.material.opacity = useVolumeMesh ? 0 : sim.smoke * (0.28 + 0.14 * Math.sin(this.clock * 1.4 + i));
+          sp.position.y = ((this.clock * 3.2 + i * 5) % 34) - 14;
+        }
+
+        // 10. Articulated Surgical Instruments (hidden in Full-Body panorama & 3D Scan Reconstruction so anatomy is unobstructed!)
+        this.toolsGroup.visible = !isFullBody && !useVolumeMesh;
+        if (!isFullBody && !useVolumeMesh) {
+          this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
+          this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
+        }
+
+        // Cautery spark glow
+        if (!isFullBody && !useVolumeMesh && sim.rightActive && sim.rightTool === 'hook' && (useDeformable || !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType))) {
+          this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
+          this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
+        } else {
+          this.sparkLight.intensity = 0;
+        }
+
+        if (root.OmegaPBR && this.photoPbrEnabled) {
+          root.OmegaPBR.applyPhotorealismPass(this.operativeGroup, T, this.pbrTextures, true);
+        }
       }
 
       this.renderer.render(this.scene, this.camera);

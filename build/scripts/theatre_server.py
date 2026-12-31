@@ -959,11 +959,17 @@ def create_server(
         def log_message(self, fmt, *args):
             pass
 
+        def _send_security_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "no-referrer")
+
         def _send_json(self, data, status: int = 200):
             body = json.dumps(data, allow_nan=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self._send_security_headers()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -997,6 +1003,7 @@ def create_server(
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                self._send_security_headers()
                 self.send_header("Content-Length", str(len(page_bytes)))
                 self.end_headers()
                 self.wfile.write(page_bytes)
@@ -1005,13 +1012,15 @@ def create_server(
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "9.0.0",
+                        "version": "9.5.0",
                         "dbPath": str(store.db_path),
                         "attendingPinRequired": require_attending_pin,
                         "teamSync": True,
                         "labScores": True,
                         "researchExport": True,
                         "medicalDataImport": True,
+                        "volumeMesh3d": True,
+                        "voiceAssistant": True,
                         "procedures": [
                             "cholecystectomy",
                             "appendectomy",
@@ -1046,6 +1055,7 @@ def create_server(
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                self._send_security_headers()
                 self.send_header("Content-Length", str(len(transcript_html)))
                 self.end_headers()
                 self.wfile.write(transcript_html)
