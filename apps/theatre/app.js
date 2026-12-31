@@ -2799,6 +2799,16 @@
         }
       });
     }
+    if ($('pbrQualityBtn')) {
+      $('pbrQualityBtn').addEventListener('click', () => {
+        if (!scene) return;
+        const next = !scene.photoPbrEnabled;
+        scene.setPhotoPbr(next);
+        $('pbrQualityBtn').textContent = `Photo PBR: ${next ? 'ON' : 'FAST'}`;
+        $('pbrQualityBtn').classList.toggle('active-pill', next);
+        showAlarm({ level: 'ok', text: next ? 'Photorealistic PBR enabled (OR IBL, wet serosal clearcoat, ACES filmic & soft shadows).' : 'Fast WebGL shading mode enabled.' });
+      });
+    }
     if ($('webxrBtn')) {
       $('webxrBtn').addEventListener('click', async () => {
         const res = await webxr.toggleSession(scene?.renderer);

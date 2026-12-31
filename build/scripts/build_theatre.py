@@ -46,6 +46,7 @@ def build_bundle(output: Path) -> Path:
         theatre_dir / "core/curriculum.js",
         theatre_dir / "core/coach.js",
         theatre_dir / "core/mechanics80.js",
+        theatre_dir / "core/pbr_materials.js",
         theatre_dir / "core/deformable.js",
         theatre_dir / "core/dicom_volume.js",
         theatre_dir / "core/medical_import.js",

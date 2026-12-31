@@ -66,6 +66,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaCoach", body)
         self.assertIn("OmegaBody3D", body)
         self.assertIn("OmegaMechanics80", body)
+        self.assertIn("OmegaPBR", body)
         self.assertIn("OmegaDeformable", body)
         self.assertIn("OmegaDicomVolume", body)
         self.assertIn("OmegaMedicalImport", body)

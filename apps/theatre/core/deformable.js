@@ -205,26 +205,26 @@
         const ch = this.charLevel[i];
         const sut = this.sutured[i];
 
-        let r = 0.86;
-        let g = 0.635;
-        let b = 0.525;
+        let r = 0.78;
+        let g = 0.54;
+        let b = 0.43;
 
         if (cd > 0.02) {
           if (cd < 0.38) {
             const t = cd / 0.38;
-            r = 0.86 + (0.78 - 0.86) * t;
-            g = 0.635 + (0.31 - 0.635) * t;
-            b = 0.525 + (0.34 - 0.525) * t;
+            r = 0.78 + (0.72 - 0.78) * t;
+            g = 0.54 + (0.24 - 0.54) * t;
+            b = 0.43 + (0.26 - 0.43) * t;
           } else if (cd < 0.72) {
             const t = (cd - 0.38) / 0.34;
-            r = 0.78 + (0.89 - 0.78) * t;
-            g = 0.31 + (0.73 - 0.31) * t;
-            b = 0.34 + (0.38 - 0.34) * t;
+            r = 0.72 + (0.84 - 0.72) * t;
+            g = 0.24 + (0.65 - 0.24) * t;
+            b = 0.26 + (0.30 - 0.26) * t;
           } else {
             const t = Math.min(1, (cd - 0.72) / 0.28);
-            r = 0.89 + (0.48 - 0.89) * t;
-            g = 0.73 + (0.09 - 0.73) * t;
-            b = 0.38 + (0.14 - 0.38) * t;
+            r = 0.84 + (0.44 - 0.84) * t;
+            g = 0.65 + (0.07 - 0.65) * t;
+            b = 0.30 + (0.10 - 0.30) * t;
           }
         }
         // Subtle pink hyperemic healing margin along closed sutured wound
@@ -277,10 +277,19 @@
     }
 
     /** Create persistent Three.js BufferGeometry mesh (updated in-place without per-frame allocation!). */
-    createThreeObjects(THREE, bumpMap) {
+    createThreeObjects(THREE, bumpMap, pbrTextures = null) {
       const geo = new THREE.BufferGeometry();
       const positions = new Float32Array(this.count * 3);
+      const uvs = new Float32Array(this.count * 2);
       const indices = [];
+      let ui = 0;
+      for (let r = 0; r < this.rows; r++) {
+        const v = r / (this.rows - 1);
+        for (let c = 0; c < this.cols; c++) {
+          uvs[ui++] = (c / (this.cols - 1)) * 2.5;
+          uvs[ui++] = v * 2.0;
+        }
+      }
       for (let r = 0; r < this.rows - 1; r++) {
         for (let c = 0; c < this.cols - 1; c++) {
           const a = r * this.cols + c;
@@ -292,18 +301,33 @@
       }
       geo.setIndex(indices);
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
 
-      const mat = new THREE.MeshStandardMaterial({
+      const MatCtor = THREE.MeshPhysicalMaterial || THREE.MeshStandardMaterial;
+      const matOpts = {
         vertexColors: true,
-        roughness: 0.34,
-        metalness: 0.05,
-        bumpMap: bumpMap || null,
-        bumpScale: 0.16,
+        roughness: 0.46,
+        metalness: 0.02,
+        bumpMap: pbrTextures?.skinBump || bumpMap || null,
+        bumpScale: 0.22,
+        roughnessMap: pbrTextures?.skinRoughness || null,
+        envMapIntensity: 0.78,
         side: THREE.DoubleSide,
-      });
+      };
+      if (THREE.MeshPhysicalMaterial) {
+        matOpts.clearcoat = 0.32;
+        matOpts.clearcoatRoughness = 0.28;
+        matOpts.sheen = 0.32;
+        matOpts.sheenRoughness = 0.62;
+        matOpts.sheenColor = new THREE.Color(0xff8070);
+      }
+      const mat = new MatCtor(matOpts);
+      mat.__pbrUpgraded = true;
 
       this.threeMesh = new THREE.Mesh(geo, mat);
+      this.threeMesh.castShadow = true;
+      this.threeMesh.receiveShadow = true;
       this.sutureGroup = new THREE.Group();
       this.syncThreeObjects(THREE);
 

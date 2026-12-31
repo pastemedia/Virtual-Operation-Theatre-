@@ -19,9 +19,10 @@
   };
 
   class FullBodyPatientRig {
-    constructor(THREE, tissueBump) {
+    constructor(THREE, tissueBump, pbrTextures = null) {
       this.T = THREE;
       this.tissueBump = tissueBump;
+      this.pbrTextures = pbrTextures;
       this.mode = 'full'; // 'full' | 'translucent' | 'draped'
       this.currentProc = 'cholecystectomy';
       this.currentCaseKey = '';
@@ -55,20 +56,30 @@
       this._buildSterileDrapes();
       this._buildSiteIndicators();
 
+      // Enable soft shadows across the supine patient body & OR hardware
+      this.bodyPivot.traverse((obj) => {
+        if (obj && obj.isMesh && obj.material && !obj.material.transparent) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+
       this.applyMode(this.mode);
       this.alignToProcedure('cholecystectomy');
     }
 
-    _skinMat(color = 0xdba487) {
-      const mat = new this.T.MeshStandardMaterial({
-        color,
-        roughness: 0.52,
-        metalness: 0.04,
-        bumpMap: this.tissueBump || null,
-        bumpScale: 0.07,
-        transparent: false,
-        opacity: 1.0,
-      });
+    _skinMat(color = 0xe0a689) {
+      const mat = root.OmegaPBR
+        ? root.OmegaPBR.createSkinMaterial(this.T, this.pbrTextures, color)
+        : new this.T.MeshStandardMaterial({
+            color,
+            roughness: 0.52,
+            metalness: 0.04,
+            bumpMap: this.tissueBump || null,
+            bumpScale: 0.07,
+            transparent: false,
+            opacity: 1.0,
+          });
       this.skinMaterials.push(mat);
       return mat;
     }
@@ -93,12 +104,15 @@
       const T = this.T;
       const table = new T.Group();
 
-      // Clinical OR theatre floor far below
+      // Clinical seamless terrazzo OR theatre floor far below (catches soft surgical shadows & light pools)
       const floor = new T.Mesh(
         new T.PlaneGeometry(420, 420),
-        new T.MeshStandardMaterial({ color: 0x07131d, roughness: 0.86, metalness: 0.08 })
+        root.OmegaPBR
+          ? root.OmegaPBR.createORFloorMaterial(T, this.pbrTextures)
+          : new T.MeshStandardMaterial({ color: 0x07131d, roughness: 0.86, metalness: 0.08 })
       );
       floor.position.set(0, 0, -28);
+      floor.receiveShadow = true;
       table.add(floor);
 
       // Subtle surgical suite floor zone rings
@@ -109,9 +123,17 @@
       floorRing.position.set(0, 0, -27.6);
       table.add(floorRing);
 
-      // Main carbon-fiber radiolucent OR operating table pad + hydraulic pedestal shadow
-      const padMat = new T.MeshStandardMaterial({ color: 0x16222d, roughness: 0.72, metalness: 0.12 });
-      const railMat = new T.MeshStandardMaterial({ color: 0xb6cad8, roughness: 0.22, metalness: 0.85 });
+      // Main carbon-fiber radiolucent OR operating table pad + brushed stainless steel rails
+      const padMat = new T.MeshStandardMaterial({
+        color: 0x172430,
+        roughness: 0.62,
+        metalness: 0.16,
+        bumpMap: this.pbrTextures?.carbonBump || null,
+        bumpScale: 0.12,
+      });
+      const railMat = root.OmegaPBR
+        ? root.OmegaPBR.createSteelMaterial(T, this.pbrTextures, 0xcad8e4)
+        : new T.MeshStandardMaterial({ color: 0xb6cad8, roughness: 0.22, metalness: 0.85 });
 
       const pedestal = new T.Mesh(
         new T.BoxGeometry(22, 34, 9),
@@ -124,10 +146,12 @@
       mattress.position.set(0, -1, -17.8);
       table.add(mattress);
 
-      // Sterile blue table sheet skirt border
+      // Sterile woven blue table sheet skirt border
       const sheet = new T.Mesh(
         new T.BoxGeometry(37.4, 135.4, 1.0),
-        new T.MeshStandardMaterial({ color: 0x114866, roughness: 0.76 })
+        root.OmegaPBR
+          ? root.OmegaPBR.createDrapeMaterial(T, this.pbrTextures)
+          : new T.MeshStandardMaterial({ color: 0x114866, roughness: 0.76 })
       );
       sheet.position.set(0, -1, -15.4);
       table.add(sheet);
@@ -142,7 +166,7 @@
       // Gel donut headrest pillow under occiput
       const pillow = new T.Mesh(
         new T.TorusGeometry(6.8, 1.8, 12, 28),
-        new T.MeshStandardMaterial({ color: 0x1d5d7a, roughness: 0.5 })
+        new T.MeshStandardMaterial({ color: 0x1d5d7a, roughness: 0.36, metalness: 0.06 })
       );
       pillow.position.set(0, 49, -14.2);
       table.add(pillow);
@@ -164,9 +188,9 @@
       }
 
       // Anesthesia ether screen stainless arch above head
-      const arch = this._tube([[-20, 62, -14], [-18, 66, -4], [0, 68, -2], [18, 66, -4], [20, 62, -14]], 0.75, 0xb8cbd9, {
-        metalness: 0.85,
-        roughness: 0.22,
+      const arch = this._tube([[-20, 62, -14], [-18, 66, -4], [0, 68, -2], [18, 66, -4], [20, 62, -14]], 0.75, 0xcad8e4, {
+        metalness: 0.9,
+        roughness: 0.2,
       });
       table.add(arch);
 
@@ -176,8 +200,10 @@
     _buildORSuite() {
       const T = this.T;
       const suite = this.orSuiteGroup;
-      const steel = new T.MeshStandardMaterial({ color: 0xaabcc8, roughness: 0.25, metalness: 0.82 });
-      const chassis = new T.MeshStandardMaterial({ color: 0x1b2d3c, roughness: 0.45, metalness: 0.35 });
+      const steel = root.OmegaPBR
+        ? root.OmegaPBR.createSteelMaterial(T, this.pbrTextures, 0xc2d3e0)
+        : new T.MeshStandardMaterial({ color: 0xaabcc8, roughness: 0.25, metalness: 0.82 });
+      const chassis = new T.MeshStandardMaterial({ color: 0x1b2d3c, roughness: 0.42, metalness: 0.38 });
 
       // 1. Anesthesia Workstation & Live Ventilator Bellows at Head of Table
       const anes = new T.Group();
@@ -718,11 +744,13 @@
     _buildSterileDrapes() {
       const T = this.T;
       const g = this.drapesGroup;
-      const drapeMat = new T.MeshStandardMaterial({
-        color: 0x0f5174,
-        roughness: 0.78,
-        metalness: 0.04,
-      });
+      const drapeMat = root.OmegaPBR
+        ? root.OmegaPBR.createDrapeMaterial(T, this.pbrTextures)
+        : new T.MeshStandardMaterial({
+            color: 0x0f5174,
+            roughness: 0.78,
+            metalness: 0.04,
+          });
       const iobanMat = new T.MeshBasicMaterial({
         color: 0xd18a2e,
         transparent: true,

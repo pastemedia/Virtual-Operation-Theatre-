@@ -32,25 +32,46 @@
 
       this.renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      if (T.SRGBColorSpace) this.renderer.outputColorSpace = T.SRGBColorSpace;
       this.renderer.toneMapping = T.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.15;
+      this.renderer.toneMappingExposure = 1.12;
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = T.PCFSoftShadowMap;
 
-      // Overhead OR dual surgical lamps + endoscopic xenon headlamp + ambient cavity bounce
-      this.scopeLight = new T.PointLight(0xfff4e8, 2.4, 240, 1.0);
+      // Procedural Photorealistic Operating Room PBR Texture Library & PMREM IBL Environment Map
+      this.photoPbrEnabled = true;
+      this.pbrTextures = root.OmegaPBR ? root.OmegaPBR.createPBRTextures(T) : null;
+      this.envMap = root.OmegaPBR ? root.OmegaPBR.createOREnvironmentMap(T, this.renderer) : null;
+      if (this.envMap) this.scene.environment = this.envMap;
+
+      // Overhead OR dual surgical scialytic LED lamps + endoscopic xenon headlamp + rim contour + cavity bounce
+      this.scopeLight = new T.PointLight(0xfff5ea, 2.5, 250, 1.0);
       this.scopeLight.position.set(0, -2, 76);
-      this.keyLight = new T.DirectionalLight(0xfff0e2, 1.38);
-      this.keyLight.position.set(-24, 34, 115);
-      this.orFillLight = new T.DirectionalLight(0xd9f0ff, 0.78);
-      this.orFillLight.position.set(32, -28, 135);
-      this.hemiLight = new T.HemisphereLight(0xeef6ff, 0x223648, 0.98);
-      this.scene.add(this.scopeLight, this.keyLight, this.orFillLight, this.hemiLight);
+      this.keyLight = new T.DirectionalLight(0xfff2e4, 1.52);
+      this.keyLight.position.set(-26, 36, 118);
+      this.keyLight.castShadow = true;
+      this.keyLight.shadow.mapSize.width = 1024;
+      this.keyLight.shadow.mapSize.height = 1024;
+      this.keyLight.shadow.camera.near = 20;
+      this.keyLight.shadow.camera.far = 260;
+      this.keyLight.shadow.camera.left = -90;
+      this.keyLight.shadow.camera.right = 90;
+      this.keyLight.shadow.camera.top = 90;
+      this.keyLight.shadow.camera.bottom = -90;
+      this.keyLight.shadow.bias = -0.0006;
+      this.orFillLight = new T.DirectionalLight(0xd4eeff, 0.72);
+      this.orFillLight.position.set(34, -26, 130);
+      this.rimLight = new T.DirectionalLight(0x9bd6ff, 0.55);
+      this.rimLight.position.set(0, 68, -28);
+      this.hemiLight = new T.HemisphereLight(0xeef6ff, 0x2a181c, 0.86);
+      this.scene.add(this.scopeLight, this.keyLight, this.orFillLight, this.rimLight, this.hemiLight);
 
       // Procedural organic micro-relief texture for wet tissue sheen
-      this.tissueBump = this._createTissueTexture();
+      this.tissueBump = this.pbrTextures?.visceraBump || this._createTissueTexture();
       this.smokeTexture = this._createSmokeTexture();
 
       // Full-Body 3D Supine Patient & Operating Room Table Rig (always present behind/around operative site!)
-      this.bodyRig = root.OmegaBody3D ? new root.OmegaBody3D.FullBodyPatientRig(T, this.tissueBump) : null;
+      this.bodyRig = root.OmegaBody3D ? new root.OmegaBody3D.FullBodyPatientRig(T, this.tissueBump, this.pbrTextures) : null;
       if (this.bodyRig) {
         this.scene.add(this.bodyRig.root);
       }
@@ -66,7 +87,7 @@
       this.deformableField = root.OmegaDeformable
         ? new root.OmegaDeformable.DeformableTissueField({ cols: 36, rows: 28, width: 42, height: 30, baseZ: -0.6 })
         : null;
-      this.deformableGroup = this.deformableField ? this.deformableField.createThreeObjects(T, this.tissueBump) : new T.Group();
+      this.deformableGroup = this.deformableField ? this.deformableField.createThreeObjects(T, this.tissueBump, this.pbrTextures) : new T.Group();
       this.deformableGroup.visible = false;
       this.perfMonitor = root.OmegaXRHaptics ? new root.OmegaXRHaptics.PerfMonitor() : null;
 
@@ -90,6 +111,14 @@
       this.lastCaseId = null;
 
       this.resize();
+    }
+
+    setPhotoPbr(enabled) {
+      this.photoPbrEnabled = Boolean(enabled);
+      this.scene.environment = this.photoPbrEnabled ? this.envMap : null;
+      this.renderer.shadowMap.enabled = this.photoPbrEnabled;
+      this.keyLight.castShadow = this.photoPbrEnabled;
+      this.renderer.toneMappingExposure = this.photoPbrEnabled ? 1.12 : 1.05;
     }
 
     setCameraMode(mode) {
@@ -213,23 +242,31 @@
 
     _buildCavityBackdrop() {
       const T = this.T;
-      // Recessed circular surgical cavity backdrop (sits inside patient's surgical window without obscuring full body!)
+      // Recessed circular surgical cavity backdrop (wet glistening serosal peritoneum!)
       const wall = new T.CircleGeometry(21.5, 48);
-      const mat = new T.MeshStandardMaterial({
-        color: 0x3b1318,
-        roughness: 0.54,
-        metalness: 0.04,
-        bumpMap: this.tissueBump,
-        bumpScale: 0.28,
-      });
+      const mat = root.OmegaPBR
+        ? root.OmegaPBR.createWetOrganMaterial(T, this.pbrTextures, 0x45151b, {
+            roughness: 0.42,
+            clearcoat: 0.72,
+            clearcoatRoughness: 0.16,
+            bumpScale: 0.30,
+          })
+        : new T.MeshStandardMaterial({
+            color: 0x3b1318,
+            roughness: 0.54,
+            metalness: 0.04,
+            bumpMap: this.tissueBump,
+            bumpScale: 0.28,
+          });
       this.cavityBackdropMesh = new T.Mesh(wall, mat);
       this.cavityBackdropMesh.position.set(0, 0, -5.6);
+      this.cavityBackdropMesh.receiveShadow = true;
       this.operativeGroup.add(this.cavityBackdropMesh);
     }
 
     _buildStaticLiverAndCBD() {
       const T = this.T;
-      // Right hepatic lobe & cystic plate superiorly
+      // Right hepatic lobe & cystic plate superiorly (glistening Glisson's capsule!)
       const liverGeo = new T.SphereGeometry(28, 36, 28);
       liverGeo.scale(1.45, 0.72, 0.56);
       const lp = liverGeo.attributes.position;
@@ -241,42 +278,71 @@
         lp.setXYZ(i, x, y + (x > 5 ? -0.15 * x : 0), z + lobe);
       }
       liverGeo.computeVertexNormals();
-      const liverMat = new T.MeshStandardMaterial({
-        color: 0x6f1f24,
-        roughness: 0.26,
-        metalness: 0.06,
-        bumpMap: this.tissueBump,
-        bumpScale: 0.22,
-      });
+      const liverMat = root.OmegaPBR
+        ? root.OmegaPBR.createWetOrganMaterial(T, this.pbrTextures, 0x731d22, {
+            roughness: 0.22,
+            clearcoat: 0.96,
+            clearcoatRoughness: 0.08,
+            bumpScale: 0.24,
+            envMapIntensity: 1.55,
+          })
+        : new T.MeshStandardMaterial({
+            color: 0x6f1f24,
+            roughness: 0.26,
+            metalness: 0.06,
+            bumpMap: this.tissueBump,
+            bumpScale: 0.22,
+          });
       const liver = new T.Mesh(liverGeo, liverMat);
       liver.position.set(-14, 24, -9.5);
+      liver.castShadow = true;
+      liver.receiveShadow = true;
       this.anatomyGroup.add(liver);
 
       // Duodenum / hepatoduodenal ligament cushion inferiorly
       const duoGeo = new T.CapsuleGeometry(7.5, 26, 12, 24);
       duoGeo.rotateZ(Math.PI * 0.44);
-      const duoMat = new T.MeshStandardMaterial({
-        color: 0xb97a74,
-        roughness: 0.38,
-        bumpMap: this.tissueBump,
-        bumpScale: 0.18,
-      });
+      const duoMat = root.OmegaPBR
+        ? root.OmegaPBR.createWetOrganMaterial(T, this.pbrTextures, 0xc27f78, {
+            roughness: 0.30,
+            clearcoat: 0.85,
+            clearcoatRoughness: 0.12,
+            bumpScale: 0.20,
+          })
+        : new T.MeshStandardMaterial({
+            color: 0xb97a74,
+            roughness: 0.38,
+            bumpMap: this.tissueBump,
+            bumpScale: 0.18,
+          });
       const duo = new T.Mesh(duoGeo, duoMat);
       duo.position.set(14, -22, -7);
+      duo.receiveShadow = true;
       this.anatomyGroup.add(duo);
     }
 
     _buildFxPool() {
       const T = this.T;
-      // Subhepatic blood pool
+      // Subhepatic mirror-wet blood pool
       const poolGeo = new T.CircleGeometry(14, 36);
-      const poolMat = new T.MeshStandardMaterial({
-        color: 0x7c0814,
-        roughness: 0.12,
-        metalness: 0.18,
-        transparent: true,
-        opacity: 0,
-      });
+      const poolMat = root.OmegaPBR
+        ? root.OmegaPBR.createWetOrganMaterial(T, this.pbrTextures, 0x7a0611, {
+            useAlbedoMap: false,
+            roughness: 0.06,
+            metalness: 0.12,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.04,
+            envMapIntensity: 1.8,
+            transparent: true,
+            opacity: 0,
+          })
+        : new T.MeshStandardMaterial({
+            color: 0x7c0814,
+            roughness: 0.12,
+            metalness: 0.18,
+            transparent: true,
+            opacity: 0,
+          });
       this.bloodPoolMesh = new T.Mesh(poolGeo, poolMat);
       this.bloodPoolMesh.position.set(2, -9, -4.5);
       this.fxGroup.add(this.bloodPoolMesh);
@@ -285,7 +351,7 @@
       const bileGeo = new T.CircleGeometry(10, 32);
       const bileMat = new T.MeshStandardMaterial({
         color: 0x8ea818,
-        roughness: 0.2,
+        roughness: 0.14,
         transparent: true,
         opacity: 0,
       });
@@ -551,6 +617,10 @@
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
         this.sparkLight.intensity = 0;
+      }
+
+      if (root.OmegaPBR && this.photoPbrEnabled) {
+        root.OmegaPBR.applyPhotorealismPass(this.operativeGroup, T, this.pbrTextures, true);
       }
 
       this.renderer.render(this.scene, this.camera);
