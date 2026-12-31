@@ -94,8 +94,8 @@
     let cols = 0;
     let bitsAllocated = 16;
     let pixelRep = 0;
-    let windowCenter = 40;
-    let windowWidth = 400;
+    let windowCenter = null;
+    let windowWidth = null;
     let rescaleSlope = 1;
     let rescaleIntercept = 0;
     let instanceNumber = 0;
@@ -103,6 +103,14 @@
     let transferSyntax = '';
     let modality = 'CT';
     let patientName = 'ANONYMIZED';
+    let patientId = '';
+    let patientSex = '';
+    let patientAge = '';
+    let studyDescription = '';
+    let seriesDescription = '';
+    let photometric = 'MONOCHROME2';
+    let magneticFieldT = '';
+    let kvp = '';
     let pixelOffset = -1;
     let pixelLen = 0;
     let isEncapsulatedRle = false;
@@ -147,7 +155,6 @@
 
       if (group === 0x7fe0 && elem === 0x0010) {
         if (vl === 0xffffffff && transferSyntax.includes('1.2.840.10008.1.2.5')) {
-          // Encapsulated RLE Lossless fragments: skip Basic Offset Table item, read first frame fragment
           let pos = valStart;
           if (pos + 8 <= bytes.length && dv.getUint16(pos, true) === 0xfffe && dv.getUint16(pos + 2, true) === 0xe000) {
             const botLen = dv.getUint32(pos + 4, true);
@@ -173,14 +180,22 @@
 
       if (group === 0x0002 && elem === 0x0010) transferSyntax = readStr(valStart, vl);
       else if (group === 0x0008 && elem === 0x0060) modality = readStr(valStart, vl) || modality;
+      else if (group === 0x0008 && elem === 0x1030) studyDescription = readStr(valStart, vl) || studyDescription;
+      else if (group === 0x0008 && elem === 0x103e) seriesDescription = readStr(valStart, vl) || seriesDescription;
       else if (group === 0x0010 && elem === 0x0010) patientName = readStr(valStart, vl) || patientName;
+      else if (group === 0x0010 && elem === 0x0020) patientId = readStr(valStart, vl) || patientId;
+      else if (group === 0x0010 && elem === 0x0040) patientSex = readStr(valStart, vl) || patientSex;
+      else if (group === 0x0010 && elem === 0x1010) patientAge = readStr(valStart, vl) || patientAge;
+      else if (group === 0x0018 && elem === 0x0060) kvp = readStr(valStart, vl) || kvp;
+      else if (group === 0x0018 && elem === 0x0087) magneticFieldT = readStr(valStart, vl) || magneticFieldT;
       else if (group === 0x0020 && elem === 0x0013) {
         const n = parseInt(readStr(valStart, vl), 10);
         if (Number.isFinite(n)) instanceNumber = n;
       } else if (group === 0x0020 && elem === 0x1041) {
         const v = parseFloat(readStr(valStart, vl));
         if (Number.isFinite(v)) sliceLocation = v;
-      } else if (group === 0x0028 && elem === 0x0010 && vl >= 2) rows = dv.getUint16(valStart, true);
+      } else if (group === 0x0028 && elem === 0x0004) photometric = readStr(valStart, vl) || photometric;
+      else if (group === 0x0028 && elem === 0x0010 && vl >= 2) rows = dv.getUint16(valStart, true);
       else if (group === 0x0028 && elem === 0x0011 && vl >= 2) cols = dv.getUint16(valStart, true);
       else if (group === 0x0028 && elem === 0x0100 && vl >= 2) bitsAllocated = dv.getUint16(valStart, true);
       else if (group === 0x0028 && elem === 0x0103 && vl >= 2) pixelRep = dv.getUint16(valStart, true);
@@ -226,6 +241,25 @@
       return { ok: false, error: `Unsupported BitsAllocated=${bitsAllocated} or truncated PixelData.` };
     }
 
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (let i = 0; i < count; i++) {
+      if (pixels[i] < minP) minP = pixels[i];
+      if (pixels[i] > maxP) maxP = pixels[i];
+    }
+    const modUpper = modality.toUpperCase();
+    const isCt = modUpper === 'CT';
+    if (!Number.isFinite(windowCenter) || !Number.isFinite(windowWidth) || windowWidth <= 0) {
+      if (isCt) {
+        windowCenter = 40;
+        windowWidth = 400;
+      } else {
+        const span = Math.max(1, maxP - minP);
+        windowCenter = Number((minP + span * 0.5).toFixed(1));
+        windowWidth = Number(span.toFixed(1));
+      }
+    }
+
     return {
       ok: true,
       rows,
@@ -233,8 +267,18 @@
       bitsAllocated,
       instanceNumber,
       sliceLocation,
-      modality,
+      modality: modUpper,
       patientName,
+      patientId,
+      patientSex,
+      patientAge,
+      studyDescription,
+      seriesDescription,
+      photometric,
+      invertGrayscale: photometric.toUpperCase() === 'MONOCHROME1',
+      magneticFieldT,
+      kvp,
+      isHounsfield: isCt,
       windowCenter,
       windowWidth,
       rleCompressed: isEncapsulatedRle,
@@ -242,7 +286,7 @@
     };
   }
 
-  /** Assemble a sorted 3D HU voxel volume from one or more DICOM Part 10 files. */
+  /** Assemble a sorted 3D HU/MRI/X-Ray voxel volume from one or more DICOM Part 10 files. */
   function buildVolumeFromDicomFiles(arrayBuffers) {
     const slices = [];
     for (const buf of arrayBuffers || []) {
@@ -255,6 +299,7 @@
     const cols = slices[0].cols;
     const rows = slices[0].rows;
     const compatible = slices.filter((s) => s.cols === cols && s.rows === rows);
+    const first = compatible[0];
     const depth = compatible.length;
     const voxels = new Float32Array(cols * rows * depth);
 
@@ -267,10 +312,19 @@
       cols,
       rows,
       depth,
-      modality: compatible[0].modality,
-      patientName: compatible[0].patientName,
-      windowCenter: compatible[0].windowCenter,
-      windowWidth: compatible[0].windowWidth,
+      modality: first.modality,
+      patientName: first.patientName,
+      patientId: first.patientId,
+      patientSex: first.patientSex,
+      patientAge: first.patientAge,
+      studyDescription: first.studyDescription || first.seriesDescription || `${first.modality} DICOM Study`,
+      photometric: first.photometric,
+      invertGrayscale: first.invertGrayscale,
+      magneticFieldT: first.magneticFieldT,
+      kvp: first.kvp,
+      isHounsfield: first.isHounsfield,
+      windowCenter: first.windowCenter,
+      windowWidth: first.windowWidth,
       rleCompressed: compatible.some((s) => s.rleCompressed),
       voxels,
     };
@@ -394,7 +448,13 @@
     }
 
     const hu = Math.round(voxels[z * cols * rows + y * cols + x]);
-    return { hu, voxel: [x, y, z], tissueLabel: classifyHU(hu) };
+    const isHu = volume.isHounsfield !== false;
+    return {
+      hu,
+      voxel: [x, y, z],
+      isHounsfield: isHu,
+      tissueLabel: isHu ? classifyHU(hu) : `${volume.modality || 'MR'} Signal Intensity`,
+    };
   }
 
   /** Render true 3D volumetric Axial, Coronal, Sagittal, or MIP slice onto a 2D canvas. */
@@ -407,9 +467,13 @@
     const sliceFrac = Math.max(0, Math.min(1, opts.sliceFrac ?? 0.5));
     const winKey = opts.windowPreset || 'soft';
     const win = HU_WINDOWS[winKey] || HU_WINDOWS.soft;
-    const ww = Math.max(1, winKey === 'soft' && volume.source === 'dicom_series' ? volume.windowWidth : win.width);
-    const wl = winKey === 'soft' && volume.source === 'dicom_series' ? volume.windowCenter : win.level;
+    const useNativeWindow =
+      volume.isHounsfield === false ||
+      (winKey === 'soft' && (volume.source === 'dicom_series' || volume.source === 'nifti_volume'));
+    const ww = Math.max(1, useNativeWindow ? (volume.windowWidth || 400) : win.width);
+    const wl = useNativeWindow ? (volume.windowCenter ?? 40) : win.level;
     const lo = wl - ww * 0.5;
+    const invert = Boolean(opts.invert) !== Boolean(volume.invertGrayscale);
 
     const { cols, rows, depth, voxels } = volume;
     const img = ctx.createImageData(w, h);
@@ -427,7 +491,7 @@
         if (plane === 'mip') {
           const sx = Math.min(cols - 1, Math.floor(fu * cols));
           const sy = Math.min(rows - 1, Math.floor(fv * rows));
-          let maxHu = -1000;
+          let maxHu = -Infinity;
           for (let kz = 0; kz < depth; kz++) {
             const val = voxels[kz * cols * rows + sy * cols + sx];
             if (val > maxHu) maxHu = val;
@@ -447,7 +511,8 @@
           hu = voxels[zIdx * cols * rows + sy * cols + sx];
         }
 
-        const norm = Math.max(0, Math.min(1, (hu - lo) / ww));
+        let norm = Math.max(0, Math.min(1, (hu - lo) / ww));
+        if (invert) norm = 1 - norm;
         const g = Math.round(norm * 255);
         const k = 4 * (py * w + px);
         data[k] = g;
@@ -458,7 +523,7 @@
     }
     ctx.putImageData(img, 0, 0);
 
-    // Synchronized 3-plane MPR crosshair + HU probe overlay
+    // Synchronized 3-plane MPR crosshair + HU/Intensity probe overlay
     const cx = (opts.cursorU ?? 0.5) * w;
     const cy = (opts.cursorV ?? 0.5) * h;
     ctx.save();
@@ -474,11 +539,18 @@
     if (opts.showLabels !== false) {
       ctx.fillStyle = '#65f2d6';
       ctx.font = '700 10px ui-monospace, monospace';
-      const srcTag = volume.source === 'dicom_series' ? `DICOM (${depth} slices${volume.rleCompressed ? ' · RLE' : ''})` : `3D VOLUMETRIC MPR`;
+      const srcTag =
+        volume.source === 'dicom_series'
+          ? `DICOM ${volume.modality} (${depth} sl${volume.rleCompressed ? ' · RLE' : ''})`
+          : volume.source === 'nifti_volume'
+            ? `NIFTI-1 ${volume.modality} (${depth} sl)`
+            : '3D VOLUMETRIC MPR';
       ctx.fillText(`${srcTag} · ${plane.toUpperCase()}`, 8, 14);
       ctx.fillStyle = '#ffcf70';
       if (opts.probe) {
-        ctx.fillText(`HU: ${opts.probe.hu >= 0 ? '+' : ''}${opts.probe.hu} (${opts.probe.tissueLabel})`, 8, h - 20);
+        const unitTag = volume.isHounsfield === false ? 'SIG' : 'HU';
+        const sign = unitTag === 'HU' && opts.probe.hu >= 0 ? '+' : '';
+        ctx.fillText(`${unitTag}: ${sign}${opts.probe.hu} (${opts.probe.tissueLabel})`, 8, h - 20);
       }
       ctx.fillStyle = '#9bb6c9';
       ctx.fillText(`${volume.modality} · W${Math.round(ww)}/L${Math.round(wl)} · ${cols}×${rows}×${depth}`, 8, h - 7);

@@ -118,6 +118,14 @@ class TheatreStore:
                     grade TEXT NOT NULL,
                     metrics_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS medical_records (
+                    id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    modality TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    patient_label TEXT NOT NULL,
+                    summary_json TEXT NOT NULL
+                );
                 """
             )
             count = db.execute("SELECT COUNT(*) FROM surgeons").fetchone()[0]
@@ -131,6 +139,52 @@ class TheatreStore:
                     ],
                 )
             db.commit()
+
+    def add_medical_record(self, payload: dict) -> dict:
+        rid = "med_" + uuid.uuid4().hex[:8]
+        now = datetime.now(timezone.utc).isoformat()
+        modality = str(payload.get("modality") or "MULTI-MODAL").strip()[:60]
+        title = str(payload.get("title") or "Imported Patient Record").strip()[:160]
+        patient_label = str(payload.get("patientLabel") or "Local Patient").strip()[:120]
+        summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+        with closing(self._connect()) as db:
+            db.execute(
+                "INSERT INTO medical_records(id, created_at, modality, title, patient_label, summary_json) VALUES (?,?,?,?,?,?)",
+                (rid, now, modality, title, patient_label, json.dumps(summary, allow_nan=False)),
+            )
+            db.commit()
+        return {
+            "id": rid,
+            "createdAt": now,
+            "modality": modality,
+            "title": title,
+            "patientLabel": patient_label,
+            "summary": summary,
+        }
+
+    def list_medical_records(self, limit: int = 100) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT id, created_at, modality, title, patient_label, summary_json FROM medical_records ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "createdAt": r["created_at"],
+                    "modality": r["modality"],
+                    "title": r["title"],
+                    "patientLabel": r["patient_label"],
+                    "summary": json.loads(r["summary_json"]),
+                }
+                for r in rows
+            ]
+
+    def delete_medical_record(self, record_id: str) -> bool:
+        with closing(self._connect()) as db:
+            cur = db.execute("DELETE FROM medical_records WHERE id=?", (record_id,))
+            db.commit()
+            return cur.rowcount > 0
 
     def add_lab_score(self, payload: dict) -> dict:
         lid = "lab_" + uuid.uuid4().hex[:8]
@@ -934,6 +988,7 @@ def create_server(
                         "teamSync": True,
                         "labScores": True,
                         "researchExport": True,
+                        "medicalDataImport": True,
                         "procedures": [
                             "cholecystectomy",
                             "appendectomy",
@@ -983,6 +1038,9 @@ def create_server(
                 return
             if path == "/api/lab-scores":
                 self._send_json(store.list_lab_scores())
+                return
+            if path == "/api/medical-records":
+                self._send_json(store.list_medical_records())
                 return
             if path == "/api/export/csv":
                 csv_bytes = store.export_csv().encode("utf-8")
@@ -1099,6 +1157,10 @@ def create_server(
                     saved = store.add_lab_score(body)
                     self._send_json(saved, 201)
                     return
+                if path == "/api/medical-records":
+                    saved = store.add_medical_record(body)
+                    self._send_json(saved, 201)
+                    return
                 if path.startswith("/api/cases/") and path.endswith("/review"):
                     if not self._check_attending_pin(body):
                         self._send_json({"error": "Valid Attending Instructor PIN required for Faculty Sign-Off"}, 403)
@@ -1130,6 +1192,13 @@ def create_server(
                     self._send_json({"error": "Scenario not found"}, 404)
                     return
                 self._send_json({"ok": True, "deleted": sid})
+                return
+            if path.startswith("/api/medical-records/") and path.count("/") == 3:
+                rid = path.split("/")[3]
+                if not store.delete_medical_record(rid):
+                    self._send_json({"error": "Medical record not found"}, 404)
+                    return
+                self._send_json({"ok": True, "deleted": rid})
                 return
             self._send_json({"error": "Not found"}, 404)
 

@@ -605,6 +605,7 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 
 .mpr-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   align-items: center;
   margin-bottom: 6px;
@@ -653,6 +654,59 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
   border-color: #ff5d70;
   background: #331018;
   color: #ff9ea8;
+}
+
+/* Real Medical Data Hub (CT / MRI / X-Ray / ECG / Labs / PDF) */
+.med-dropzone {
+  border: 2px dashed #2e6d82;
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, rgba(14, 42, 60, 0.7), rgba(8, 22, 34, 0.85));
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.med-dropzone:hover, .med-dropzone.dragover {
+  border-color: #5ef2d6;
+  background: rgba(16, 62, 76, 0.85);
+}
+.med-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin-top: 10px;
+}
+.med-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.med-flag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.med-flag.NORMAL { background: #10372e; color: #67f0d2; border: 1px solid #257a67; }
+.med-flag.HIGH, .med-flag.LOW { background: #3b2a10; color: #ffd175; border: 1px solid #a87725; }
+.med-flag.CRITICAL { background: #4a121b; color: #ff98a4; border: 1px solid #d43f52; }
+.med-ecg-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid #a86b76;
+}
+.med-pdf-frame {
+  width: 100%;
+  height: 260px;
+  border: 1px solid #264860;
+  border-radius: 8px;
+  background: #ffffff;
+  margin-top: 8px;
 }
 
 .disclaimer-bar {

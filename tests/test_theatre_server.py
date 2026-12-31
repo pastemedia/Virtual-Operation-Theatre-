@@ -68,6 +68,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaMechanics80", body)
         self.assertIn("OmegaDeformable", body)
         self.assertIn("OmegaDicomVolume", body)
+        self.assertIn("OmegaMedicalImport", body)
         self.assertIn("OmegaXRHaptics", body)
         self.assertIn("OmegaProcedureSpecs", body)
         self.assertIn("OmegaRegistry", body)
@@ -82,6 +83,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertTrue(data["teamSync"])
         self.assertTrue(data["labScores"])
         self.assertTrue(data["researchExport"])
+        self.assertTrue(data["medicalDataImport"])
         self.assertEqual(
             data["procedures"],
             [
@@ -373,6 +375,32 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(ds["labSkillCount"], 1)
         self.assertTrue(ds["labSkills"][0]["subjectHash"].startswith("subj_"))
         self.assertNotIn("Dr. A. Sharma", res_body)
+
+    def test_medical_records_local_persistence(self):
+        s_post, created = self._post(
+            "/api/medical-records",
+            {
+                "modality": "MR+ECG+FHIR",
+                "title": "Brain T2-FLAIR MRI + 12-Lead ECG + Lab Panel",
+                "patientLabel": "Rajesh Verma (PT-9901)",
+                "summary": {"labCount": 4, "abnormalCount": 2, "ecg": {"hrBpm": 76}},
+            },
+        )
+        self.assertEqual(s_post, 201)
+        self.assertTrue(created["id"].startswith("med_"))
+
+        s_list, body_list, _ = self._get("/api/medical-records")
+        self.assertEqual(s_list, 200)
+        recs = json.loads(body_list)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["modality"], "MR+ECG+FHIR")
+        self.assertEqual(recs[0]["summary"]["ecg"]["hrBpm"], 76)
+
+        s_del, del_res = self._delete(f"/api/medical-records/{created['id']}")
+        self.assertEqual(s_del, 200)
+        self.assertTrue(del_res["ok"])
+        _, after_body, _ = self._get("/api/medical-records")
+        self.assertEqual(json.loads(after_body), [])
 
 
 if __name__ == "__main__":

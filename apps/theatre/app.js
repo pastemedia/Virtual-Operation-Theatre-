@@ -36,6 +36,15 @@
     sampleVolumeHU,
     renderVolumeMpr,
   } = window.OmegaDicomVolume;
+  const {
+    decompressIfGzip,
+    parseNiftiVolume,
+    parseEcgData,
+    renderEcgPaperCanvas,
+    parseClinicalReport,
+    renderRadiographImage,
+    detectMedicalFileKind,
+  } = window.OmegaMedicalImport;
   const { HapticFeedbackEngine, WebXRBridge } = window.OmegaXRHaptics;
   const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
@@ -56,6 +65,20 @@
   let mprCursor = { u: 0.5, v: 0.5 };
   let lastHuProbe = null;
   let importedDicom = null;
+  let importedMedical = {
+    volume: null,
+    imageRecord: null,
+    ecg: null,
+    report: null,
+    pdfUrl: null,
+    applied: false,
+    invertGrayscale: false,
+    imgBright: 1.0,
+    imgContrast: 1.0,
+    streamEcgLive: true,
+    ecgScrollIdx: 0,
+    savedRecords: [],
+  };
   let deformableSutureIdx = 0;
   let attendingPin = '';
   let attendingUnlocked = false;
@@ -614,8 +637,12 @@
     $('startOpBtn').textContent = sim.phase === 'briefing' ? 'Begin Operation →' : 'Time-Out Verified ✓';
   }
 
+  function isImportedVolume(vol) {
+    return vol?.source === 'dicom_series' || vol?.source === 'nifti_volume';
+  }
+
   function ensureActiveVolume() {
-    if (activeVolume?.source === 'dicom_series') return activeVolume;
+    if (isImportedVolume(activeVolume)) return activeVolume;
     if (!activeVolume || activeVolume.procedureType !== activeProcedure) {
       activeVolume = buildSyntheticVolume(activeProcedure);
     }
@@ -627,14 +654,23 @@
       u: Math.max(0, Math.min(1, u)),
       v: Math.max(0, Math.min(1, v)),
     };
+    if (importedMedical.imageRecord) {
+      if ($('ctHuProbe')) {
+        const px = Math.round(mprCursor.u * (importedMedical.imageRecord.width || 100));
+        const py = Math.round(mprCursor.v * (importedMedical.imageRecord.height || 100));
+        $('ctHuProbe').textContent = `${importedMedical.imageRecord.modality || 'X-RAY'} · Cursor (${px}, ${py}) · ${importedMedical.imageRecord.filename}`;
+      }
+      return null;
+    }
     const slice = Number($('ctSlice')?.value || 11);
     const vol = ensureActiveVolume();
     const probePlane = activeMprPlane === 'mip' ? 'axial' : activeMprPlane;
     lastHuProbe = sampleVolumeHU(vol, probePlane, slice / 23, mprCursor.u, mprCursor.v);
     if ($('ctHuProbe') && lastHuProbe) {
-      const sign = lastHuProbe.hu >= 0 ? '+' : '';
+      const unitTag = lastHuProbe.isHounsfield === false ? 'SIG' : 'HU';
+      const sign = unitTag === 'HU' && lastHuProbe.hu >= 0 ? '+' : '';
       const vx = lastHuProbe.voxel ? ` [${lastHuProbe.voxel.join(',')}]` : '';
-      $('ctHuProbe').textContent = `HU: ${sign}${lastHuProbe.hu} · ${lastHuProbe.tissueLabel}${vx}`;
+      $('ctHuProbe').textContent = `${unitTag}: ${sign}${lastHuProbe.hu} · ${lastHuProbe.tissueLabel}${vx}`;
     }
     return lastHuProbe;
   }
@@ -642,7 +678,16 @@
   function renderCT() {
     const slice = Number($('ctSlice').value);
     $('ctSliceVal').textContent = String(slice + 1).padStart(2, '0');
-    const useVol = volumetricMode || activeMprPlane === 'mip' || activeVolume?.source === 'dicom_series';
+    if (importedMedical.imageRecord) {
+      renderRadiographImage($('ctCanvas'), importedMedical.imageRecord, {
+        brightness: importedMedical.imgBright,
+        contrast: importedMedical.imgContrast,
+        invert: importedMedical.invertGrayscale,
+        showLabels: $('ctLabels').checked,
+      });
+      return;
+    }
+    const useVol = volumetricMode || activeMprPlane === 'mip' || isImportedVolume(activeVolume);
     if (useVol) {
       const vol = ensureActiveVolume();
       const probe = updateHuProbeReadout(mprCursor.u, mprCursor.v);
@@ -653,6 +698,7 @@
         showLabels: $('ctLabels').checked,
         cursorU: mprCursor.u,
         cursorV: mprCursor.v,
+        invert: importedMedical.invertGrayscale,
         probe,
       });
       return;
@@ -680,7 +726,7 @@
       volumetricMode = true;
       if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
     }
-    if (activeVolume?.source !== 'dicom_series') {
+    if (!isImportedVolume(activeVolume) && !importedMedical.imageRecord) {
       importedDicom = null;
       if ($('clearDicomBtn')) $('clearDicomBtn').hidden = true;
     }
@@ -1409,17 +1455,39 @@
     ctx.strokeStyle = '#4af29b';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    for (let x = 0; x < w; x++) {
-      const p = (x / 72 + ecgPhase) % 1;
-      let y = 0;
-      if (p > 0.1 && p < 0.18) y = -2.5 * Math.sin(((p - 0.1) / 0.08) * Math.PI);
-      else if (p > 0.24 && p < 0.27) y = 2.5;
-      else if (p >= 0.27 && p < 0.31) y = -14 * Math.sin(((p - 0.27) / 0.04) * Math.PI);
-      else if (p >= 0.31 && p < 0.35) y = 4;
-      else if (p > 0.45 && p < 0.62) y = -3.8 * Math.sin(((p - 0.45) / 0.17) * Math.PI);
-      const py = 18 + y;
-      if (x === 0) ctx.moveTo(x, py);
-      else ctx.lineTo(x, py);
+    const realEcg = importedMedical.applied && importedMedical.streamEcgLive && importedMedical.ecg?.ok ? importedMedical.ecg : null;
+    if (realEcg) {
+      const leadSel = $('medEcgLeadSelect')?.value;
+      const samples = (leadSel && realEcg.leads[leadSel]) || realEcg.leads[realEcg.primaryLead] || [];
+      const n = samples.length;
+      if (n >= 20) {
+        importedMedical.ecgScrollIdx = (importedMedical.ecgScrollIdx + dt * realEcg.sampleRateHz) % n;
+        const spanSamples = Math.min(n, Math.max(80, Math.round(realEcg.sampleRateHz * 3.0)));
+        let maxAbs = 0.5;
+        for (let k = 0; k < Math.min(n, 600); k++) {
+          const a = Math.abs(samples[k]);
+          if (a > maxAbs) maxAbs = a;
+        }
+        for (let x = 0; x < w; x++) {
+          const idx = Math.floor(importedMedical.ecgScrollIdx + (x / w) * spanSamples) % n;
+          const py = 18 - (samples[idx] / maxAbs) * 14;
+          if (x === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+      }
+    } else {
+      for (let x = 0; x < w; x++) {
+        const p = (x / 72 + ecgPhase) % 1;
+        let y = 0;
+        if (p > 0.1 && p < 0.18) y = -2.5 * Math.sin(((p - 0.1) / 0.08) * Math.PI);
+        else if (p > 0.24 && p < 0.27) y = 2.5;
+        else if (p >= 0.27 && p < 0.31) y = -14 * Math.sin(((p - 0.27) / 0.04) * Math.PI);
+        else if (p >= 0.31 && p < 0.35) y = 4;
+        else if (p > 0.45 && p < 0.62) y = -3.8 * Math.sin(((p - 0.45) / 0.17) * Math.PI);
+        const py = 18 + y;
+        if (x === 0) ctx.moveTo(x, py);
+        else ctx.lineTo(x, py);
+      }
     }
     ctx.stroke();
 
@@ -2771,49 +2839,131 @@
         }
       });
     }
+    if ($('invertImgBtn')) {
+      $('invertImgBtn').addEventListener('click', () => {
+        importedMedical.invertGrayscale = !importedMedical.invertGrayscale;
+        $('invertImgBtn').classList.toggle('active-pill', importedMedical.invertGrayscale);
+        if ($('medImgInvert')) $('medImgInvert').checked = importedMedical.invertGrayscale;
+        renderCT();
+        renderMedicalDataHub();
+      });
+    }
     if ($('importDicomBtn')) $('importDicomBtn').addEventListener('click', () => $('importDicomFile')?.click());
     if ($('clearDicomBtn')) {
       $('clearDicomBtn').addEventListener('click', () => {
         importedDicom = null;
-        if (activeVolume?.source === 'dicom_series') activeVolume = null;
+        if (isImportedVolume(activeVolume)) activeVolume = null;
+        if (importedMedical.imageRecord?.objectUrl) {
+          URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
+        }
+        importedMedical.imageRecord = null;
+        importedMedical.volume = null;
         $('clearDicomBtn').hidden = true;
         renderCT();
+        renderMedicalDataHub();
       });
     }
     if ($('importDicomFile')) {
       $('importDicomFile').addEventListener('change', async (e) => {
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
-        const buffers = await Promise.all(files.map((f) => f.arrayBuffer()));
-        const volRes = buildVolumeFromDicomFiles(buffers);
-        if (volRes.ok && (buffers.length > 1 || volRes.rleCompressed)) {
-          activeVolume = volRes;
-          importedDicom = null;
-          volumetricMode = true;
-          if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
-          if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
-          sim.markCTReviewed();
-          renderCT();
-          showAlarm({
-            level: 'ok',
-            text: `Loaded 3D DICOM Series (${volRes.cols}×${volRes.rows}×${volRes.depth}${volRes.rleCompressed ? ' · RLE Lossless' : ''}) — ${volRes.patientName}`,
-          });
-        } else {
-          const parsed = parseDicomSlice(buffers[0]);
-          if (!parsed.ok) {
-            showAlarm({ level: 'warn', text: `DICOM Import Error: ${volRes.error || parsed.error}` });
-          } else {
-            importedDicom = parsed;
-            if (activeVolume?.source === 'dicom_series') activeVolume = null;
-            volumetricMode = false;
-            if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.remove('active-pill');
-            if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
-            sim.markCTReviewed();
-            renderCT();
-            showAlarm({ level: 'ok', text: `Loaded DICOM ${parsed.modality} (${parsed.cols}×${parsed.rows}) — ${parsed.patientName}` });
-          }
-        }
+        await importMedicalFiles(files);
         e.target.value = '';
+      });
+    }
+
+    // === Universal Real Medical Data Hub (CT / MRI / X-Ray / ECG / Labs / FHIR / HL7 / PDF) ===
+    if ($('medicalDataBtn')) {
+      $('medicalDataBtn').addEventListener('click', () => {
+        loadSavedMedicalRecords();
+        renderMedicalDataHub();
+        $('medicalDataDialog')?.showModal();
+      });
+    }
+    if ($('closeMedDataBtn')) $('closeMedDataBtn').addEventListener('click', () => $('medicalDataDialog')?.close());
+    if ($('applyMedDataBtn')) $('applyMedDataBtn').addEventListener('click', () => applyImportedMedicalData());
+    if ($('clearMedDataBtn')) $('clearMedDataBtn').addEventListener('click', () => clearImportedMedicalData());
+
+    if ($('medPickVolumeBtn')) $('medPickVolumeBtn').addEventListener('click', (e) => { e.stopPropagation(); $('medVolumeInput')?.click(); });
+    if ($('medPickXrayBtn')) $('medPickXrayBtn').addEventListener('click', (e) => { e.stopPropagation(); $('medXrayInput')?.click(); });
+    if ($('medPickEcgBtn')) $('medPickEcgBtn').addEventListener('click', (e) => { e.stopPropagation(); $('medEcgInput')?.click(); });
+    if ($('medPickReportBtn')) $('medPickReportBtn').addEventListener('click', (e) => { e.stopPropagation(); $('medReportInput')?.click(); });
+
+    if ($('medDropZone')) {
+      const dz = $('medDropZone');
+      dz.addEventListener('click', () => $('medMultiFileInput')?.click());
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+      dz.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dz.classList.remove('dragover');
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length) await importMedicalFiles(files);
+      });
+    }
+    if ($('medMultiFileInput')) {
+      $('medMultiFileInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length) await importMedicalFiles(files);
+        e.target.value = '';
+      });
+    }
+    if ($('medVolumeInput')) {
+      $('medVolumeInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length) await importMedicalFiles(files, 'volume');
+        e.target.value = '';
+      });
+    }
+    if ($('medXrayInput')) {
+      $('medXrayInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length) await importMedicalFiles(files, 'image');
+        e.target.value = '';
+      });
+    }
+    if ($('medEcgInput')) {
+      $('medEcgInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length) await importMedicalFiles(files, 'ecg');
+        e.target.value = '';
+      });
+    }
+    if ($('medReportInput')) {
+      $('medReportInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length) await importMedicalFiles(files, 'report');
+        e.target.value = '';
+      });
+    }
+    if ($('medImgBright')) {
+      $('medImgBright').addEventListener('input', (e) => {
+        importedMedical.imgBright = Number(e.target.value);
+        renderCT();
+        renderMedicalDataHub();
+      });
+    }
+    if ($('medImgContrast')) {
+      $('medImgContrast').addEventListener('input', (e) => {
+        importedMedical.imgContrast = Number(e.target.value);
+        renderCT();
+        renderMedicalDataHub();
+      });
+    }
+    if ($('medImgInvert')) {
+      $('medImgInvert').addEventListener('change', (e) => {
+        importedMedical.invertGrayscale = Boolean(e.target.checked);
+        if ($('invertImgBtn')) $('invertImgBtn').classList.toggle('active-pill', importedMedical.invertGrayscale);
+        renderCT();
+        renderMedicalDataHub();
+      });
+    }
+    if ($('medEcgLeadSelect')) {
+      $('medEcgLeadSelect').addEventListener('change', () => renderMedicalDataHub());
+    }
+    if ($('medStreamEcgCheck')) {
+      $('medStreamEcgCheck').addEventListener('change', (e) => {
+        importedMedical.streamEcgLive = Boolean(e.target.checked);
       });
     }
 
@@ -3440,6 +3590,421 @@
     requestAnimationFrame(animate);
   }
 
+  function _escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function _loadImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => resolve({ img, url });
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error(`Unable to decode image ${file.name}`));
+      };
+      img.src = url;
+    });
+  }
+
+  async function importMedicalFiles(fileList, forcedKind = null) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return { ok: false, imported: [] };
+
+    const dicomBuffers = [];
+    const dicomNames = [];
+    const summary = [];
+    const errors = [];
+
+    for (const file of files) {
+      try {
+        const lower = (file.name || '').toLowerCase();
+        const kind = forcedKind === 'volume'
+          ? (lower.endsWith('.nii') || lower.endsWith('.nii.gz') ? 'nifti' : 'dicom')
+          : forcedKind || detectMedicalFileKind(file.name);
+
+        if (kind === 'dicom') {
+          dicomBuffers.push(await file.arrayBuffer());
+          dicomNames.push(file.name);
+        } else if (kind === 'nifti') {
+          const rawBuf = await file.arrayBuffer();
+          const buf = await decompressIfGzip(rawBuf);
+          const vol = parseNiftiVolume(buf, file.name);
+          if (!vol.ok) {
+            errors.push(`${file.name}: ${vol.error}`);
+          } else {
+            if (importedMedical.imageRecord?.objectUrl) URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
+            importedMedical.imageRecord = null;
+            importedMedical.volume = vol;
+            activeVolume = vol;
+            importedDicom = null;
+            volumetricMode = true;
+            if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
+            if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+            sim.markCTReviewed();
+            summary.push(`NIfTI-1 ${vol.modality} (${vol.cols}×${vol.rows}×${vol.depth})`);
+          }
+        } else if (kind === 'image') {
+          const { img, url } = await _loadImageFile(file);
+          if (importedMedical.imageRecord?.objectUrl) URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
+          const mod = /mri|mr\b/i.test(file.name) ? 'MRI' : /\bct\b/i.test(file.name) ? 'CT' : /\bus\b|ultrasound|echo/i.test(file.name) ? 'ULTRASOUND' : 'X-RAY';
+          importedMedical.imageRecord = {
+            ok: true,
+            modality: mod,
+            filename: file.name,
+            width: img.naturalWidth || img.width,
+            height: img.naturalHeight || img.height,
+            image: img,
+            objectUrl: url,
+          };
+          importedMedical.volume = null;
+          if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+          sim.markCTReviewed();
+          summary.push(`${mod} Image (${importedMedical.imageRecord.width}×${importedMedical.imageRecord.height})`);
+        } else if (kind === 'pdf') {
+          const buf = await file.arrayBuffer();
+          const parsed = parseClinicalReport(buf, file.name);
+          if (importedMedical.pdfUrl) URL.revokeObjectURL(importedMedical.pdfUrl);
+          importedMedical.pdfUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+          importedMedical.report = parsed;
+          summary.push(`PDF Report (${file.name})`);
+        } else if (kind === 'ecg') {
+          const txt = await file.text();
+          const ecg = parseEcgData(txt, file.name);
+          if (!ecg.ok) errors.push(`${file.name}: ${ecg.error}`);
+          else {
+            importedMedical.ecg = ecg;
+            importedMedical.ecgScrollIdx = 0;
+            summary.push(`ECG ${ecg.hrBpm} BPM (${ecg.leadNames.length} lead${ecg.leadNames.length > 1 ? 's' : ''})`);
+          }
+        } else if (kind === 'ecg_or_report') {
+          const txt = await file.text();
+          const looksLikeEcg =
+            /ecg|ekg|lead|mdc_ecg|sample\s*rate/i.test(`${file.name} ${txt.slice(0, 400)}`) &&
+            !/"resourceType"|^MSH\||^OBX\|/m.test(txt.slice(0, 400));
+          if (looksLikeEcg) {
+            const ecg = parseEcgData(txt, file.name);
+            if (ecg.ok) {
+              importedMedical.ecg = ecg;
+              importedMedical.ecgScrollIdx = 0;
+              summary.push(`ECG ${ecg.hrBpm} BPM (${ecg.leadNames.length} lead${ecg.leadNames.length > 1 ? 's' : ''})`);
+              continue;
+            }
+          }
+          const rep = parseClinicalReport(txt, file.name);
+          if (rep.ok) {
+            importedMedical.report = rep;
+            summary.push(`${rep.reportFormat} (${rep.labs.length} labs)`);
+          } else {
+            errors.push(`${file.name}: ${rep.error}`);
+          }
+        } else {
+          const txt = await file.text();
+          const rep = parseClinicalReport(txt, file.name);
+          if (rep.ok) {
+            importedMedical.report = rep;
+            summary.push(`${rep.reportFormat} (${rep.labs.length} labs)`);
+          }
+        }
+      } catch (err) {
+        errors.push(`${file.name}: ${err.message}`);
+      }
+    }
+
+    if (dicomBuffers.length) {
+      const volRes = buildVolumeFromDicomFiles(dicomBuffers);
+      if (volRes.ok) {
+        if (importedMedical.imageRecord?.objectUrl) URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
+        importedMedical.imageRecord = null;
+        importedMedical.volume = volRes;
+        activeVolume = volRes;
+        importedDicom = null;
+        volumetricMode = true;
+        if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
+        if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+        sim.markCTReviewed();
+        summary.push(
+          `DICOM ${volRes.modality} (${volRes.cols}×${volRes.rows}×${volRes.depth}${volRes.rleCompressed ? ' · RLE' : ''})`
+        );
+      } else {
+        const parsed = parseDicomSlice(dicomBuffers[0]);
+        if (parsed.ok) {
+          importedDicom = parsed;
+          if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+          sim.markCTReviewed();
+          summary.push(`DICOM ${parsed.modality} (${parsed.cols}×${parsed.rows})`);
+        } else {
+          errors.push(`${dicomNames[0]}: ${volRes.error || parsed.error}`);
+        }
+      }
+    }
+
+    renderCT();
+    renderMedicalDataHub();
+
+    const msg = summary.length
+      ? `Imported locally: ${summary.join(' · ')}${errors.length ? ` (Warnings: ${errors.join('; ')})` : ''}`
+      : `Import issue: ${errors.join('; ') || 'No supported medical data detected.'}`;
+    if ($('medImportStatus')) $('medImportStatus').textContent = msg;
+    showAlarm({ level: summary.length ? 'ok' : 'warn', text: msg });
+    return { ok: summary.length > 0, imported: summary, errors };
+  }
+
+  function renderMedicalDataHub() {
+    // 1. Imaging preview (CT / MRI / X-Ray)
+    const imgCanvas = $('medImgPreview');
+    if (imgCanvas) {
+      const ctx = imgCanvas.getContext('2d');
+      ctx.fillStyle = '#050b10';
+      ctx.fillRect(0, 0, imgCanvas.width, imgCanvas.height);
+      if (importedMedical.imageRecord) {
+        renderRadiographImage(imgCanvas, importedMedical.imageRecord, {
+          brightness: importedMedical.imgBright,
+          contrast: importedMedical.imgContrast,
+          invert: importedMedical.invertGrayscale,
+          showLabels: true,
+        });
+        if ($('medImgMeta')) {
+          $('medImgMeta').textContent = `${importedMedical.imageRecord.modality} · ${importedMedical.imageRecord.filename} (${importedMedical.imageRecord.width}×${importedMedical.imageRecord.height})`;
+        }
+      } else if (importedMedical.volume?.ok) {
+        const v = importedMedical.volume;
+        renderVolumeMpr(imgCanvas, v, {
+          plane: activeMprPlane,
+          sliceFrac: Number($('ctSlice')?.value || 11) / 23,
+          windowPreset: $('ctWindow')?.value || 'soft',
+          showLabels: true,
+          invert: importedMedical.invertGrayscale,
+        });
+        if ($('medImgMeta')) {
+          const extra = [
+            v.patientName && v.patientName !== 'ANONYMIZED' ? v.patientName : '',
+            v.magneticFieldT ? `${v.magneticFieldT}T` : '',
+            v.kvp ? `${v.kvp} kVp` : '',
+            v.studyDescription || '',
+          ].filter(Boolean).join(' · ');
+          $('medImgMeta').textContent = `${v.modality} (${v.cols}×${v.rows}×${v.depth})${extra ? ' — ' + extra : ''}`;
+        }
+      } else if ($('medImgMeta')) {
+        $('medImgMeta').textContent = 'No real imaging study loaded yet (supports DICOM Part 10 CT/MR/DX/CR/US, NIfTI-1 .nii/.nii.gz 3D MRI/CT, and PNG/JPG X-Rays).';
+      }
+    }
+
+    // 2. Real ECG preview
+    const ecgCanvas = $('medEcgCanvas');
+    const leadSel = $('medEcgLeadSelect');
+    if (importedMedical.ecg?.ok) {
+      const ecg = importedMedical.ecg;
+      if (leadSel && leadSel.dataset.src !== ecg.filename) {
+        leadSel.innerHTML = ecg.leadNames.map((n) => `<option value="${_escHtml(n)}">${_escHtml(n)}</option>`).join('');
+        leadSel.value = ecg.primaryLead;
+        leadSel.dataset.src = ecg.filename;
+      }
+      if ($('medEcgMeta')) {
+        $('medEcgMeta').textContent = `${ecg.filename} (${ecg.format}) · HR ${ecg.hrBpm} BPM · RR ${ecg.meanRrMs} ms · RMSSD ${ecg.rmssdMs} ms · ${ecg.rhythm}`;
+      }
+      if (ecgCanvas) {
+        renderEcgPaperCanvas(ecgCanvas, ecg, { lead: leadSel?.value || ecg.primaryLead });
+      }
+    } else {
+      if (leadSel) { leadSel.innerHTML = ''; delete leadSel.dataset.src; }
+      if ($('medEcgMeta')) {
+        $('medEcgMeta').textContent = 'No real ECG waveform loaded yet (supports multi-lead/Apple Watch/Kardia CSV, JSON, and HL7 aECG XML with live R-peak HR/HRV detection).';
+      }
+      if (ecgCanvas) {
+        const ctx = ecgCanvas.getContext('2d');
+        ctx.fillStyle = '#fff5f6';
+        ctx.fillRect(0, 0, ecgCanvas.width, ecgCanvas.height);
+        ctx.fillStyle = '#8b4d58';
+        ctx.font = '600 11.5px system-ui, sans-serif';
+        ctx.fillText('Import an ECG CSV / JSON / HL7 aECG XML file to display calibrated 25 mm/s rhythm strip', 14, 78);
+      }
+    }
+
+    // 3. Clinical / Lab / PDF Report preview
+    const rep = importedMedical.report;
+    if (rep?.ok) {
+      if ($('medReportMeta')) {
+        const ptTag = [rep.patient.name, rep.patient.id, rep.patient.ageSex].filter(Boolean).join(' · ');
+        $('medReportMeta').textContent = `${rep.reportFormat} (${rep.filename})${ptTag ? ' — ' + ptTag : ''} · ${rep.labs.length} lab values (${rep.abnormalCount} abnormal, ${rep.criticalCount} critical)`;
+      }
+      if ($('medReportImpression')) {
+        $('medReportImpression').hidden = false;
+        $('medReportImpression').innerHTML = `<b>Clinical Impression / Summary:</b> ${_escHtml(rep.impression)}`;
+      }
+      if ($('medLabTableWrap') && $('medLabTableBody')) {
+        $('medLabTableWrap').hidden = !rep.labs.length;
+        $('medLabTableBody').innerHTML = rep.labs
+          .map(
+            (l) =>
+              `<tr><td><b>${_escHtml(l.name)}</b></td><td>${_escHtml(l.value)}</td><td>${_escHtml(l.unit)}</td><td>${_escHtml(l.refRange || '—')}</td><td><span class="med-flag ${_escHtml(l.flag)}">${_escHtml(l.flag)}</span></td></tr>`
+          )
+          .join('');
+      }
+      if ($('medPdfViewer')) {
+        if (importedMedical.pdfUrl) {
+          $('medPdfViewer').hidden = false;
+          if ($('medPdfViewer').src !== importedMedical.pdfUrl) $('medPdfViewer').src = importedMedical.pdfUrl;
+        } else {
+          $('medPdfViewer').hidden = true;
+          $('medPdfViewer').removeAttribute('src');
+        }
+      }
+    } else {
+      if ($('medReportMeta')) {
+        $('medReportMeta').textContent = 'No clinical or lab report loaded yet (supports HL7 FHIR R4 JSON, HL7 v2 .hl7, Lab CSV, Radiology/Discharge TXT, and native inline PDF viewing).';
+      }
+      if ($('medReportImpression')) $('medReportImpression').hidden = true;
+      if ($('medLabTableWrap')) $('medLabTableWrap').hidden = true;
+      if ($('medPdfViewer')) { $('medPdfViewer').hidden = true; $('medPdfViewer').removeAttribute('src'); }
+    }
+
+    // 4. Local SQLite saved attachments list
+    if ($('medSavedList')) {
+      if (!importedMedical.savedRecords.length) {
+        $('medSavedList').textContent = 'No saved local attachments yet. Click "Apply to OR Chart & Monitor" to attach summary metadata locally.';
+      } else {
+        $('medSavedList').innerHTML = importedMedical.savedRecords
+          .slice(0, 8)
+          .map(
+            (r) =>
+              `<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid #1d364a"><span><b>${_escHtml(r.modality)}</b> · ${_escHtml(r.title)} <span style="color:#7899b0">(${_escHtml(String(r.createdAt || '').slice(0, 16).replace('T', ' '))})</span></span><span class="badge">${_escHtml(r.patientLabel || 'Local')}</span></div>`
+          )
+          .join('');
+      }
+    }
+  }
+
+  async function loadSavedMedicalRecords() {
+    if (!apiOnline) return;
+    try {
+      const resp = await fetch('/api/medical-records');
+      if (resp.ok) {
+        importedMedical.savedRecords = await resp.json();
+        renderMedicalDataHub();
+      }
+    } catch {}
+  }
+
+  async function applyImportedMedicalData() {
+    const hasAnything = Boolean(importedMedical.volume || importedMedical.imageRecord || importedMedical.ecg || importedMedical.report);
+    if (!hasAnything) {
+      showAlarm({ level: 'warn', text: 'Import at least one CT/MRI, X-Ray, ECG, or Lab/PDF report first.' });
+      return false;
+    }
+    importedMedical.applied = true;
+    if ($('importedDataBadge')) $('importedDataBadge').hidden = false;
+
+    const rep = importedMedical.report;
+    const vol = importedMedical.volume;
+    const img = importedMedical.imageRecord;
+    const ecg = importedMedical.ecg;
+
+    // 1. Update OR Patient Chart briefing with real patient demographics, labs & impression
+    const p = sim.config.patient;
+    const ptId = rep?.patient?.id || vol?.patientId || p.id;
+    const ptName = rep?.patient?.name || (vol?.patientName && vol.patientName !== 'ANONYMIZED' ? vol.patientName : '');
+    const ptAgeSex = rep?.patient?.ageSex || [vol?.patientAge, vol?.patientSex].filter(Boolean).join('') || p.ageSex;
+    const wbcVal = rep?.labMap?.wbc || p.labs.wbc;
+    const hbVal = rep?.labMap?.hb || p.labs.hb;
+    const biliVal = rep?.labMap?.tBili || rep?.labMap?.creatinine || p.labs.tBili;
+    const alpVal = rep?.labMap?.alp || rep?.labMap?.inr || p.labs.alp;
+    const allergies = rep?.patient?.allergies || p.allergies;
+
+    if ($('patientSummary')) {
+      $('patientSummary').innerHTML = `
+        <span>Patient (Imported)</span><b>${_escHtml(ptName ? `${ptName} (${ptId})` : ptId)} · ${_escHtml(ptAgeSex)}</b>
+        <span>ASA / Status</span><b>LOCAL IMPORTED RECORD</b>
+        <span>WBC / Hb</span><b>${_escHtml(wbcVal)} · ${_escHtml(hbVal)}</b>
+        <span>Labs / Panel</span><b>${_escHtml(biliVal)} · ${_escHtml(alpVal)}</b>
+        <span>Allergies</span><b>${_escHtml(allergies)}</b>
+      `;
+    }
+    if ($('patientClinical') && rep?.impression) {
+      $('patientClinical').textContent = `Imported Report (${rep.reportFormat}): ${rep.impression}`;
+    }
+    if ($('patientUS')) {
+      const imgSummary = [
+        vol ? `${vol.modality} ${vol.cols}×${vol.rows}×${vol.depth} (${vol.studyDescription})` : '',
+        img ? `${img.modality} ${img.filename} (${img.width}×${img.height})` : '',
+        ecg ? `ECG ${ecg.hrBpm} BPM (${ecg.rhythm})` : '',
+      ].filter(Boolean).join(' · ');
+      if (imgSummary) $('patientUS').textContent = `Imported Diagnostics: ${imgSummary}`;
+    }
+    if ($('ctHeading') && (vol || img)) {
+      $('ctHeading').textContent = vol
+        ? `Imported ${vol.modality} Volume · ${vol.studyDescription}`
+        : `Imported ${img.modality} · ${img.filename}`;
+    }
+
+    // 2. Sync real ECG HR and report vitals onto live OR Anesthesia Monitor
+    if (ecg?.ok) {
+      sim.vitals.hr = ecg.hrBpm;
+      importedMedical.ecgScrollIdx = 0;
+    } else if (rep?.vitals?.hr) {
+      sim.vitals.hr = rep.vitals.hr;
+    }
+    if (rep?.vitals?.sys) sim.vitals.sys = rep.vitals.sys;
+    if (rep?.vitals?.dia) sim.vitals.dia = rep.vitals.dia;
+    if (rep?.vitals?.spo2) sim.vitals.spo2 = rep.vitals.spo2;
+
+    renderCT();
+    updateHud();
+
+    // 3. Persist local summary record metadata in SQLite
+    if (apiOnline) {
+      try {
+        const modTags = [vol?.modality, img?.modality, ecg ? 'ECG' : '', rep ? rep.reportFormat : ''].filter(Boolean).join('+');
+        const resp = await fetch('/api/medical-records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            modality: modTags || 'MULTI-MODAL',
+            title: vol?.studyDescription || img?.filename || ecg?.filename || rep?.filename || 'Imported Patient Record',
+            patientLabel: ptName || ptId || 'Local Patient',
+            summary: {
+              imaging: vol ? { modality: vol.modality, dims: [vol.cols, vol.rows, vol.depth] } : img ? { modality: img.modality, filename: img.filename } : null,
+              ecg: ecg ? { hrBpm: ecg.hrBpm, rhythm: ecg.rhythm, leads: ecg.leadNames } : null,
+              labCount: rep?.labs?.length || 0,
+              abnormalCount: rep?.abnormalCount || 0,
+              impression: rep?.impression || '',
+            },
+          }),
+        });
+        if (resp.ok) await loadSavedMedicalRecords();
+      } catch {}
+    }
+
+    showAlarm({ level: 'ok', text: 'Applied Real Patient Medical Data to Active OR Chart, Imaging Panel & Anesthesia Monitor (Local Only).' });
+    return true;
+  }
+
+  function clearImportedMedicalData() {
+    if (importedMedical.imageRecord?.objectUrl) URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
+    if (importedMedical.pdfUrl) URL.revokeObjectURL(importedMedical.pdfUrl);
+    importedMedical.volume = null;
+    importedMedical.imageRecord = null;
+    importedMedical.ecg = null;
+    importedMedical.report = null;
+    importedMedical.pdfUrl = null;
+    importedMedical.applied = false;
+    importedMedical.invertGrayscale = false;
+    importedMedical.imgBright = 1.0;
+    importedMedical.imgContrast = 1.0;
+    importedDicom = null;
+    if (isImportedVolume(activeVolume)) activeVolume = null;
+    if ($('importedDataBadge')) $('importedDataBadge').hidden = true;
+    if ($('clearDicomBtn')) $('clearDicomBtn').hidden = true;
+    if ($('invertImgBtn')) $('invertImgBtn').classList.remove('active-pill');
+    if ($('medImgInvert')) $('medImgInvert').checked = false;
+    if ($('medImgBright')) $('medImgBright').value = 1.0;
+    if ($('medImgContrast')) $('medImgContrast').value = 1.0;
+    renderBriefing();
+    renderCT();
+    renderMedicalDataHub();
+    showAlarm({ level: 'ok', text: 'Cleared imported patient records — restored synthetic surgical training case.' });
+  }
+
   window.__omegaTheatre = {
     getSim: () => sim,
     getScene: () => scene,
@@ -3447,6 +4012,10 @@
     getHaptics: () => haptics,
     getWebXR: () => webxr,
     getPerfSnapshot: () => (scene ? scene.getPerfSnapshot() : null),
+    getImportedMedical: () => importedMedical,
+    importMedicalFiles,
+    applyImportedMedicalData,
+    clearImportedMedicalData,
     startNewCase,
     setCameraMode: (m) => setCameraPreset(0, 1.0, m),
     setBodyMode,

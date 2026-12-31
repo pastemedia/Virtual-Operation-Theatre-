@@ -47,7 +47,9 @@
       </select>
       <span id="engineBadge" class="badge">SYNTHETIC ENGINE</span>
       <span id="perfChip" class="badge" title="Live WebGL performance telemetry (FPS, draw calls, triangles)">60 FPS</span>
+      <span id="importedDataBadge" class="badge live" hidden title="Real locally imported patient medical data active on OR chart / monitor">REAL PATIENT DATA</span>
       <span id="gamepadBadge" class="badge live" hidden>GAMEPAD</span>
+      <button id="medicalDataBtn" class="primary" title="Import real CT, MRI (.dcm / .nii / .nii.gz), X-Ray, ECG (CSV/JSON/XML), Lab Reports (FHIR/HL7/CSV/TXT) &amp; PDF Reports">Import Medical Data</button>
       <button id="toggleGuides" class="active-pill" title="Toggle anatomical overlays &amp; 3D callout labels">Guides: ON</button>
       <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
       <button id="webxrBtn" title="Enter Stereoscopic WebXR VR Operating Theatre (when headset connected)">WebXR VR</button>
@@ -179,9 +181,10 @@
             <button id="planeSagittalBtn">Sagittal</button>
             <button id="planeMipBtn" title="3D Volumetric Maximum Intensity Projection (MIP)">MIP</button>
             <button id="volumetricMprBtn" title="Toggle true 3D HU Voxel Volume reslicing with live HU cursor probe">3D Vol</button>
-            <button id="importDicomBtn" style="margin-left:auto" title="Import 1 or multiple DICOM (.dcm) slices (Uncompressed or RLE Lossless)">.DCM</button>
+            <button id="invertImgBtn" title="Invert grayscale polarity (MONOCHROME1 X-Ray negative / positive)">Inv</button>
+            <button id="importDicomBtn" style="margin-left:auto" title="Import CT/MRI (.dcm, .nii, .nii.gz) or X-Ray/Ultrasound (.png, .jpg, .webp)">.DCM/IMG</button>
             <button id="clearDicomBtn" hidden title="Return to built-in imaging">Reset</button>
-            <input id="importDicomFile" type="file" multiple accept=".dcm,.dicom,application/dicom" hidden>
+            <input id="importDicomFile" type="file" multiple accept=".dcm,.dicom,.nii,.nii.gz,.png,.jpg,.jpeg,.webp,application/dicom,image/*" hidden>
           </div>
           <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative multi-planar CT/DICOM slice"></canvas>
           <div id="ctHuProbe" style="margin-top:4px;font-size:10.5px;color:#62ebd3;font-family:ui-monospace,monospace">Hover slice for live Hounsfield Unit (HU) tissue probe</div>
@@ -596,6 +599,86 @@
         <div><span class="kbd-chip">P / M</span> Pause / Mute OR audio</div>
         <div><span class="kbd-chip">? / Suture Lab</span> Reference / Freehand Lab</div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Universal Real Medical Data Hub (CT / MRI / X-Ray / ECG / Labs / FHIR / HL7 / PDF) -->
+  <dialog id="medicalDataDialog">
+    <div class="debrief-head">
+      <div>
+        <div class="brand-sub">REAL PATIENT DATA HUB · 100% LOCAL IN-MEMORY PARSING (ZERO CLOUD UPLOAD)</div>
+        <h2 style="margin:4px 0 0">Import CT Scan, MRI, X-Ray, ECG &amp; Clinical / Lab Reports</h2>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="applyMedDataBtn" class="primary" title="Bind imported imaging, ECG &amp; clinical chart data into the active OR session">Apply to OR Chart &amp; Monitor</button>
+        <button id="clearMedDataBtn" class="danger">Clear Imported</button>
+        <button id="closeMedDataBtn">Close</button>
+      </div>
+    </div>
+
+    <div id="medDropZone" class="med-dropzone" tabindex="0" role="button" aria-label="Drop or select real medical files">
+      <div style="font-weight:700;font-size:13.5px;color:#e6f6ff">Drop Real Medical Files Here — or Click to Browse Multi-Modal Patient Records</div>
+      <div style="font-size:11.5px;color:#93b7cc;margin-top:4px">
+        CT &amp; MRI (<code>.dcm</code>, <code>.nii</code>, <code>.nii.gz</code>) · X-Ray &amp; Ultrasound (<code>.dcm</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code>) · ECG (<code>.csv</code>, <code>.json</code>, <code>.xml</code> aECG) · Labs &amp; Reports (<code>.pdf</code>, <code>.hl7</code>, FHIR <code>.json</code>, <code>.csv</code>, <code>.txt</code>)
+      </div>
+      <div class="med-quick-row">
+        <button type="button" id="medPickVolumeBtn" class="active-pill">Import CT / MRI (.dcm, .nii.gz)</button>
+        <button type="button" id="medPickXrayBtn">Import X-Ray / US Image</button>
+        <button type="button" id="medPickEcgBtn">Import ECG Waveform</button>
+        <button type="button" id="medPickReportBtn">Import Lab / HL7 / FHIR / PDF</button>
+      </div>
+      <input id="medMultiFileInput" type="file" multiple accept=".dcm,.dicom,.nii,.nii.gz,.png,.jpg,.jpeg,.webp,.csv,.tsv,.txt,.md,.json,.xml,.hl7,.pdf,application/dicom,application/pdf,image/*" hidden>
+      <input id="medVolumeInput" type="file" multiple accept=".dcm,.dicom,.nii,.nii.gz,application/dicom" hidden>
+      <input id="medXrayInput" type="file" accept=".dcm,.dicom,.png,.jpg,.jpeg,.webp,application/dicom,image/*" hidden>
+      <input id="medEcgInput" type="file" accept=".csv,.tsv,.txt,.json,.xml" hidden>
+      <input id="medReportInput" type="file" accept=".pdf,.hl7,.json,.csv,.tsv,.txt,.md,application/pdf" hidden>
+    </div>
+
+    <div id="medImportStatus" style="margin-top:8px;font-size:12px;color:#62ebd3">
+      Privacy notice: All CT/MRI/X-Ray/ECG/Lab/PDF parsing executes locally on your workstation. Educational/simulation use only — not a certified PACS or clinical diagnostic viewer.
+    </div>
+
+    <div class="med-hub-grid">
+      <div class="card">
+        <h3>1. CT Scan / MRI / X-Ray Imaging</h3>
+        <div id="medImgMeta" style="font-size:11.5px;color:#9fc0d6;margin-bottom:6px">No real imaging study loaded yet (supports DICOM Part 10 CT/MR/DX/CR/US, NIfTI-1 .nii/.nii.gz 3D MRI/CT, and PNG/JPG X-Rays).</div>
+        <canvas id="medImgPreview" class="lab-canvas" width="360" height="220" aria-label="Imported CT, MRI, or X-Ray preview"></canvas>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:11px;color:#9fc0d6">
+          <label>Bright <input id="medImgBright" type="range" min="0.4" max="2.0" step="0.05" value="1.0" style="width:68px;accent-color:#4de8cf"></label>
+          <label>Contrast <input id="medImgContrast" type="range" min="0.4" max="2.5" step="0.05" value="1.0" style="width:68px;accent-color:#4de8cf"></label>
+          <label><input id="medImgInvert" type="checkbox"> Invert X-Ray</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+          <h3 style="margin:0">2. Real ECG / EKG Rhythm Strip</h3>
+          <select id="medEcgLeadSelect" aria-label="Imported ECG Lead" style="font-size:11px"></select>
+        </div>
+        <div id="medEcgMeta" style="font-size:11.5px;color:#9fc0d6;margin-bottom:6px">No real ECG waveform loaded yet (supports multi-lead/Apple Watch/Kardia CSV, JSON, and HL7 aECG XML with live R-peak HR/HRV detection).</div>
+        <canvas id="medEcgCanvas" class="med-ecg-canvas" width="520" height="150" aria-label="Imported clinical ECG 25mm/s paper strip"></canvas>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:#d6eefc">
+          <input id="medStreamEcgCheck" type="checkbox" checked> Stream imported real ECG waveform &amp; HR live onto the OR Anesthesia Monitor
+        </label>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px">
+      <h3>3. Lab Reports, HL7 / FHIR Observations &amp; Clinical / PDF Documents</h3>
+      <div id="medReportMeta" style="font-size:11.5px;color:#9fc0d6;margin-bottom:6px">No clinical or lab report loaded yet (supports HL7 FHIR R4 JSON, HL7 v2 .hl7, Lab CSV, Radiology/Discharge TXT, and native inline PDF viewing).</div>
+      <div id="medReportImpression" style="font-size:12px;color:#dff2ff;margin-bottom:6px" hidden></div>
+      <div id="medLabTableWrap" style="overflow-x:auto;max-height:175px;overflow-y:auto" hidden>
+        <table class="portfolio-table">
+          <thead><tr><th>Analyte / Lab</th><th>Value</th><th>Unit</th><th>Ref Range</th><th>Flag</th></tr></thead>
+          <tbody id="medLabTableBody"></tbody>
+        </table>
+      </div>
+      <iframe id="medPdfViewer" class="med-pdf-frame" title="Imported PDF Medical Report" hidden></iframe>
+    </div>
+
+    <div class="card" style="margin-top:10px">
+      <h3>4. Saved Local Patient Record Attachments (SQLite)</h3>
+      <div id="medSavedList" style="font-size:11.5px;color:#9fc0d6">No saved local attachments yet. Click "Apply to OR Chart &amp; Monitor" to attach summary metadata locally.</div>
     </div>
   </dialog>
 
