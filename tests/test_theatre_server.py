@@ -50,7 +50,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 8.0", body)
+        self.assertIn("Omega Virtual OT 9.0", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -66,6 +66,10 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaCoach", body)
         self.assertIn("OmegaBody3D", body)
         self.assertIn("OmegaMechanics80", body)
+        self.assertIn("OmegaDeformable", body)
+        self.assertIn("OmegaDicomVolume", body)
+        self.assertIn("OmegaXRHaptics", body)
+        self.assertIn("OmegaProcedureSpecs", body)
         self.assertIn("OmegaRegistry", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
@@ -74,8 +78,10 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "8.0.0")
+        self.assertEqual(data["version"], "9.0.0")
         self.assertTrue(data["teamSync"])
+        self.assertTrue(data["labScores"])
+        self.assertTrue(data["researchExport"])
         self.assertEqual(
             data["procedures"],
             [
@@ -193,7 +199,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 8.0", note_html)
+        self.assertIn("Omega Virtual OT 9.0", note_html)
         self.assertIn("OSCE PASS", note_html)
         self.assertIn("6/6 Bites (8-0 Prolene Parachute)", note_html)
         self.assertIn("54 mL/min", note_html)
@@ -333,6 +339,40 @@ class TheatreServerTests(unittest.TestCase):
         ev_data = json.loads(ev_body)
         self.assertEqual(ev_data["latestSeq"], seq)
         self.assertEqual(ev_data["events"][-1]["payload"]["drugId"], "prbc")
+
+    def test_lab_scores_and_research_dataset_export(self):
+        # Persist a Freehand Incision & Suturing Lab score
+        s_post, created = self._post(
+            "/api/lab-scores",
+            {
+                "surgeonId": "surg_1",
+                "surgeonName": "Dr. A. Sharma",
+                "mode": "incision",
+                "score": 93,
+                "grade": "Attending Precision",
+                "metrics": {"rmseMm": 0.42, "coveragePct": 98, "depthConsistencyPct": 96},
+            },
+        )
+        self.assertEqual(s_post, 201)
+        self.assertTrue(created["id"].startswith("lab_"))
+        self.assertEqual(created["score"], 93)
+
+        # Verify GET /api/lab-scores lists persisted score
+        s_list, body_list, _ = self._get("/api/lab-scores")
+        self.assertEqual(s_list, 200)
+        scores = json.loads(body_list)
+        self.assertEqual(len(scores), 1)
+        self.assertEqual(scores[0]["grade"], "Attending Precision")
+
+        # Verify anonymized research dataset JSON export strips PII names
+        s_res, res_body, ctype = self._get("/api/export/research-json")
+        self.assertEqual(s_res, 200)
+        self.assertIn("application/json", ctype)
+        ds = json.loads(res_body)
+        self.assertEqual(ds["schema"], "omega-virtual-ot-research-v9.0")
+        self.assertEqual(ds["labSkillCount"], 1)
+        self.assertTrue(ds["labSkills"][0]["subjectHash"].startswith("subj_"))
+        self.assertNotIn("Dr. A. Sharma", res_body)
 
 
 if __name__ == "__main__":

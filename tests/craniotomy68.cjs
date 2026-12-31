@@ -91,7 +91,7 @@ function holdUntilCleared(sim, site, maxTicks = 80) {
   assert.equal(assessment.criticalSafetyEvents.length, 0);
 
   const note = buildOperativeNote(record, { name: 'Dr. A. Sharma', role: 'PGY-3 Resident', institution: 'Sim Lab' });
-  assert.match(note.version, /^[678]\./);
+  assert.match(note.version, /^[6789]\./);
   assert.equal(note.procedure.type, 'craniotomy');
   assert.ok(note.safetyChecklist.criticalViewOfSafety.confirmed);
   assert.equal(note.operativeFindings.decompressionVerified, true);

@@ -296,28 +296,76 @@
       this.bodyPivot.add(suite);
     }
 
+    /** Build a smooth continuous multi-ring anatomical lofted BufferGeometry from cross-section specs. */
+    _buildLoftedAnatomy(sections, radialSegs = 28) {
+      const T = this.T;
+      const rings = sections.length;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      for (let i = 0; i < rings; i++) {
+        const s = sections[i];
+        const v = i / Math.max(1, rings - 1);
+        for (let j = 0; j <= radialSegs; j++) {
+          const u = j / radialSegs;
+          const theta = u * Math.PI * 2;
+          const cosT = Math.cos(theta);
+          const sinT = Math.sin(theta);
+          // Anterior/posterior anatomical asymmetry (flatter back against OR mattress, contoured anterior chest/abdomen)
+          const zRad = sinT >= 0 ? s.rzAnt : s.rzPost;
+          // Subtle midline sternal / linea alba groove along anterior surface
+          const groove = sinT > 0.65 && s.groove ? -s.groove * Math.pow(sinT, 4) * (1 - Math.abs(cosT)) : 0;
+          const px = (s.cx || 0) + cosT * s.rx;
+          const py = s.y;
+          const pz = (s.cz ?? -11.4) + sinT * zRad + groove;
+          positions.push(px, py, pz);
+          uvs.push(u * 2, v * 3);
+        }
+      }
+      const stride = radialSegs + 1;
+      const ascendingY = sections.length > 1 && sections[sections.length - 1].y >= sections[0].y;
+      for (let i = 0; i < rings - 1; i++) {
+        for (let j = 0; j < radialSegs; j++) {
+          const a = i * stride + j;
+          const b = a + 1;
+          const c = a + stride;
+          const d = c + 1;
+          if (ascendingY) {
+            indices.push(a, c, b, b, c, d);
+          } else {
+            indices.push(a, b, c, b, d, c);
+          }
+        }
+      }
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
     _buildHumanBody() {
       const T = this.T;
       const body = new T.Group();
-      const skin = this._skinMat(0xdba588);
-      const skinShade = this._skinMat(0xcf9476);
+      const skin = this._skinMat(0xdca486);
+      const skinShade = this._skinMat(0xcf9374);
       const lipMat = this._skinMat(0xb86f64);
       const browMat = new T.MeshStandardMaterial({ color: 0x3b2c26, roughness: 0.85 });
 
       // 1. Sculpted Head, Cranium, Face, Brow, Eyelids, Nose, Lips, Jaw & Ears
-      const headGeo = new T.SphereGeometry(6.9, 28, 22);
+      const headGeo = new T.SphereGeometry(6.9, 32, 24);
       headGeo.scale(0.90, 1.18, 0.84);
       const head = new T.Mesh(headGeo, skin);
       head.position.set(0, 49.6, -9.8);
       body.add(head);
 
-      // Chin / Mandible contour
       const chin = new T.Mesh(new T.SphereGeometry(3.4, 16, 12), skinShade);
       chin.scale.set(1.05, 0.72, 0.72);
       chin.position.set(0, 43.2, -7.8);
       body.add(chin);
 
-      // Zygomatic cheekbones
       for (const sx of [-3.1, 3.1]) {
         const cheek = new T.Mesh(new T.SphereGeometry(2.1, 14, 10), skin);
         cheek.scale.set(1.0, 0.8, 0.65);
@@ -325,7 +373,6 @@
         body.add(cheek);
       }
 
-      // Closed anatomical eyelids & eyebrows (anesthetized supine patient)
       for (const sx of [-2.3, 2.3]) {
         const brow = new T.Mesh(new T.BoxGeometry(2.2, 0.42, 0.4), browMat);
         brow.position.set(sx, 51.0, -4.7);
@@ -338,16 +385,15 @@
         body.add(brow, eyelid, lash);
       }
 
-      // Sculpted nasal bridge & alae
-      const noseBridge = new T.Mesh(new T.CapsuleGeometry(0.68, 2.2, 8, 12), skinShade);
-      noseBridge.rotation.x = 0.28;
-      noseBridge.position.set(0, 48.4, -4.3);
+      const noseBridge = new T.CapsuleGeometry(0.68, 2.2, 8, 12);
+      const noseBridgeMesh = new T.Mesh(noseBridge, skinShade);
+      noseBridgeMesh.rotation.x = 0.28;
+      noseBridgeMesh.position.set(0, 48.4, -4.3);
       const noseTip = new T.Mesh(new T.SphereGeometry(0.95, 12, 10), skinShade);
       noseTip.scale.set(1.15, 0.85, 0.85);
       noseTip.position.set(0, 47.0, -3.7);
-      body.add(noseBridge, noseTip);
+      body.add(noseBridgeMesh, noseTip);
 
-      // Lips & oral ETT bite-block tape
       const mouth = new T.Mesh(new T.CapsuleGeometry(0.42, 2.1, 6, 10), lipMat);
       mouth.rotation.z = Math.PI / 2;
       mouth.position.set(0, 45.1, -4.8);
@@ -365,7 +411,6 @@
         body.add(ear);
       }
 
-      // Blue surgical bouffant cap covering crown (hidden for craniotomy)
       const capGeo = new T.SphereGeometry(7.1, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
       capGeo.scale(0.95, 1.16, 0.84);
       this.bouffantCap = new T.Mesh(
@@ -375,7 +420,6 @@
       this.bouffantCap.position.set(0, 50.3, -9.9);
       body.add(this.bouffantCap);
 
-      // Endotracheal anesthesia tube & corrugated ventilator circuit running to Anesthesia Machine
       body.add(
         this._tube([[0, 45.0, -4.6], [5.5, 45.8, -3.5], [16.5, 56.0, -5.2], [32.0, 66.0, -5.0]], 0.72, 0x72c8f0, {
           roughness: 0.3,
@@ -389,47 +433,42 @@
         })
       );
 
-      // 2. Sculpted Neck, Sternocleidomastoid (SCM) Ridges, Laryngeal Prominence & Clavicles
-      const neck = new T.Mesh(new T.CylinderGeometry(3.4, 4.4, 8.8, 18), skin);
-      neck.position.set(0, 38.2, -10.8);
-      body.add(neck);
+      // 2. Sculpted Continuous Lofted Neck -> Shoulders -> Thorax -> Ribcage (animated with breathing!)
+      const upperTorsoGeo = this._buildLoftedAnatomy([
+        { y: 42.8, rx: 3.4, rzAnt: 3.3, rzPost: 2.9, cz: -10.8 },
+        { y: 38.5, rx: 3.8, rzAnt: 3.6, rzPost: 3.0, cz: -10.9 },
+        { y: 34.2, rx: 6.2, rzAnt: 4.3, rzPost: 3.3, cz: -11.2 },
+        { y: 31.2, rx: 14.2, rzAnt: 5.4, rzPost: 3.7, cz: -11.4, groove: 0.6 },
+        { y: 26.5, rx: 15.6, rzAnt: 6.1, rzPost: 3.9, cz: -11.4, groove: 0.85 },
+        { y: 21.0, rx: 14.9, rzAnt: 5.9, rzPost: 3.8, cz: -11.4, groove: 0.7 },
+        { y: 15.0, rx: 13.8, rzAnt: 5.5, rzPost: 3.7, cz: -11.4, groove: 0.45 },
+        { y: 10.0, rx: 12.6, rzAnt: 5.1, rzPost: 3.6, cz: -11.5, groove: 0.35 },
+      ], 32);
+      const upperTorso = new T.Mesh(upperTorsoGeo, skin);
+      this.chestBreathGroup.add(upperTorso);
 
-      const larynx = new T.Mesh(new T.SphereGeometry(1.4, 12, 10), skinShade);
+      // SCM muscles, clavicles & smooth deltoid shoulder caps
+      const larynx = new T.Mesh(new T.SphereGeometry(1.35, 12, 10), skinShade);
       larynx.scale.set(1.0, 1.2, 0.7);
       larynx.position.set(0, 38.6, -7.2);
       body.add(larynx);
 
       for (const side of [-1, 1]) {
-        const scm = new T.Mesh(new T.CapsuleGeometry(0.95, 6.2, 8, 12), skinShade);
+        const scm = new T.Mesh(new T.CapsuleGeometry(0.92, 6.0, 8, 12), skinShade);
         scm.rotation.z = side * 0.24;
-        scm.position.set(side * 2.2, 38.2, -8.2);
-        const clavicle = new T.Mesh(new T.CapsuleGeometry(0.82, 9.2, 8, 12), skinShade);
+        scm.position.set(side * 2.2, 38.2, -8.1);
+        const clavicle = new T.Mesh(new T.CapsuleGeometry(0.78, 9.0, 8, 12), skinShade);
         clavicle.rotation.z = Math.PI / 2 - side * 0.14;
-        clavicle.position.set(side * 6.8, 32.8, -7.2);
+        clavicle.position.set(side * 6.8, 32.8, -7.1);
         body.add(scm, clavicle);
-      }
 
-      // 3. Sculpted Thorax (animated with live respiratory excursion!)
-      const thoraxGeo = new T.CapsuleGeometry(13.2, 13.5, 16, 26);
-      thoraxGeo.scale(1.12, 1.0, 0.44);
-      const thorax = new T.Mesh(thoraxGeo, skin);
-      thorax.position.set(0, 21.0, -11.4);
-      this.chestBreathGroup.add(thorax);
-
-      // Contoured pectoral muscles & costal arch relief
-      for (const side of [-1, 1]) {
-        const pec = new T.Mesh(new T.SphereGeometry(6.4, 18, 14), skinShade);
-        pec.scale.set(1.15, 0.88, 0.34);
-        pec.position.set(side * 6.4, 24.5, -6.9);
-        this.chestBreathGroup.add(pec);
-
-        const shoulder = new T.Mesh(new T.SphereGeometry(5.6, 18, 14), skin);
-        shoulder.scale.set(1.0, 0.96, 0.76);
-        shoulder.position.set(side * 14.8, 28.5, -11.5);
+        const shoulder = new T.Mesh(new T.SphereGeometry(5.2, 18, 14), skin);
+        shoulder.scale.set(1.0, 0.96, 0.78);
+        shoulder.position.set(side * 15.2, 28.4, -11.5);
         this.chestBreathGroup.add(shoulder);
       }
 
-      // 3-Lead Anesthesia ECG Electrodes on shoulders & left lower rib
+      // 3-Lead Anesthesia ECG Electrodes
       const ecgSpecs = [
         [-11.5, 29.0, 0xf2f6fa],
         [11.5, 29.0, 0x26313c],
@@ -437,13 +476,13 @@
       ];
       for (const [ex, ey, ecol] of ecgSpecs) {
         const pad = new T.Mesh(
-          new T.CylinderGeometry(1.4, 1.4, 0.35, 14),
+          new T.CylinderGeometry(1.35, 1.35, 0.35, 14),
           new T.MeshStandardMaterial({ color: 0xeaf2f8, roughness: 0.45 })
         );
         pad.rotation.x = Math.PI / 2;
         pad.position.set(ex, ey, -5.85);
         const snap = new T.Mesh(
-          new T.SphereGeometry(0.55, 10, 8),
+          new T.SphereGeometry(0.52, 10, 8),
           new T.MeshStandardMaterial({ color: ecol, roughness: 0.3 })
         );
         snap.position.set(ex, ey, -5.55);
@@ -451,58 +490,58 @@
       }
       body.add(this.chestBreathGroup);
 
-      // 4. Sculpted Abdomen, Umbilicus, Gravid Uterus Morph Mesh & Pelvis
-      const abdGeo = new T.CapsuleGeometry(11.8, 16.5, 16, 26);
-      abdGeo.scale(1.12, 1.0, 0.44);
-      this.abdomenMesh = new T.Mesh(abdGeo, skin);
-      this.abdomenMesh.position.set(0, 1.0, -11.5);
+      // 3. Continuous Lofted Lower Abdomen -> Waist -> Iliac Crest -> Pelvis (morphs cleanly for BMI/Sex/Pregnancy!)
+      const lowerTorsoGeo = this._buildLoftedAnatomy([
+        { y: 11.2, rx: 12.8, rzAnt: 5.2, rzPost: 3.6, cz: -11.5, groove: 0.3 },
+        { y: 5.5, rx: 11.9, rzAnt: 5.1, rzPost: 3.5, cz: -11.5, groove: 0.32 },
+        { y: -1.0, rx: 12.5, rzAnt: 5.3, rzPost: 3.6, cz: -11.5, groove: 0.25 },
+        { y: -7.5, rx: 13.8, rzAnt: 5.5, rzPost: 3.8, cz: -11.5 },
+        { y: -13.5, rx: 14.2, rzAnt: 5.4, rzPost: 3.9, cz: -11.5 },
+        { y: -18.5, rx: 12.4, rzAnt: 4.4, rzPost: 3.4, cz: -11.5 },
+        { y: -21.2, rx: 4.8, rzAnt: 2.8, rzPost: 2.6, cz: -11.5 },
+      ], 32);
+      this.abdomenMesh = new T.Mesh(lowerTorsoGeo, skin);
       body.add(this.abdomenMesh);
 
-      const umbilicus = new T.Mesh(new T.SphereGeometry(0.85, 10, 8), skinShade);
+      const umbilicus = new T.Mesh(new T.SphereGeometry(0.82, 10, 8), skinShade);
       umbilicus.scale.set(1.0, 1.15, 0.35);
-      umbilicus.position.set(0, -1.5, -6.3);
+      umbilicus.position.set(0, -1.2, -6.25);
       body.add(umbilicus);
 
       // Gravid 38-week uterus contour (visible on Cesarean Section cases!)
-      const gravidGeo = new T.SphereGeometry(11.2, 24, 18);
+      const gravidGeo = new T.SphereGeometry(11.2, 26, 20);
       gravidGeo.scale(1.05, 1.12, 0.62);
       this.gravidBellyMesh = new T.Mesh(gravidGeo, skin);
       this.gravidBellyMesh.position.set(0, -3.5, -7.8);
       this.gravidBellyMesh.visible = false;
       body.add(this.gravidBellyMesh);
 
-      const pelvisGeo = new T.SphereGeometry(12.6, 24, 18);
-      pelvisGeo.scale(1.14, 0.84, 0.46);
-      this.pelvisMesh = new T.Mesh(pelvisGeo, skinShade);
-      this.pelvisMesh.position.set(0, -13.5, -11.5);
+      // Subtle iliac crest / pelvic bone reference group for sex-based morph scaling
+      this.pelvisMesh = new T.Group();
       body.add(this.pelvisMesh);
 
-      // 5. Bilateral Arms on Padded OR Armboards (with articulated 5 digits + thumb, NIBP, IV, SpO2)
+      // 4. Sculpted Continuous Lofted Arms on Padded OR Armboards (+ 5 digits + thumb, NIBP, IV, SpO2)
       for (const side of [-1, 1]) {
         const armGroup = new T.Group();
         armGroup.position.set(side * 15.8, 28.0, -11.4);
         armGroup.rotation.z = side * -0.48;
 
-        const upperArm = new T.Mesh(new T.CapsuleGeometry(3.25, 11.5, 10, 16), skin);
-        upperArm.rotation.z = Math.PI / 2;
-        upperArm.position.set(side * 7.2, 0, 0);
-        armGroup.add(upperArm);
-
-        const elbow = new T.Mesh(new T.SphereGeometry(2.9, 12, 10), skinShade);
-        elbow.position.set(side * 13.5, 0, -0.1);
-        armGroup.add(elbow);
-
-        const forearm = new T.Mesh(new T.CapsuleGeometry(2.55, 11.0, 10, 16), skin);
-        forearm.rotation.z = Math.PI / 2;
-        forearm.position.set(side * 19.2, 0, 0.2);
-        armGroup.add(forearm);
+        const armLoft = this._buildLoftedAnatomy([
+          { y: 0.0, rx: 3.4, rzAnt: 3.1, rzPost: 2.8, cz: 0 },
+          { y: 6.5, rx: 3.1, rzAnt: 2.9, rzPost: 2.6, cz: 0 },
+          { y: 13.0, rx: 2.75, rzAnt: 2.5, rzPost: 2.3, cz: 0.1 },
+          { y: 19.0, rx: 2.6, rzAnt: 2.35, rzPost: 2.1, cz: 0.2 },
+          { y: 25.0, rx: 2.05, rzAnt: 1.7, rzPost: 1.6, cz: 0.25 },
+        ], 20);
+        const armMesh = new T.Mesh(armLoft, skin);
+        armMesh.rotation.z = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+        armGroup.add(armMesh);
 
         const hand = new T.Mesh(new T.SphereGeometry(2.55, 14, 12), skinShade);
         hand.scale.set(1.35, 0.90, 0.48);
         hand.position.set(side * 27.2, 0, 0.3);
         armGroup.add(hand);
 
-        // 4 fingers + abducted anatomical thumb
         for (let f = -1.5; f <= 1.5; f += 1) {
           const finger = new T.Mesh(new T.CapsuleGeometry(0.40, 2.35, 6, 8), skinShade);
           finger.rotation.z = Math.PI / 2;
@@ -515,25 +554,23 @@
         armGroup.add(thumb);
 
         if (side === -1) {
-          // Patient's Right Upper Arm: Navy NIBP Blood Pressure Cuff
           const cuff = new T.Mesh(
-            new T.CylinderGeometry(3.6, 3.6, 7.2, 18),
+            new T.CylinderGeometry(3.45, 3.35, 7.2, 20),
             new T.MeshStandardMaterial({ color: 0x1b3f5e, roughness: 0.65 })
           );
           cuff.rotation.z = Math.PI / 2;
           cuff.position.set(-7.5, 0, 0);
           armGroup.add(cuff);
         } else {
-          // Patient's Left Forearm: 18G IV Catheter + Crystalloid Line to IV Pole + Red SpO2 Clip
           const ivPatch = new T.Mesh(
             new T.BoxGeometry(3.4, 2.6, 0.4),
             new T.MeshStandardMaterial({ color: 0xd9f2ff, transparent: true, opacity: 0.72, roughness: 0.2 })
           );
-          ivPatch.position.set(19.5, 0.4, 2.75);
+          ivPatch.position.set(19.5, 0.4, 2.55);
           armGroup.add(ivPatch);
 
           armGroup.add(
-            this._tube([[19.5, 0.4, 2.8], [23.0, 6.5, 4.2], [28.0, 17.0, 5.5]], 0.32, 0x72e6ff, {
+            this._tube([[19.5, 0.4, 2.6], [23.0, 6.5, 4.2], [28.0, 17.0, 5.5]], 0.32, 0x72e6ff, {
               transparent: true,
               opacity: 0.85,
             })
@@ -552,35 +589,36 @@
           this.pulseOxLed = oxLed;
           armGroup.add(oxClip, oxLed);
         }
-
         body.add(armGroup);
       }
 
-      // 6. Bilateral Lower Limbs (Thighs, Patellae, Calves w/ TED Stockings & Feet)
+      // 5. Sculpted Continuous Lofted Lower Limbs (Quadriceps Thigh -> Patella -> Gastrocnemius TED Calf -> Foot)
       const tedMat = new T.MeshStandardMaterial({ color: 0xdbe6ef, roughness: 0.72 });
       for (const side of [-1, 1]) {
         const legGroup = new T.Group();
         const lx = side * 7.2;
         legGroup.position.set(lx, -18.5, -11.4);
 
-        const thigh = new T.Mesh(new T.CapsuleGeometry(5.15, 16.5, 12, 18), skin);
-        thigh.scale.set(1.0, 1.0, 0.72);
-        thigh.position.set(0, -10.0, 0);
-        legGroup.add(thigh);
+        const thighLoft = this._buildLoftedAnatomy([
+          { y: 1.5, rx: 5.5, rzAnt: 4.3, rzPost: 3.6, cz: 0 },
+          { y: -5.5, rx: 5.4, rzAnt: 4.2, rzPost: 3.5, cz: 0 },
+          { y: -13.5, rx: 4.6, rzAnt: 3.6, rzPost: 3.1, cz: 0.1 },
+          { y: -20.5, rx: 3.9, rzAnt: 3.1, rzPost: 2.7, cz: 0.2 },
+          { y: -23.5, rx: 3.7, rzAnt: 2.9, rzPost: 2.6, cz: 0.15 },
+        ], 22);
+        legGroup.add(new T.Mesh(thighLoft, skin));
 
-        const knee = new T.Mesh(new T.SphereGeometry(4.0, 16, 12), skinShade);
-        knee.scale.set(0.96, 1.08, 0.76);
-        knee.position.set(0, -22.0, 0.2);
-        legGroup.add(knee);
-
-        const calf = new T.Mesh(new T.CapsuleGeometry(3.6, 15.5, 10, 16), tedMat);
-        calf.scale.set(0.95, 1.0, 0.78);
-        calf.position.set(0, -33.0, -0.2);
-        legGroup.add(calf);
+        const calfLoft = this._buildLoftedAnatomy([
+          { y: -23.0, rx: 3.75, rzAnt: 2.9, rzPost: 2.6, cz: 0.1 },
+          { y: -29.0, rx: 4.1, rzAnt: 3.2, rzPost: 3.1, cz: -0.1 },
+          { y: -36.5, rx: 3.1, rzAnt: 2.5, rzPost: 2.3, cz: -0.2 },
+          { y: -41.5, rx: 2.55, rzAnt: 2.2, rzPost: 2.0, cz: -0.2 },
+        ], 20);
+        legGroup.add(new T.Mesh(calfLoft, tedMat));
 
         const foot = new T.Mesh(new T.SphereGeometry(3.1, 14, 10), tedMat);
-        foot.scale.set(0.85, 1.45, 0.72);
-        foot.position.set(side * 0.6, -43.3, 0.6);
+        foot.scale.set(0.85, 1.48, 0.72);
+        foot.position.set(side * 0.6, -43.5, 0.6);
         legGroup.add(foot);
 
         if (side === -1) this.rightThighGroup = legGroup;

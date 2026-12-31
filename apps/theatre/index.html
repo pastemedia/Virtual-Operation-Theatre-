@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="8.0.0">
+  <meta name="omega-version" content="9.0.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 8.0 · Multi-Specialty Surgical Operating Theatre</title>
+  <title>Omega Virtual OT 9.0 · Multi-Specialty Surgical Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Multi-Specialty Operating Theatre</div>
-        <div class="brand-sub">Version 8.0 · 12 Specialties · Sculpted Full-Body 3D OR · 3-Plane MPR/DICOM · Z-Depth &amp; Suture Lab</div>
+        <div class="brand-sub">Version 9.0 · Sculpted 3D Full-Body OR · Live Deformable Soft-Tissue · Volumetric DICOM/RLE MPR · WebXR &amp; Haptics</div>
       </div>
     </div>
     <div class="toolbar">
@@ -46,9 +46,11 @@
         <option value="anesthesiologist">Role: Anesthesiologist</option>
       </select>
       <span id="engineBadge" class="badge">SYNTHETIC ENGINE</span>
+      <span id="perfChip" class="badge" title="Live WebGL performance telemetry (FPS, draw calls, triangles)">60 FPS</span>
       <span id="gamepadBadge" class="badge live" hidden>GAMEPAD</span>
       <button id="toggleGuides" class="active-pill" title="Toggle anatomical overlays &amp; 3D callout labels">Guides: ON</button>
       <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
+      <button id="webxrBtn" title="Enter Stereoscopic WebXR VR Operating Theatre (when headset connected)">WebXR VR</button>
       <button id="sutureLabBtn" title="Interactive Freehand Multi-Layer Scalpel Incision &amp; Curved-Needle Suturing Lab">Suture Lab</button>
       <button id="attendingAuthBtn" title="Unlock Attending Instructor PIN (default 2026) for signed evaluations">Role: Resident</button>
       <button id="pauseBtn" title="Pause simulation (P)">Pause</button>
@@ -116,6 +118,9 @@
           <button id="fluoroToggleBtn" hidden title="Toggle live 3D C-Arm AP X-Ray Fluoroscopy view">C-Arm X-Ray: OFF</button>
           <button id="fluoroShotBtn" hidden class="primary" title="Acquire C-Arm AP/Lateral fluoroscopy shot to verify reduction, guidewire, or final nail seating">Final C-Arm AP/Lat Shot</button>
           <button id="verifyTtfmBtn" hidden class="primary" title="Measure Transit-Time Flowmetry (mL/min &amp; PI) on LIMA-to-LAD graft and verify ST normalization">Verify TTFM Graft Flow</button>
+          <button id="deformableModeBtn" title="Toggle real-time 1,008-vertex 3D Deformable Soft-Tissue Cut &amp; Suture mode inside the OR viewport">3D Soft Tissue: OFF</button>
+          <button id="deformableSutureBtn" hidden title="Place a 3D braided suture stitch across the incised deformable wound">3D Suture Stitch</button>
+          <button id="deformableResetBtn" hidden title="Reset 3D deformable soft-tissue mesh">Reset Tissue</button>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -172,12 +177,15 @@
             <button id="planeAxialBtn" class="active-pill">Axial</button>
             <button id="planeCoronalBtn">Coronal</button>
             <button id="planeSagittalBtn">Sagittal</button>
-            <button id="importDicomBtn" style="margin-left:auto" title="Import local uncompressed 8/16-bit DICOM (.dcm) slice">Import .DCM</button>
-            <button id="clearDicomBtn" hidden title="Return to built-in multi-plane imaging">Reset</button>
-            <input id="importDicomFile" type="file" accept=".dcm,.dicom,application/dicom" hidden>
+            <button id="planeMipBtn" title="3D Volumetric Maximum Intensity Projection (MIP)">MIP</button>
+            <button id="volumetricMprBtn" title="Toggle true 3D HU Voxel Volume reslicing with live HU cursor probe">3D Vol</button>
+            <button id="importDicomBtn" style="margin-left:auto" title="Import 1 or multiple DICOM (.dcm) slices (Uncompressed or RLE Lossless)">.DCM</button>
+            <button id="clearDicomBtn" hidden title="Return to built-in imaging">Reset</button>
+            <input id="importDicomFile" type="file" multiple accept=".dcm,.dicom,application/dicom" hidden>
           </div>
           <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative multi-planar CT/DICOM slice"></canvas>
-          <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+          <div id="ctHuProbe" style="margin-top:4px;font-size:10.5px;color:#62ebd3;font-family:ui-monospace,monospace">Hover slice for live Hounsfield Unit (HU) tissue probe</div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
             <label style="font-size:11.5px;color:#92afc4">Slice <b id="ctSliceVal">12</b>/24</label>
             <input id="ctSlice" type="range" min="0" max="23" value="11" style="flex:1;accent-color:#4de8cf">
           </div>
@@ -185,7 +193,8 @@
             <select id="ctWindow" aria-label="CT window preset" style="flex:1;font-size:11.5px">
               <option value="soft">Soft Tissue (W400/L40)</option>
               <option value="liver">Liver / Parenchyma (W150/L60)</option>
-              <option value="stone">Calcified Stones / Appendicolith (W1500/L300)</option>
+              <option value="stone">Calcified Stones / Bone (W1500/L300)</option>
+              <option value="lung">Lung / Airway (W1500/L-600)</option>
             </select>
             <label style="font-size:11.5px"><input id="ctLabels" type="checkbox" checked> Labels</label>
           </div>
@@ -251,7 +260,7 @@
   </main>
 
   <div class="disclaimer-bar">
-    Omega Virtual OT 8.0 · 12-Specialty / 36-Case surgical workstation with Sculpted Full-Body 3D OR, 360° Orbit, Z-Depth &amp; Trocar Fulcrum, Freehand Incision/Suturing Lab, 3-Plane MPR &amp; DICOM Import, PK/Ventilator Physiology, Gamepad Input &amp; Multi-Role Team Sync. Synthetic training models are not cleared for clinical diagnosis or credentialing.
+    Omega Virtual OT 9.0 · 12-Specialty / 36-Case surgical workstation with Sculpted Lofted Full-Body 3D OR, Real-Time 1,008-Vertex Deformable Soft-Tissue Cut &amp; Suture, Volumetric DICOM/RLE MPR+MIP &amp; HU Probe, WebXR VR + Dual-Rumble Haptics, PK/Ventilator Physiology &amp; Anonymized Research Telemetry Export. Synthetic models are for education and research — not cleared for clinical diagnosis or credentialing.
   </div>
 
   <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
@@ -325,6 +334,7 @@
         <input id="importCaseFile" type="file" accept=".json,application/json" hidden>
         <button id="printTranscriptBtn" title="Open printable / PDF 12-Specialty ACGME/OSATS Competency Transcript">Print Transcript</button>
         <button id="exportCsvBtn">Export Cohort CSV</button>
+        <button id="exportResearchBtn" title="Export de-identified academic study dataset (JSON) for construct validity analysis">Research JSON</button>
         <button id="closePortfolioBtn" class="primary">Close</button>
       </div>
     </div>

@@ -61,7 +61,23 @@
       this.guidesGroup = new T.Group();
       this.toolsGroup = new T.Group();
       this.fxGroup = new T.Group();
-      this.operativeGroup.add(this.anatomyGroup, this.dynamicGroup, this.guidesGroup, this.toolsGroup, this.fxGroup);
+      this._geoCache = new Map();
+      this.deformableMode = false;
+      this.deformableField = root.OmegaDeformable
+        ? new root.OmegaDeformable.DeformableTissueField({ cols: 36, rows: 28, width: 42, height: 30, baseZ: -0.6 })
+        : null;
+      this.deformableGroup = this.deformableField ? this.deformableField.createThreeObjects(T, this.tissueBump) : new T.Group();
+      this.deformableGroup.visible = false;
+      this.perfMonitor = root.OmegaXRHaptics ? new root.OmegaXRHaptics.PerfMonitor() : null;
+
+      this.operativeGroup.add(
+        this.anatomyGroup,
+        this.dynamicGroup,
+        this.deformableGroup,
+        this.guidesGroup,
+        this.toolsGroup,
+        this.fxGroup
+      );
       this.scene.add(this.operativeGroup);
 
       this._buildCavityBackdrop();
@@ -83,6 +99,38 @@
     setBodyMode(mode) {
       this.bodyMode = ['full', 'translucent', 'draped'].includes(mode) ? mode : 'full';
       if (this.bodyRig) this.bodyRig.applyMode(this.bodyMode);
+    }
+
+    setDeformableMode(flag) {
+      this.deformableMode = Boolean(flag);
+      if (this.deformableMode && this.cameraMode === 'full_body') {
+        this.cameraMode = 'operate';
+      }
+    }
+
+    resetDeformableTissue() {
+      if (this.deformableField) {
+        this.deformableField.reset();
+        this.deformableField.syncThreeObjects(this.T);
+      }
+    }
+
+    addDeformableSuture(x0, y0, x1, y1) {
+      if (!this.deformableField) return { ok: false };
+      const res = this.deformableField.addSuture(x0, y0, x1, y1);
+      if (res.ok) {
+        this.deformableField.step(0.016);
+        this.deformableField.syncThreeObjects(this.T);
+      }
+      return res;
+    }
+
+    getDeformableMetrics() {
+      return this.deformableField ? this.deformableField.getMetrics() : null;
+    }
+
+    getPerfSnapshot() {
+      return this.perfMonitor ? this.perfMonitor.snapshot() : null;
     }
 
     adjustOrbit(dYaw, dPitch) {
@@ -114,6 +162,14 @@
       mat.__cached = true;
       this._matCache.set(key, mat);
       return mat;
+    }
+
+    _getCachedGeo(key, factory) {
+      if (this._geoCache.has(key)) return this._geoCache.get(key);
+      const geo = factory();
+      geo.__cached = true;
+      this._geoCache.set(key, geo);
+      return geo;
     }
 
     _createTissueTexture() {
@@ -325,7 +381,8 @@
 
     _makeRing(x, y, z, rInner, rOuter, color, opacity = 0.9) {
       const T = this.T;
-      const geo = new T.RingGeometry(rInner, rOuter, 40);
+      const gKey = `ringGeo:${rInner.toFixed(2)}:${rOuter.toFixed(2)}`;
+      const geo = this._getCachedGeo(gKey, () => new T.RingGeometry(rInner, rOuter, 36));
       const key = `ring:${color}:${opacity.toFixed(2)}`;
       const mat = this._getCachedMat(
         key,
@@ -389,12 +446,39 @@
       this._clearGroup(this.guidesGroup);
       this._clearGroup(this.toolsGroup);
 
+      const useDeformable = this.deformableMode && this.deformableField && !isFullBody;
+      this.deformableGroup.visible = useDeformable;
+      this.dynamicGroup.visible = !useDeformable;
+
       const isLaparoscopicAbd = !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
       if (this.cavityBackdropMesh) {
-        this.cavityBackdropMesh.visible = isLaparoscopicAbd && !isFullBody;
+        this.cavityBackdropMesh.visible = isLaparoscopicAbd && !isFullBody && !useDeformable;
       }
-      this.anatomyGroup.visible = !isFullBody && !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
-      if (sim.procedureType === 'appendectomy') {
+      this.anatomyGroup.visible = !isFullBody && !useDeformable && !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
+
+      if (useDeformable) {
+        // Real-time 3D Spring-Mass Deformable Soft-Tissue Mode (vertex indentation, freehand cutting, charring & suturing!)
+        if (sim.rightTip) {
+          this.deformableField.applyContact(sim.rightTip[0], sim.rightTip[1], this.instrumentDepthMm + 2.5, {
+            toolId: sim.rightTool,
+            active: sim.rightActive,
+            dt,
+          });
+        }
+        this.deformableField.step(dt);
+        this.deformableField.syncThreeObjects(T);
+        if (this.showGuides) {
+          // Subtle anatomical Langer's incision guide bar across the 3D deformable dermal surface
+          this.guidesGroup.add(
+            this._makeTube([[-15, 0, 1.0], [0, 0, 1.15], [15, 0, 1.0]], 0.14, 0x4de8cf, {
+              transparent: true,
+              opacity: 0.65,
+              segments: 12,
+              radial: 6,
+            })
+          );
+        }
+      } else if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
         this._renderVascularField(sim, pulsePhase);
@@ -421,7 +505,7 @@
       }
 
       // 9. Active bleed visual stream + blood/bile/purulent pools + smoke
-      if (sim.bleed && !sim.bleed.controlled) {
+      if (!useDeformable && sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
         const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator', 'coronary_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
@@ -439,11 +523,11 @@
         this.guidesGroup.add(this._makeRing(bp[0], bp[1], 3.0, 2.6, 3.3, 0xff3b4e, 0.95));
       }
 
-      const poolRatio = Math.min(1, sim.poolMl / 80);
+      const poolRatio = useDeformable ? 0 : Math.min(1, sim.poolMl / 80);
       this.bloodPoolMesh.material.opacity = poolRatio * 0.82;
       this.bloodPoolMesh.scale.setScalar(0.35 + 0.85 * poolRatio);
 
-      const secondPool = sim.procedureType === 'appendectomy' ? Math.min(1, (sim.purulentMl || 0) / 55) : Math.min(1, sim.bilePool || 0);
+      const secondPool = useDeformable ? 0 : sim.procedureType === 'appendectomy' ? Math.min(1, (sim.purulentMl || 0) / 55) : Math.min(1, sim.bilePool || 0);
       this.bilePoolMesh.material.color.setHex(sim.procedureType === 'appendectomy' ? 0xc7be68 : 0x8ea818);
       this.bilePoolMesh.material.opacity = Math.min(0.75, secondPool);
       this.bilePoolMesh.scale.setScalar(0.4 + 0.75 * secondPool);
@@ -462,7 +546,7 @@
       }
 
       // Cautery spark glow
-      if (!isFullBody && sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType)) {
+      if (!isFullBody && sim.rightActive && sim.rightTool === 'hook' && (useDeformable || !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType))) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -470,6 +554,12 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+      if (this.perfMonitor) {
+        this.perfMonitor.sample(dt, this.renderer, {
+          cachedMaterials: this._matCache.size,
+          deformableVerts: this.deformableField ? this.deformableField.count : 0,
+        });
+      }
     }
 
     _renderCabgField(sim, pulsePhase) {
@@ -2647,6 +2737,22 @@
       const p = sim.procedureType || 'cholecystectomy';
       const a = sim.anatomy || {};
       let raw = [];
+
+      if (this.deformableMode && this.deformableField && this.cameraMode !== 'full_body') {
+        const m = this.deformableField.getMetrics();
+        raw = [
+          { text: `3D DEFORMABLE TISSUE (${m.vertexCount} VERTS · MAX ${m.maxDepthMm}mm)`, pos: [0, 10.5, 1.5], kind: 'target' },
+          { text: `LANGER LINE · GAP ${m.meanWoundGapMm}mm · ${m.sutureCount} SUTURES (${m.closedGapPct}% CLOSED)`, pos: [0, -10.5, 1.5], kind: 'landmark' },
+        ];
+        const out = [];
+        for (const item of raw) {
+          const pt = this.projectToScreen(item.pos[0], item.pos[1], item.pos[2]);
+          if (pt && pt.xPct >= 4 && pt.xPct <= 96 && pt.yPct >= 8 && pt.yPct <= 91) {
+            out.push({ text: item.text, kind: item.kind, xPct: pt.xPct, yPct: pt.yPct });
+          }
+        }
+        return out;
+      }
 
       if (this.cameraMode === 'full_body' && this.bodyRig) {
         const T = this.T;

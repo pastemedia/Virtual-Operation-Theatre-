@@ -108,6 +108,16 @@ class TheatreStore:
                     auto_retract_allowed INTEGER NOT NULL,
                     author TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS lab_scores (
+                    id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    surgeon_id TEXT NOT NULL,
+                    surgeon_name TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    score INTEGER NOT NULL,
+                    grade TEXT NOT NULL,
+                    metrics_json TEXT NOT NULL
+                );
                 """
             )
             count = db.execute("SELECT COUNT(*) FROM surgeons").fetchone()[0]
@@ -121,6 +131,104 @@ class TheatreStore:
                     ],
                 )
             db.commit()
+
+    def add_lab_score(self, payload: dict) -> dict:
+        lid = "lab_" + uuid.uuid4().hex[:8]
+        now = datetime.now(timezone.utc).isoformat()
+        sid = str(payload.get("surgeonId") or "surg_1")[:64]
+        sname = str(payload.get("surgeonName") or "Surgeon")[:120]
+        mode = str(payload.get("mode") or "incision")[:40]
+        score = max(0, min(100, int(payload.get("score") or 0)))
+        grade = str(payload.get("grade") or "Recorded")[:60]
+        metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+        with closing(self._connect()) as db:
+            db.execute(
+                "INSERT INTO lab_scores(id, created_at, surgeon_id, surgeon_name, mode, score, grade, metrics_json) VALUES (?,?,?,?,?,?,?,?)",
+                (lid, now, sid, sname, mode, score, grade, json.dumps(metrics)),
+            )
+            db.commit()
+        return {
+            "id": lid,
+            "createdAt": now,
+            "surgeonId": sid,
+            "surgeonName": sname,
+            "mode": mode,
+            "score": score,
+            "grade": grade,
+            "metrics": metrics,
+        }
+
+    def list_lab_scores(self) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT id, created_at, surgeon_id, surgeon_name, mode, score, grade, metrics_json FROM lab_scores ORDER BY created_at DESC LIMIT 200"
+            ).fetchall()
+            out = []
+            for r in rows:
+                out.append(
+                    {
+                        "id": r["id"],
+                        "createdAt": r["created_at"],
+                        "surgeonId": r["surgeon_id"],
+                        "surgeonName": r["surgeon_name"],
+                        "mode": r["mode"],
+                        "score": r["score"],
+                        "grade": r["grade"],
+                        "metrics": json.loads(r["metrics_json"]),
+                    }
+                )
+            return out
+
+    def export_research_dataset(self) -> dict:
+        import hashlib
+        anon = lambda sid: "subj_" + hashlib.sha256(str(sid).encode("utf-8")).hexdigest()[:12]
+        with closing(self._connect()) as db:
+            case_rows = db.execute(
+                "SELECT id, created_at, surgeon_id, surgeon_role, case_id, case_label, completed, verified, composite_score, tier, cvs_confirmed, cbd_injury, ebl_ml, duration_s, record_json FROM cases ORDER BY created_at ASC"
+            ).fetchall()
+        cases_out = []
+        for r in case_rows:
+            rec = json.loads(r["record_json"])
+            cases_out.append(
+                {
+                    "caseRecordId": r["id"],
+                    "timestampUtc": r["created_at"],
+                    "subjectHash": anon(r["surgeon_id"]),
+                    "trainingLevel": r["surgeon_role"],
+                    "procedureType": rec.get("procedureType", "cholecystectomy"),
+                    "caseId": r["case_id"],
+                    "completed": bool(r["completed"]),
+                    "timelineVerified": bool(r["verified"]),
+                    "osatsScore": r["composite_score"],
+                    "tier": r["tier"],
+                    "safetyViewConfirmed": bool(r["cvs_confirmed"]),
+                    "criticalInjury": bool(r["cbd_injury"]),
+                    "eblMl": r["ebl_ml"],
+                    "durationS": r["duration_s"],
+                    "replayFrameCount": len(rec.get("replayFrames") or []),
+                }
+            )
+        labs_out = [
+            {
+                "labId": l["id"],
+                "timestampUtc": l["createdAt"],
+                "subjectHash": anon(l["surgeonId"]),
+                "mode": l["mode"],
+                "score": l["score"],
+                "grade": l["grade"],
+                "metrics": l["metrics"],
+            }
+            for l in self.list_lab_scores()
+        ]
+        return {
+            "schema": "omega-virtual-ot-research-v9.0",
+            "generatedUtc": datetime.now(timezone.utc).isoformat(),
+            "disclaimer": "De-identified synthetic surgical simulation telemetry for educational research & construct validity studies only.",
+            "caseCount": len(cases_out),
+            "labSkillCount": len(labs_out),
+            "cases": cases_out,
+            "labSkills": labs_out,
+        }
 
     def list_surgeons(self) -> list[dict]:
         with closing(self._connect()) as db:
@@ -471,7 +579,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 8.0 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 9.0 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -649,7 +757,7 @@ def render_curriculum_transcript_html(store: TheatreStore, surgeon_id: str | Non
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Omega Virtual OT 8.0 — 12-Specialty Competency Transcript</title>
+<title>Omega Virtual OT 9.0 — 12-Specialty Competency Transcript</title>
 <style>
   body {{ font: 13px/1.5 system-ui, -apple-system, sans-serif; color: #10212e; max-width: 920px; margin: 24px auto; padding: 0 22px 40px; }}
   h1 {{ font-size: 22px; margin: 0; color: #092536; }}
@@ -671,7 +779,7 @@ def render_curriculum_transcript_html(store: TheatreStore, surgeon_id: str | Non
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF Transcript</button>
-  <h1>Omega Virtual OT 8.0 — 12-Specialty Competency Transcript</h1>
+  <h1>Omega Virtual OT 9.0 — 12-Specialty Competency Transcript</h1>
   <div style="font-size:12.5px;color:#4a677a;margin-top:3px"><b>Trainee / Scope:</b> {esc(trainee_header)} &nbsp;·&nbsp; <b>Generated:</b> {esc(generated)}</div>
 
   <div class="summary">
@@ -693,7 +801,7 @@ def render_curriculum_transcript_html(store: TheatreStore, surgeon_id: str | Non
     <tbody>{recent_rows}</tbody>
   </table>
 
-  <div class="disclaimer">Synthetic multi-specialty surgical simulation competency transcript generated by Omega Virtual OT 8.0. For educational tracking and simulation debriefing only — not validated for clinical credentialing or patient care.</div>
+  <div class="disclaimer">Synthetic multi-specialty surgical simulation competency transcript generated by Omega Virtual OT 9.0. For educational tracking and simulation debriefing only — not validated for clinical credentialing or patient care.</div>
 </body></html>"""
 
 
@@ -820,10 +928,12 @@ def create_server(
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "8.0.0",
+                        "version": "9.0.0",
                         "dbPath": str(store.db_path),
                         "attendingPinRequired": require_attending_pin,
                         "teamSync": True,
+                        "labScores": True,
+                        "researchExport": True,
                         "procedures": [
                             "cholecystectomy",
                             "appendectomy",
@@ -871,6 +981,9 @@ def create_server(
             if path == "/api/scenarios":
                 self._send_json(store.list_scenarios())
                 return
+            if path == "/api/lab-scores":
+                self._send_json(store.list_lab_scores())
+                return
             if path == "/api/export/csv":
                 csv_bytes = store.export_csv().encode("utf-8")
                 self.send_response(200)
@@ -879,6 +992,16 @@ def create_server(
                 self.send_header("Content-Length", str(len(csv_bytes)))
                 self.end_headers()
                 self.wfile.write(csv_bytes)
+                return
+            if path == "/api/export/research-json":
+                ds_bytes = json.dumps(store.export_research_dataset(), indent=2, allow_nan=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="omega-research-dataset-v9.json"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(ds_bytes)))
+                self.end_headers()
+                self.wfile.write(ds_bytes)
                 return
             if path.startswith("/api/cases/") and path.endswith("/operative-note"):
                 cid = path.split("/")[3]
@@ -972,6 +1095,10 @@ def create_server(
                     created = store.add_scenario(body)
                     self._send_json(created, 201)
                     return
+                if path == "/api/lab-scores":
+                    saved = store.add_lab_score(body)
+                    self._send_json(saved, 201)
+                    return
                 if path.startswith("/api/cases/") and path.endswith("/review"):
                     if not self._check_attending_pin(body):
                         self._send_json({"error": "Valid Attending Instructor PIN required for Faculty Sign-Off"}, 403)
@@ -1010,7 +1137,7 @@ def create_server(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Omega Virtual OT 8.0 Desktop Operating Theatre Server")
+    parser = argparse.ArgumentParser(description="Omega Virtual OT 9.0 Desktop Operating Theatre Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8760)
     parser.add_argument("--db", type=Path, default=None)
@@ -1026,7 +1153,7 @@ def main() -> int:
         require_attending_pin=args.require_attending_pin,
     )
     addr, bound_port = server.server_address
-    print(f"Omega Virtual OT 8.0 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"Omega Virtual OT 9.0 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

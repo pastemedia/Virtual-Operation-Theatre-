@@ -101,11 +101,65 @@ def main() -> int:
                 assert "ON" in (page.locator("#fulcrumBtn").text_content() or "")
                 page.click("#fulcrumBtn")
 
+                # === Omega Virtual OT 9.0 Verification ===
+                # A. Volumetric 3D MPR + MIP + live HU cursor probe on #ctCanvas
+                page.click("#volumetricMprBtn")
+                page.wait_for_timeout(120)
+                page.click("#planeMipBtn")
+                page.wait_for_timeout(120)
+                page.evaluate("() => window.__omegaTheatre.updateHuProbeReadout(0.38, 0.42)")
+                page.evaluate("() => window.__omegaTheatre.setMprPlane('axial')")
+                page.wait_for_timeout(120)
+                hu_text = page.locator("#ctHuProbe").text_content() or ""
+                assert "HU:" in hu_text, f"Expected live HU probe readout, got: {hu_text}"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "43_v9_volumetric_mpr_hu_probe.png"))
+                page.click("#volumetricMprBtn")
+
+                # B. Sculpted Lofted Full-Body 3D OR + Live WebGL Performance Telemetry HUD
+                page.evaluate("() => { window.scrollTo(0, 0); window.__omegaTheatre.setCameraMode('full_body'); window.__omegaTheatre.setBodyMode('full'); }")
+                page.wait_for_timeout(350)
+                perf_snap = page.evaluate("() => window.__omegaTheatre.getPerfSnapshot()")
+                assert perf_snap and perf_snap["drawCalls"] > 0 and perf_snap["triangles"] > 500, f"Expected live WebGL perf telemetry, got: {perf_snap}"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "41_v9_sculpted_full_body_or.png"))
+
                 page.click("#checkAllWho")
                 page.click("#startOpBtn")
                 page.wait_for_selector("#operativePane:not([hidden])")
                 op_cam_mode = page.evaluate("() => window.__omegaTheatre.getScene()?.cameraMode")
                 assert op_cam_mode == "operate", f"Expected operate camera mode after startOpBtn, got {op_cam_mode}"
+
+                # C. Real-Time 1,008-Vertex 3D Deformable Soft-Tissue Cut, Cautery & 3D Braided Suturing
+                page.click("#deformableModeBtn")
+                assert "ON" in (page.locator("#deformableModeBtn").text_content() or "")
+                page.evaluate(
+                    """() => {
+                      const sc = window.__omegaTheatre.getScene();
+                      const df = sc.deformableField;
+                      for (let s = 0; s <= 24; s++) {
+                        const x = -11 + (22 * s) / 24;
+                        const toolId = s > 13 ? 'hook' : 'dissector';
+                        for (let k = 0; k < 5; k++) {
+                          df.applyContact(x, 0, 5.5, { toolId, active: true, dt: 0.03 });
+                          df.step(0.02);
+                        }
+                      }
+                      window.__omegaTheatre.addDeformableSuture(-7, 0);
+                      window.__omegaTheatre.addDeformableSuture(-1, 0);
+                      window.__omegaTheatre.addDeformableSuture(5, 0);
+                      for (let i = 0; i < 15; i++) df.step(0.02);
+                      sc.render(window.__omegaTheatre.getSim(), 0.016);
+                    }"""
+                )
+                page.wait_for_timeout(150)
+                def_metrics = page.evaluate("() => window.__omegaTheatre.getScene().getDeformableMetrics()")
+                assert def_metrics["vertexCount"] == 1008, f"Expected 1008 deformable vertices, got {def_metrics}"
+                assert def_metrics["incisedVertices"] > 10 and def_metrics["sutureCount"] == 3, f"Unexpected deformable metrics: {def_metrics}"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "42_v9_3d_deformable_cut_suture.png"))
+                page.click("#deformableModeBtn")
+                assert "OFF" in (page.locator("#deformableModeBtn").text_content() or "")
 
                 # 2. Retract Hartmann's pouch & dissect all 6 Calot's triangle zones via UI + engine clock
                 page.click("#autoRetractBtn")

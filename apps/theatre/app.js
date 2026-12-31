@@ -1,7 +1,7 @@
-// Omega Virtual OT 8.0 — Multi-Specialty Operating Theatre Controller
-// Supports 12 Specialties (36 Clinical Cases) with Sculpted Full-Body 3D OR, 360° Orbit,
-// Z-Depth & Trocar Fulcrum, Freehand Incision/Suturing Lab, 3-Plane MPR & DICOM Import,
-// PK/Ventilator Physiology, Complication Cascades, Gamepad Input & Multi-Role Team Sync.
+// Omega Virtual OT 9.0 — Multi-Specialty Operating Theatre Controller
+// Supports 12 Specialties (36 Clinical Cases) with Lofted Sculpted Full-Body 3D OR,
+// Real-Time 1,008-Vertex Deformable Soft-Tissue Cut & Suture, Volumetric DICOM/RLE MPR+MIP & HU Probe,
+// WebXR Stereoscopic VR + Dual-Rumble Haptics, Live Perf HUD, PK/Ventilator Physiology & Team Sync.
 (function () {
   'use strict';
 
@@ -29,6 +29,14 @@
     evaluateFreehandSuturing,
     validateCustomAnatomyCase,
   } = window.OmegaMechanics80;
+  const { CLINICAL_REFERENCE } = window.OmegaProcedureSpecs;
+  const {
+    buildVolumeFromDicomFiles,
+    buildSyntheticVolume,
+    sampleVolumeHU,
+    renderVolumeMpr,
+  } = window.OmegaDicomVolume;
+  const { HapticFeedbackEngine, WebXRBridge } = window.OmegaXRHaptics;
   const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice, parseDicomSlice } = window.OmegaCT;
@@ -40,8 +48,15 @@
   const STORAGE_KEY_SCENARIOS = 'omega.v6.scenarios';
 
   const pkEngine = new AnesthesiaPKEngine();
+  const haptics = new HapticFeedbackEngine();
+  const webxr = new WebXRBridge();
   let activeMprPlane = 'axial';
+  let volumetricMode = false;
+  let activeVolume = null;
+  let mprCursor = { u: 0.5, v: 0.5 };
+  let lastHuProbe = null;
   let importedDicom = null;
+  let deformableSutureIdx = 0;
   let attendingPin = '';
   let attendingUnlocked = false;
   let teamRole = 'surgeon';
@@ -599,9 +614,49 @@
     $('startOpBtn').textContent = sim.phase === 'briefing' ? 'Begin Operation →' : 'Time-Out Verified ✓';
   }
 
+  function ensureActiveVolume() {
+    if (activeVolume?.source === 'dicom_series') return activeVolume;
+    if (!activeVolume || activeVolume.procedureType !== activeProcedure) {
+      activeVolume = buildSyntheticVolume(activeProcedure);
+    }
+    return activeVolume;
+  }
+
+  function updateHuProbeReadout(u, v) {
+    mprCursor = {
+      u: Math.max(0, Math.min(1, u)),
+      v: Math.max(0, Math.min(1, v)),
+    };
+    const slice = Number($('ctSlice')?.value || 11);
+    const vol = ensureActiveVolume();
+    const probePlane = activeMprPlane === 'mip' ? 'axial' : activeMprPlane;
+    lastHuProbe = sampleVolumeHU(vol, probePlane, slice / 23, mprCursor.u, mprCursor.v);
+    if ($('ctHuProbe') && lastHuProbe) {
+      const sign = lastHuProbe.hu >= 0 ? '+' : '';
+      const vx = lastHuProbe.voxel ? ` [${lastHuProbe.voxel.join(',')}]` : '';
+      $('ctHuProbe').textContent = `HU: ${sign}${lastHuProbe.hu} · ${lastHuProbe.tissueLabel}${vx}`;
+    }
+    return lastHuProbe;
+  }
+
   function renderCT() {
     const slice = Number($('ctSlice').value);
     $('ctSliceVal').textContent = String(slice + 1).padStart(2, '0');
+    const useVol = volumetricMode || activeMprPlane === 'mip' || activeVolume?.source === 'dicom_series';
+    if (useVol) {
+      const vol = ensureActiveVolume();
+      const probe = updateHuProbeReadout(mprCursor.u, mprCursor.v);
+      renderVolumeMpr($('ctCanvas'), vol, {
+        plane: activeMprPlane,
+        sliceFrac: slice / 23,
+        windowPreset: $('ctWindow').value,
+        showLabels: $('ctLabels').checked,
+        cursorU: mprCursor.u,
+        cursorV: mprCursor.v,
+        probe,
+      });
+      return;
+    }
     drawCTSlice($('ctCanvas'), slice, {
       procedureType: activeProcedure,
       windowPreset: $('ctWindow').value,
@@ -612,13 +667,27 @@
     });
   }
 
+  function setVolumetricMpr(enabled) {
+    volumetricMode = Boolean(enabled);
+    if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.toggle('active-pill', volumetricMode);
+    sim.markCTReviewed();
+    renderCT();
+  }
+
   function setMprPlane(plane) {
-    activeMprPlane = ['axial', 'coronal', 'sagittal'].includes(plane) ? plane : 'axial';
-    importedDicom = null;
-    if ($('clearDicomBtn')) $('clearDicomBtn').hidden = true;
+    activeMprPlane = ['axial', 'coronal', 'sagittal', 'mip'].includes(plane) ? plane : 'axial';
+    if (activeMprPlane === 'mip') {
+      volumetricMode = true;
+      if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
+    }
+    if (activeVolume?.source !== 'dicom_series') {
+      importedDicom = null;
+      if ($('clearDicomBtn')) $('clearDicomBtn').hidden = true;
+    }
     if ($('planeAxialBtn')) $('planeAxialBtn').classList.toggle('active-pill', activeMprPlane === 'axial');
     if ($('planeCoronalBtn')) $('planeCoronalBtn').classList.toggle('active-pill', activeMprPlane === 'coronal');
     if ($('planeSagittalBtn')) $('planeSagittalBtn').classList.toggle('active-pill', activeMprPlane === 'sagittal');
+    if ($('planeMipBtn')) $('planeMipBtn').classList.toggle('active-pill', activeMprPlane === 'mip');
     sim.markCTReviewed();
     renderCT();
   }
@@ -1941,6 +2010,7 @@
       $('depthLayerBadge').classList.toggle('hazard', !info.safe);
     }
     if (!info.safe && sim && sim.phase !== 'briefing') {
+      haptics.pulse('hazard_thump', 1.0, webxr.activeSession);
       showAlarm({ level: 'high', text: `3D DEPTH WARNING (${clean} mm): ${info.layer} — retract immediately!` });
     }
   }
@@ -1952,6 +2022,52 @@
       $('fulcrumBtn').textContent = `Fulcrum: ${on ? 'ON' : 'OFF'}`;
       $('fulcrumBtn').classList.toggle('active-pill', on);
     }
+  }
+
+  function setDeformableMode(enabled) {
+    const on = Boolean(enabled);
+    if (scene) {
+      scene.setDeformableMode(on);
+      if (on && scene.cameraMode === 'full_body') {
+        setCameraPreset(0, 1.0, 'operate');
+      }
+      scene.render(sim, 0);
+      renderAnatomyCallouts(true);
+    }
+    if ($('deformableModeBtn')) {
+      $('deformableModeBtn').textContent = `3D Soft Tissue: ${on ? 'ON' : 'OFF'}`;
+      $('deformableModeBtn').classList.toggle('active-pill', on);
+    }
+    if ($('deformableSutureBtn')) $('deformableSutureBtn').hidden = !on;
+    if ($('deformableResetBtn')) $('deformableResetBtn').hidden = !on;
+    if (on) {
+      showAlarm({
+        level: 'ok',
+        text: '3D Deformable Soft-Tissue active (1,008 verts): Hold Drag with Dissector/Hook to incise & char; click 3D Suture Stitch (or Clipper) to approximate wound edges.',
+      });
+    }
+    updateHud();
+  }
+
+  function addDeformableSuture(x, y) {
+    if (!scene || !scene.deformableField) return null;
+    const presetXs = [-10, -4, 2, 8, -7, -1, 5, 11];
+    const sx = Number.isFinite(x) ? x : presetXs[deformableSutureIdx % presetXs.length];
+    const sy = Number.isFinite(y) ? y : 0;
+    deformableSutureIdx++;
+    const stitch = scene.addDeformableSuture(sx, sy - 3.6, sx, sy + 3.6);
+    if (stitch && stitch.ok) {
+      audio.playClip();
+      haptics.pulse('suture_knot', 1.0, webxr.activeSession);
+      const m = scene.getDeformableMetrics();
+      showAlarm({
+        level: 'ok',
+        text: `3D Braided Suture #${m.sutureCount} tied · Depth ${m.maxDepthMm} mm · Wound Gap ${m.meanWoundGapMm} mm (${m.closedGapPct}% closed)`,
+      });
+      scene.render(sim, 0);
+      renderAnatomyCallouts(true);
+    }
+    return stitch;
   }
 
   function syncCameraButtons() {
@@ -1990,6 +2106,9 @@
     if (procedureId && PROCEDURES[procedureId]) {
       activeProcedure = procedureId;
       $('procedureSelect').value = activeProcedure;
+    }
+    if (activeVolume?.source !== 'dicom_series') {
+      activeVolume = null;
     }
     const meta = procMeta();
     const targetCase = caseId && meta.cases[caseId] ? caseId : meta.defaultCase;
@@ -2082,8 +2201,13 @@
       const res = sim.performDiscreteAction();
       if (res.ok) {
         if (res.event === 'doppler_confirmed') audio.playDopplerTriphasic();
-        else if (sim.rightTool === 'clipper' || sim.rightTool === 'hook') audio.playClip();
-        else if (sim.rightTool === 'shears') audio.playShear();
+        else if (sim.rightTool === 'clipper' || sim.rightTool === 'hook') {
+          audio.playClip();
+          haptics.pulse('clip_snap', 1.0, webxr.activeSession);
+        } else if (sim.rightTool === 'shears') {
+          audio.playShear();
+          haptics.pulse('clip_snap', 0.75, webxr.activeSession);
+        }
       }
       updateHud();
     };
@@ -2105,6 +2229,10 @@
       const [rx, ry] = scene.screenToModel(e.clientX, e.clientY);
       const [x, y] = applyFulcrumMapping(rx, ry, scene.fulcrumEnabled);
       sim.moveRight(x, y);
+      if (scene.deformableMode && sim.rightTool === 'clipper') {
+        addDeformableSuture(x, y);
+        return;
+      }
       if (isDiscreteTool()) triggerDiscrete();
       else sim.rightActive = true;
     });
@@ -2547,13 +2675,69 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
+    if ($('exportResearchBtn')) {
+      $('exportResearchBtn').addEventListener('click', () => {
+        if (apiOnline) {
+          window.location.href = '/api/export/research-json';
+          return;
+        }
+        const payload = {
+          schemaVersion: 'omega-research-9.0',
+          anonymized: true,
+          generatedAt: new Date().toISOString(),
+          caseCount: savedCases.length,
+          cases: savedCases.map((c, idx) => ({
+            subjectCode: `SUBJ-${String(idx + 1).padStart(3, '0')}`,
+            trainingLevel: c.surgeonRole,
+            caseId: c.caseId,
+            completed: Boolean(c.completed),
+            osatsScore: c.compositeScore,
+            tier: c.tier,
+            safetyViewConfirmed: Boolean(c.cvsConfirmed),
+            eblMl: c.eblMl,
+            durationS: c.durationS,
+          })),
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'omega-research-dataset-v9.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+    }
 
-    // === Omega Virtual OT 8.0 Interactive Controls ===
+    // === Omega Virtual OT 8.0 / 9.0 Interactive Controls ===
     if ($('depthSlider')) {
       $('depthSlider').addEventListener('input', (e) => setInstrumentDepth(Number(e.target.value)));
     }
     if ($('fulcrumBtn')) {
       $('fulcrumBtn').addEventListener('click', () => setFulcrumMode(!scene?.fulcrumEnabled));
+    }
+    if ($('deformableModeBtn')) {
+      $('deformableModeBtn').addEventListener('click', () => setDeformableMode(!scene?.deformableMode));
+    }
+    if ($('deformableSutureBtn')) {
+      $('deformableSutureBtn').addEventListener('click', () => addDeformableSuture());
+    }
+    if ($('deformableResetBtn')) {
+      $('deformableResetBtn').addEventListener('click', () => {
+        if (scene) {
+          deformableSutureIdx = 0;
+          scene.resetDeformableTissue();
+          scene.render(sim, 0);
+          renderAnatomyCallouts(true);
+          showAlarm({ level: 'ok', text: '3D Deformable Soft-Tissue reset to intact 1,008-vertex epidermis.' });
+        }
+      });
+    }
+    if ($('webxrBtn')) {
+      $('webxrBtn').addEventListener('click', async () => {
+        const res = await webxr.toggleSession(scene?.renderer);
+        $('webxrBtn').classList.toggle('active-pill', Boolean(res.active));
+        $('webxrBtn').textContent = res.active ? 'Exit WebXR' : webxr.supported ? 'WebXR VR: Ready' : 'WebXR VR';
+        showAlarm({ level: res.active ? 'ok' : 'warn', text: res.message });
+      });
     }
     if ($('resetOrbitBtn')) {
       $('resetOrbitBtn').addEventListener('click', () => {
@@ -2569,32 +2753,65 @@
       });
     }
 
-    // 3-Plane MPR & Real Client-Side DICOM (.dcm) Import
+    // 3-Plane + Volumetric MIP MPR, Live HU Probe & Real Client-Side Multi-Slice DICOM/RLE (.dcm) Import
     if ($('planeAxialBtn')) $('planeAxialBtn').addEventListener('click', () => setMprPlane('axial'));
     if ($('planeCoronalBtn')) $('planeCoronalBtn').addEventListener('click', () => setMprPlane('coronal'));
     if ($('planeSagittalBtn')) $('planeSagittalBtn').addEventListener('click', () => setMprPlane('sagittal'));
+    if ($('planeMipBtn')) $('planeMipBtn').addEventListener('click', () => setMprPlane('mip'));
+    if ($('volumetricMprBtn')) $('volumetricMprBtn').addEventListener('click', () => setVolumetricMpr(!volumetricMode));
+    if ($('ctCanvas')) {
+      $('ctCanvas').addEventListener('pointermove', (e) => {
+        const rect = e.target.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const u = (e.clientX - rect.left) / rect.width;
+        const v = (e.clientY - rect.top) / rect.height;
+        updateHuProbeReadout(u, v);
+        if (volumetricMode || activeMprPlane === 'mip' || activeVolume?.source === 'dicom_series') {
+          renderCT();
+        }
+      });
+    }
     if ($('importDicomBtn')) $('importDicomBtn').addEventListener('click', () => $('importDicomFile')?.click());
     if ($('clearDicomBtn')) {
       $('clearDicomBtn').addEventListener('click', () => {
         importedDicom = null;
+        if (activeVolume?.source === 'dicom_series') activeVolume = null;
         $('clearDicomBtn').hidden = true;
         renderCT();
       });
     }
     if ($('importDicomFile')) {
       $('importDicomFile').addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const buf = await file.arrayBuffer();
-        const parsed = parseDicomSlice(buf);
-        if (!parsed.ok) {
-          showAlarm({ level: 'warn', text: `DICOM Import Error: ${parsed.error}` });
-        } else {
-          importedDicom = parsed;
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const buffers = await Promise.all(files.map((f) => f.arrayBuffer()));
+        const volRes = buildVolumeFromDicomFiles(buffers);
+        if (volRes.ok && (buffers.length > 1 || volRes.rleCompressed)) {
+          activeVolume = volRes;
+          importedDicom = null;
+          volumetricMode = true;
+          if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
           if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
           sim.markCTReviewed();
           renderCT();
-          showAlarm({ level: 'ok', text: `Loaded DICOM ${parsed.modality} (${parsed.cols}×${parsed.rows}) — ${parsed.patientName}` });
+          showAlarm({
+            level: 'ok',
+            text: `Loaded 3D DICOM Series (${volRes.cols}×${volRes.rows}×${volRes.depth}${volRes.rleCompressed ? ' · RLE Lossless' : ''}) — ${volRes.patientName}`,
+          });
+        } else {
+          const parsed = parseDicomSlice(buffers[0]);
+          if (!parsed.ok) {
+            showAlarm({ level: 'warn', text: `DICOM Import Error: ${volRes.error || parsed.error}` });
+          } else {
+            importedDicom = parsed;
+            if (activeVolume?.source === 'dicom_series') activeVolume = null;
+            volumetricMode = false;
+            if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.remove('active-pill');
+            if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+            sim.markCTReviewed();
+            renderCT();
+            showAlarm({ level: 'ok', text: `Loaded DICOM ${parsed.modality} (${parsed.cols}×${parsed.rows}) — ${parsed.patientName}` });
+          }
         }
         e.target.value = '';
       });
@@ -2852,16 +3069,38 @@
       });
     }
     if ($('labGradeBtn')) {
-      $('labGradeBtn').addEventListener('click', () => {
+      $('labGradeBtn').addEventListener('click', async () => {
         const c = $('sutureLabCanvas');
+        let res;
         if (sutureLabState.mode === 'incision') {
-          const res = evaluateFreehandIncision(sutureLabState.stroke, { x0: 70, x1: c.width - 70, y: c.height * 0.5, targetDepthMm: 5.5 });
+          res = evaluateFreehandIncision(sutureLabState.stroke, { x0: 70, x1: c.width - 70, y: c.height * 0.5, targetDepthMm: 5.5 });
           $('labResultHeading').textContent = `Freehand Scalpel Incision: ${res.score}/100 (${res.grade})`;
           $('labResultBody').textContent = `RMSE ${res.rmseMm} mm · Length Coverage ${res.coveragePct}% · Depth Consistency ${res.depthConsistencyPct}% · Smoothness ${res.smoothPct}% — ${res.feedback.join(' ')}`;
         } else {
-          const res = evaluateFreehandSuturing(sutureLabState.bites, c.height * 0.5, sutureLabState.knots);
+          res = evaluateFreehandSuturing(sutureLabState.bites, c.height * 0.5, sutureLabState.knots);
           $('labResultHeading').textContent = `Curved-Needle Suturing & Knot: ${res.score}/100 (${res.grade})`;
           $('labResultBody').textContent = `Bites ${sutureLabState.bites.length} · Edge Asymmetry ${res.symmetryMm} mm · Spacing CV ${res.spacingCvPct}% · Square Knot ${res.squareKnotValid ? 'LOCKED ✓' : 'INCOMPLETE'} — ${res.feedback.join(' ')}`;
+        }
+        haptics.pulse('suture_knot', 0.85, webxr.activeSession);
+        if (apiOnline && res) {
+          try {
+            const s = activeSurgeon();
+            const resp = await fetch('/api/lab-scores', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                surgeonId: s.id,
+                surgeonName: s.name,
+                mode: sutureLabState.mode,
+                score: res.score,
+                grade: res.grade,
+                metrics: res,
+              }),
+            });
+            if (resp.ok) {
+              $('labResultBody').textContent += ' · Saved to SQLite ✓';
+            }
+          } catch {}
         }
       });
     }
@@ -2974,140 +3213,7 @@
     updateHud();
   }
 
-  const CLINICAL_REFERENCE = {
-    cholecystectomy: {
-      landmarks: [
-        'Strasberg Critical View of Safety (CVS): (1) Hepatocystic triangle cleared of fat/fibrous tissue, (2) Lower 1/3 of gallbladder separated from cystic plate, (3) Exactly 2 structures entering gallbladder.',
-        'Retract Hartmann pouch inferolaterally to open the angle between cystic duct and common bile duct (CBD).',
-        'Apply 2 proximal + 1 distal titanium clips perpendicular to both cystic artery and cystic duct before dividing.',
-      ],
-      hazards: [
-        'Common Bile Duct (CBD) injury or thermal lateral spread — keep L-Hook cautery well clear of CBD halo.',
-        'Cystic artery hemorrhage — tamponade immediately with Hemostatic Gauze [6] or clip the proximal stump.',
-      ],
-    },
-    appendectomy: {
-      landmarks: [
-        'Trace taenia coli to cecal-appendiceal junction to confirm healthy base before ligating.',
-        'Secure appendiceal artery in the mesoappendix first, divide cleanly, then seat 2+1 base ligatures.',
-        'Retrieve specimen in Endobag and aspirate purulent RLQ fluid prior to completion.',
-      ],
-      hazards: [
-        'Right ureter & iliac vessels run retroperitoneally beneath the cecal base — avoid deep thermal spread.',
-        'Dividing an unligated appendix causes fecal/appendicolith contamination spill.',
-      ],
-    },
-    vascular: {
-      landmarks: [
-        'Gain rapid proximal & distal vascular clamp control first to arrest active arterial hemorrhage.',
-        'Evacuate hematoma, debride ragged intimal edges (3/3), and complete 6 continuous 5-0 Prolene bites.',
-        'ALWAYS release DISTAL clamp first (back-bleeding de-air), then PROXIMAL clamp, then confirm triphasic Doppler.',
-      ],
-      hazards: [
-        'Companion vein & femoral/vagus nerve run immediately adjacent to arterial trunk.',
-        'Releasing proximal clamp before distal clamp risks distal air/thrombus embolization; prolonged clamp time risks ischemia.',
-      ],
-    },
-    hernia: {
-      landmarks: [
-        'Critical View of Myopectineal Orifice (CV-MPO): dissect Retzius & Bogros spaces, expose Cooper ligament, reduce sac & parietalize cord.',
-        'Deploy wide 15×10 cm macroporous mesh covering indirect, direct & femoral spaces; fixate ONLY superiorly & on Cooper ligament.',
-        'Close the peritoneal flap completely with 3 closure sutures so bowel never contacts bare mesh.',
-      ],
-      hazards: [
-        'Triangle of Doom (external iliac artery & vein) — NEVER tack or cauterize medial-inferior below iliopubic tract.',
-        'Triangle of Pain (lateral femoral cutaneous & genitofemoral nerves) — NEVER tack lateral-inferior.',
-      ],
-    },
-    thoracostomy: {
-      landmarks: [
-        'Safe Triangle: 5th intercostal space, anterior-to-mid-axillary line, strictly over the SUPERIOR border of the 5th rib.',
-        'Blunt Kelly dissection until parietal pleura pops, followed by 360° finger thoracostomy sweep to clear adhesions.',
-        'Advance 32 Fr chest tube apically-posteriorly, re-expand lung on -20 cmH₂O suction, anchor with 0-silk & verify water-seal tidaling.',
-      ],
-      hazards: [
-        'Intercostal neurovascular bundle (VAN) travels along the INFERIOR margin of the 4th rib — stay low over the 5th rib.',
-        'Inferior diaphragm / liver / lung parenchyma injury if dissecting too low or advancing forcefully without finger sweep.',
-      ],
-    },
-    gastrectomy: {
-      landmarks: [
-        'Mobilize greater curvature & short gastric vessels with Harmonic Scalpel from 5 cm proximal to pylorus up to left diaphragmatic crus.',
-        'Insert 36 Fr calibration bougie snugly along lesser curvature before firing 5 sequential 60 mm EndoGIA loads.',
-        'Perform methylene-blue leak test at incisura angularis & Angle of His, then extract gastric remnant.',
-      ],
-      hazards: [
-        'Splenic hilum & short gastric avulsion — stay medial to the crimson splenic danger margin.',
-        'Narrowing/stricture at incisura angularis — always keep stapler strictly lateral to the 36 Fr bougie.',
-      ],
-    },
-    cricothyroidotomy: {
-      landmarks: [
-        'Laryngeal Handshake: stabilize thyroid cartilage with non-dominant hand; vertical midline skin incision over cricothyroid membrane.',
-        'Horizontal stab across the LOWER half of cricothyroid membrane, dilate with Trousseau, pass gum-elastic bougie feeling tracheal ring clicks.',
-        'Railroad 6.0 mm cuffed ETT over bougie, inflate cuff, confirm square-wave EtCO₂ capnography & secure flange with 2-0 silk.',
-      ],
-      hazards: [
-        'Bilateral carotid sheaths & internal jugular veins lie laterally — stay strictly in midline.',
-        'Posterior tracheal wall / esophageal perforation — avoid deep vertical plunge below cricoid.',
-      ],
-    },
-    colectomy: {
-      landmarks: [
-        'Medial-to-lateral CME: bowstring ileocolic pedicle, incise sub-ileocolic groove & sweep Toldt fascia anterior to 2nd-portion duodenum & right ureter.',
-        'High ligation of ileocolic pedicle 1 cm off SMV with 3 Hem-o-lok clips, then divide & mobilize lateral White Line / hepatic flexure.',
-        'Fire 3× 60 mm EndoGIA loads for resection & side-to-side ileocolic anastomosis, then confirm brisk green Near-Infrared ICG perfusion.',
-      ],
-      hazards: [
-        'SMV / SMA central vascular root — massive venous hemorrhage if clipped or dissected too proximally.',
-        'Retroperitoneal 2nd-portion duodenum & right ureter — confirm Retroperitoneal Safety View before pedicle division.',
-      ],
-    },
-    craniotomy: {
-      landmarks: [
-        'Pterion surface landmark: 2 cm superior and 2 cm anterior to the tragus, directly overlying the temporal fracture & MMA.',
-        'Controlled perforator burr hole & craniotomy widening (3/3) yields immediate partial ICP relief, followed by Frazier suction clot evacuation (3/3).',
-        'Coagulate all 3 lacerated Middle Meningeal Artery branches with Bipolar [4], confirm Cranial Hemostasis Safety View, place 3× 4-0 Nurolon dural tack-up sutures & verify ICP <15 / CPP >60 mmHg.',
-      ],
-      hazards: [
-        'Superior Sagittal Sinus & venous lakes (superior-medial blue channel) — laceration causes catastrophic venous hemorrhage (tamponade with Bone Wax/Gelfoam [6]).',
-        'Perforator drill plunge into temporal dura/cortex — maintain clutch-stop depth control inside pterional window.',
-      ],
-    },
-    cesarean: {
-      landmarks: [
-        'Pfannenstiel entry & Doyen retractor sweep (Left Forceps / Auto-Retract) reflects the bladder inferiorly before mobilizing the vesicouterine peritoneum (3/3).',
-        'Perform a controlled Kerr low-transverse hysterotomy (3/3) in the avascular lower uterine segment, confirm Safe Hysterotomy View, deliver neonate (target Decision-to-Delivery < 120s), and sweep placenta (3/3).',
-        'Close hysterotomy with 4 running 0-Vicryl bites [4], tamponade uterine atony/PPH with bimanual Lap Sponge [6] if triggered, and confirm Firm Fundus (Oxytocin 20 IU + TXA 1 g).',
-      ],
-      hazards: [
-        'Bladder dome (inferior midline at y ≤ -6.0 mm) — always retract with Doyen blade and sweep bladder flap before scalpel incision.',
-        'Bilateral uterine arteries & lateral venous plexuses (x ≤ -9.0 or x ≥ +9.0 mm) — avoid lateral extension of the low-transverse hysterotomy.',
-      ],
-    },
-    orthopedics: {
-      landmarks: [
-        'Lock fracture-table axial traction & reduce all 3 alignment axes (length, varus/valgus, rotation) using Reduction Clamp [1] while monitoring Live C-Arm X-Ray.',
-        'Open trochanteric portal & pass central ball-tip guidewire [2] across reduced fracture (3/3), confirm Reduction & Guidewire View on C-Arm, then sequentially ream IM canal (9→12 mm) [3].',
-        'Seat locked Titanium IM Nail & place 2 proximal + 2 distal interlocking bolts [4], then acquire Final AP/Lateral C-Arm verification (keeping ALARA dose < 18 mGy).',
-      ],
-      hazards: [
-        'Medial femoral artery / neurovascular bundle (inferior thigh margin) — errant medial drill/wire plunge causes severe hemorrhage (pack with [6] & give IV TXA 1 g).',
-        'Posterior femoral cortex blowout & sciatic nerve (superior-posterior zone) — maintain central AP/Lateral C-Arm trajectory.',
-      ],
-    },
-    cabg: {
-      landmarks: [
-        'Lock Octopus beating-heart suction stabilizer flanking mid-LAD (WASD+G or Auto-Retract), unroof epicardial fat (3/3), place proximal silastic snare & open a clean 6 mm anterior LAD arteriotomy (3/3).',
-        'Clear lumen with CO₂ blower-mister & seat 1.75 mm intracoronary shunt (3/3), confirm brisk pulsatile LIMA Free-Flow & Clean LAD Safety View, then complete 6-bite continuous 8-0 Prolene parachute anastomosis [4].',
-        'Release proximal snare, control anastomotic ooze with Surgicel Pack [6] if needed, and verify Transit-Time Flowmetry (TTFM ≥ 40 mL/min, PI < 2.0, diastolic dominant) & ST normalization.',
-      ],
-      hazards: [
-        'Left ventricular free-wall / 1st diagonal coronary artery (right-lateral margin) — laceration triggers high-pressure epicardial bleeding.',
-        'Left phrenic nerve & LIMA vascular pedicle (upper-left pleural margin) — thermal or traction avulsion risks diaphragmatic palsy or graft loss.',
-      ],
-    },
-  };
+  // CLINICAL_REFERENCE is imported from window.OmegaProcedureSpecs (apps/theatre/core/procedure_specs.js).
 
   function openReferenceModal() {
     const meta = procMeta();
@@ -3298,8 +3404,12 @@
       }
 
       audio.tickMonitor(sim.vitals.hr, sim.vitals.spo2, nowMs);
-      audio.setCautery(!['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook');
+      const cauteryOn = !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(activeProcedure) && sim.rightActive && sim.rightTool === 'hook';
+      audio.setCautery(cauteryOn);
       audio.setSuction(sim.rightActive && sim.rightTool === 'suction');
+      if (cauteryOn && hudTick % 6 === 0) {
+        haptics.pulse('cautery_buzz', 0.85, webxr.activeSession);
+      }
     }
 
     if (replayState.playing && replayState.record && $('replayDialog').open) {
@@ -3316,6 +3426,9 @@
     if (scene) {
       scene.render(sim, dt);
       if (hudTick % 4 === 0) renderAnatomyCallouts();
+      if (hudTick % 18 === 0 && scene.perfMonitor && $('perfChip')) {
+        $('perfChip').textContent = scene.perfMonitor.formatChip();
+      }
     }
 
     hudTick++;
@@ -3331,12 +3444,19 @@
     getSim: () => sim,
     getScene: () => scene,
     getPkEngine: () => pkEngine,
+    getHaptics: () => haptics,
+    getWebXR: () => webxr,
+    getPerfSnapshot: () => (scene ? scene.getPerfSnapshot() : null),
     startNewCase,
     setCameraMode: (m) => setCameraPreset(0, 1.0, m),
     setBodyMode,
     setInstrumentDepth,
     setFulcrumMode,
+    setDeformableMode,
+    addDeformableSuture,
     setMprPlane,
+    setVolumetricMpr,
+    updateHuProbeReadout,
     triggerComplicationCascade,
     openDebrief,
     openReplay,
@@ -3354,6 +3474,11 @@
   scene = new LaparoscopicScene($('scopeCanvas'));
   startNewCase('standard_cholelithiasis', 'cholecystectomy');
   initBackend();
+  webxr.probeSupport().then((supported) => {
+    if ($('webxrBtn')) {
+      $('webxrBtn').textContent = supported ? 'WebXR VR: Ready' : 'WebXR VR';
+    }
+  });
   setInterval(pollTeamEvents, 3000);
   requestAnimationFrame(animate);
 })();

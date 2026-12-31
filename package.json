@@ -1,6 +1,6 @@
 {
   "name": "omega-virtual-ot",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "private": true,
   "description": "Omega Virtual OT — Desktop-first multi-specialty surgical simulation & operating theatre suite",
   "scripts": {
@@ -20,7 +20,8 @@
     "test:cabg": "node tests/cabg71.cjs",
     "test:coach": "node tests/coach72.cjs",
     "test:v80": "node tests/mechanics80.cjs",
-    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/vascular62.cjs && node tests/hernia63.cjs && node tests/thoracostomy64.cjs && node tests/gastrectomy65.cjs && node tests/cricothyroidotomy66.cjs && node tests/colectomy67.cjs && node tests/craniotomy68.cjs && node tests/cesarean69.cjs && node tests/orthopedics70.cjs && node tests/cabg71.cjs && node tests/coach72.cjs && node tests/mechanics80.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
+    "test:v90": "node tests/v90_suite.cjs",
+    "test:core": "node tests/cholecystectomy60.cjs && node tests/appendectomy61.cjs && node tests/vascular62.cjs && node tests/hernia63.cjs && node tests/thoracostomy64.cjs && node tests/gastrectomy65.cjs && node tests/cricothyroidotomy66.cjs && node tests/colectomy67.cjs && node tests/craniotomy68.cjs && node tests/cesarean69.cjs && node tests/orthopedics70.cjs && node tests/cabg71.cjs && node tests/coach72.cjs && node tests/mechanics80.cjs && node tests/v90_suite.cjs && node tests/continuous.cjs && node tests/layers52.cjs && node tests/circulation53.cjs && node tests/procedure54.cjs && node tests/emergency.cjs",
     "test:py": "python3 -m unittest discover -s tests -v"
   }
 }
