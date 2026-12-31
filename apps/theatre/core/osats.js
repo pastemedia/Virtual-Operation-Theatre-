@@ -1428,6 +1428,140 @@
     };
   }
 
+  function verifyCabgTimeline(record) {
+    const errors = [];
+    if (!record || typeof record !== 'object') {
+      return { valid: false, errors: ['Missing case record'] };
+    }
+    const events = Array.isArray(record.events) ? record.events : [];
+    const metrics = record.metrics || {};
+    verifyMonotonicEvents(events, errors);
+
+    const firstOf = (type) => events.find((e) => e.type === type);
+    const allOf = (type) => events.filter((e) => e.type === type);
+
+    const timeoutEv = firstOf('who_timeout_complete');
+    const safetyEv = firstOf('lima_safety_confirmed');
+    const shuntEvs = allOf('ic_shunt_step');
+    const biteEvs = allOf('cabg_prolene_bite');
+    const ttfmEv = firstOf('ttfm_flow_verified');
+
+    if (record.completed) {
+      if (!timeoutEv) errors.push('Completed Off-Pump CABG missing Cardiothoracic WHO Time-Out record');
+      if (!safetyEv) errors.push('LIMA Free-Flow & LAD Arteriotomy Safety View confirmation missing');
+      if (shuntEvs.length < 3) errors.push('Intracoronary shunt & CO2 blower preparation incomplete (<3 steps)');
+      if (biteEvs.length < 6) errors.push('Requires 6-bite 8-0 Prolene LIMA-to-LAD parachute anastomosis');
+      else if (safetyEv && biteEvs[0].tick < safetyEv.tick) {
+        errors.push('8-0 Prolene anastomosis sutures placed prior to LIMA & LAD Safety View confirmation');
+      }
+      if (!ttfmEv) errors.push('Transit-Time Flowmetry (TTFM) graft patency verification missing');
+      if (metrics.activeBleed) errors.push('Case ended with active epicardial or anastomotic hemorrhage');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      cvsConfirmedBeforeClipping: !!(safetyEv && biteEvs.length > 0 && biteEvs.every((b) => b.tick >= safetyEv.tick)),
+    };
+  }
+
+  function evaluateCabgOSATS(record) {
+    const m = record?.metrics || {};
+    const verification = verifyCabgTimeline(record);
+    const durationS = Number.isFinite(record?.durationS) ? record.durationS : 0;
+
+    const depthPerception = clamp(
+      Number((5.0 - 0.35 * (m.offTargetActions || 0) - 0.45 * (m.instrumentCollisions || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tractionRatio = Number.isFinite(m.tractionQualityRatio) ? m.tractionQualityRatio : 1;
+    const bimanualDexterity = clamp(
+      Number((5.0 - (1 - clamp(tractionRatio, 0, 1)) * 2.0 - 0.35 * (m.tractionSlips || 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const targetSeconds = record?.caseId === 'calcified_intramyocardial_lad' ? 250 : 220;
+    const overtimePenalty = durationS > targetSeconds ? ((durationS - targetSeconds) / 70) * 0.7 : 0;
+    const efficiency = clamp(
+      Number((5.0 - overtimePenalty - 0.25 * (m.wrongToolAttempts || 0) - 0.15 * Math.max(0, (m.toolExchanges || 0) - 10)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    const tissueHandling = clamp(
+      Number((5.0 - (m.lvWallInjury ? 4.0 : 0) - (m.phrenicInjury ? 3.5 : 0)).toFixed(1)),
+      1.0,
+      5.0
+    );
+
+    let cardiacMastery = 5.0;
+    if (!m.limaSafeConfirmed) cardiacMastery -= 2.2;
+    if ((m.epicardialCleared || 0) < 3 || (m.arteriotomyCleared || 0) < 3) cardiacMastery -= 1.3;
+    if ((m.shuntCleared || 0) < 3 || (m.anastomosisPlaced || 0) < 6) cardiacMastery -= 1.4;
+    if (!m.ttfmVerified) cardiacMastery -= 1.0;
+    if (m.prematureAnastomosisAttempts > 0) cardiacMastery -= Math.min(2.0, 0.9 * m.prematureAnastomosisAttempts);
+    if (m.lvWallInjury || m.phrenicInjury) cardiacMastery = 1.0;
+    const anatomicalMastery = clamp(Number(cardiacMastery.toFixed(1)), 1.0, 5.0);
+
+    const ebl = Number.isFinite(m.eblMl) ? m.eblMl : 0;
+    let crisisScore = 5.0;
+    if (ebl > 220) crisisScore -= Math.min(2.2, ((ebl - 220) / 300) * 1.2);
+    if ((m.uncontrolledBleedSeconds || 0) > 6) crisisScore -= Math.min(1.5, ((m.uncontrolledBleedSeconds - 6) / 8) * 0.75);
+    if (m.activeBleed) crisisScore = 1.0;
+    const crisisManagement = clamp(Number(crisisScore.toFixed(1)), 1.0, 5.0);
+
+    const domains = [
+      { id: 'depth_perception', name: 'Microsurgical Arteriotomy & Needle Geometry', score: depthPerception, detail: `Exposure ${m.epicardialCleared || 0}/3 · Arteriotomy ${m.arteriotomyCleared || 0}/3 · ${m.offTargetActions || 0} off-target` },
+      { id: 'bimanual_dexterity', name: 'Octopus Beating-Heart Stabilization', score: bimanualDexterity, detail: `${Math.round(clamp(tractionRatio, 0, 1) * 100)}% stable suction platform · ${m.instrumentCollisions || 0} collisions` },
+      { id: 'efficiency', name: 'Off-Pump Flow & Ischemic Time Discipline', score: efficiency, detail: `${durationS.toFixed(1)} s operative time · Final ST +${m.finalStElevMm ?? 0.1} mm` },
+      { id: 'tissue_handling', name: 'LV Free-Wall & Phrenic/LIMA Pedicle Safety', score: tissueHandling, detail: `${m.lvWallInjury ? 'LV FREE-WALL INJURY' : 'LV/D1 intact'} · ${m.phrenicInjury ? 'PHRENIC/LIMA INJURY' : 'Phrenic intact'}` },
+      { id: 'cardiac_mastery', name: 'IC Shunt, 8-0 Prolene Parachute & TTFM Flow', score: anatomicalMastery, detail: `Shunt ${m.shuntCleared || 0}/3 · 8-0 Prolene ${m.anastomosisPlaced || 0}/6 · TTFM ${m.ttfmVerified ? `${m.graftFlowMlMin || 0} mL/min (PI ${m.graftPi || '--'}) ✓` : 'Pending'}` },
+      { id: 'hemostasis', name: 'Coronary Hemostasis & Perfusion Control', score: crisisManagement, detail: `EBL ${ebl.toFixed(0)} mL · ${m.bleedsControlled || 0} bleeds controlled` },
+    ];
+
+    const weights = [0.14, 0.14, 0.12, 0.22, 0.24, 0.14];
+    const weightedAvg = domains.reduce((acc, d, idx) => acc + d.score * weights[idx], 0);
+    let composite = Math.round(((weightedAvg - 1) / 4) * 100);
+
+    const criticalSafetyEvents = [];
+    if (m.lvWallInjury) {
+      criticalSafetyEvents.push('Left Ventricular Free-Wall / Diagonal Coronary Laceration (Critical Cardiac Event)');
+      composite = Math.min(composite, 30);
+    }
+    if (m.phrenicInjury) {
+      criticalSafetyEvents.push('Left Phrenic Nerve / LIMA Pedicle Injury (Critical Cardiothoracic Safety Event)');
+      composite = Math.min(composite, 34);
+    }
+    if (m.prematureAnastomosisAttempts > 0) {
+      criticalSafetyEvents.push(`Attempted 8-0 Prolene anastomosis prior to LIMA & LAD Safety View confirmation (${m.prematureAnastomosisAttempts}×)`);
+    }
+    if (!record?.completed) composite = null;
+
+    let tier = 'Incomplete';
+    if (record?.completed) {
+      if (!verification.valid || m.lvWallInjury || m.phrenicInjury) tier = 'Remediation Required';
+      else if (composite >= 90 && criticalSafetyEvents.length === 0) tier = 'Attending Ready';
+      else if (composite >= 80) tier = 'Proficient';
+      else if (composite >= 65) tier = 'Developing';
+      else tier = 'Remediation Required';
+    }
+
+    return {
+      rubric: 'OSATS / STS Cardiothoracic Surgery Rubric (Synthetic Off-Pump CABG LIMA-to-LAD Assessment)',
+      completed: !!record?.completed,
+      verified: verification.valid,
+      verificationErrors: verification.errors,
+      cvsConfirmedBeforeClipping: verification.cvsConfirmedBeforeClipping,
+      compositeScore: composite,
+      tier,
+      criticalSafetyEvents,
+      domains,
+    };
+  }
+
   function evaluateOSATS(record) {
     if (record?.procedureType === 'appendectomy') {
       return evaluateAppendectomyOSATS(record);
@@ -1458,6 +1592,9 @@
     }
     if (record?.procedureType === 'orthopedics') {
       return evaluateOrthopedicsOSATS(record);
+    }
+    if (record?.procedureType === 'cabg') {
+      return evaluateCabgOSATS(record);
     }
     const m = record?.metrics || {};
     const verification = verifyCholecystectomyTimeline(record);
@@ -1582,7 +1719,9 @@
                         ? 'cesarean'
                         : record?.procedureType === 'orthopedics'
                           ? 'orthopedics'
-                          : 'cholecystectomy';
+                          : record?.procedureType === 'cabg'
+                            ? 'cabg'
+                            : 'cholecystectomy';
     const titles = {
       cholecystectomy: 'Laparoscopic Cholecystectomy',
       appendectomy: 'Laparoscopic Appendectomy',
@@ -1595,6 +1734,7 @@
       craniotomy: 'Emergency Burr Hole Craniotomy (EDH)',
       cesarean: 'Emergency Cesarean Section & PPH Control',
       orthopedics: 'Intramedullary Femoral Shaft Nailing (ORIF)',
+      cabg: 'Off-Pump Coronary Artery Bypass (LIMA-to-LAD)',
     };
     const safetyLabels = {
       cholecystectomy: 'Strasberg Critical View of Safety',
@@ -1608,6 +1748,7 @@
       craniotomy: 'Cranial Hemostasis Safety View (EDH Evacuated, MMA Controlled, Sinus Intact)',
       cesarean: 'Safe Kerr Low-Transverse Hysterotomy & Urinary Bladder Flap View',
       orthopedics: 'Anatomic Fracture Reduction & Central Ball-Tip Guidewire C-Arm View',
+      cabg: 'Brisk LIMA Free-Flow & Clean Mid-LAD Arteriotomy Safety View',
     };
 
     const findings =
@@ -1728,19 +1869,29 @@
                               estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
                               complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
                             }
-                          : {
-                              arteryClipsApplied: m.arteryClips || 0,
-                              ductClipsApplied: m.ductClips || 0,
-                              arteryDivided: !!m.arteryDivided,
-                              ductDivided: !!m.ductDivided,
-                              gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
-                              estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
-                              complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
-                            };
+                          : pType === 'cabg'
+                            ? {
+                                ladExposureAndArteriotomy: `Epicardial ${m.epicardialCleared || 0}/3 · Arteriotomy ${m.arteriotomyCleared || 0}/3 · IC Shunt ${m.shuntCleared || 0}/3`,
+                                limaToLadAnastomosis: `${m.anastomosisPlaced || 0}/6 Bites (8-0 Prolene Parachute)`,
+                                ttfmGraftFlowmetry: m.ttfmVerified ? `${m.graftFlowMlMin || 0} mL/min · PI ${m.graftPi || '--'} · Final ST +${m.finalStElevMm ?? 0.1} mm ✓` : 'Pending',
+                                lvWallInjury: !!m.lvWallInjury,
+                                phrenicInjury: !!m.phrenicInjury,
+                                estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                                complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                              }
+                            : {
+                                arteryClipsApplied: m.arteryClips || 0,
+                                ductClipsApplied: m.ductClips || 0,
+                                arteryDivided: !!m.arteryDivided,
+                                ductDivided: !!m.ductDivided,
+                                gallbladderBedCleared: `${m.bedCleared || 0}/${m.bedTotal || 5}`,
+                                estimatedBloodLossMl: Number((m.eblMl || 0).toFixed(1)),
+                                complications: evalResult.criticalSafetyEvents.length ? evalResult.criticalSafetyEvents : ['None recorded'],
+                              };
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '7.0.0',
+      version: '7.1.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,
@@ -1782,7 +1933,9 @@
                               ? !!m.hysterotomySafeConfirmed
                               : pType === 'orthopedics'
                                 ? !!m.reductionSafeConfirmed
-                                : !!m.cvsConfirmed,
+                                : pType === 'cabg'
+                                  ? !!m.limaSafeConfirmed
+                                  : !!m.cvsConfirmed,
           label: safetyLabels[pType],
           verifiedBeforeClipping: evalResult.cvsConfirmedBeforeClipping,
         },
@@ -1807,6 +1960,7 @@
     verifyCraniotomyTimeline,
     verifyCesareanTimeline,
     verifyOrthopedicsTimeline,
+    verifyCabgTimeline,
     evaluateOSATS,
     buildOperativeNote,
   };

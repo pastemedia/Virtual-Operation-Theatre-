@@ -50,7 +50,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 7.0", body)
+        self.assertIn("Omega Virtual OT 7.1", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -62,6 +62,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaCraniotomy", body)
         self.assertIn("OmegaCesarean", body)
         self.assertIn("OmegaOrthopedics", body)
+        self.assertIn("OmegaCabg", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
@@ -69,7 +70,7 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "7.0.0")
+        self.assertEqual(data["version"], "7.1.0")
         self.assertEqual(
             data["procedures"],
             [
@@ -84,6 +85,7 @@ class TheatreServerTests(unittest.TestCase):
                 "craniotomy",
                 "cesarean",
                 "orthopedics",
+                "cabg",
             ],
         )
         self.assertTrue(Path(data["dbPath"]).exists())
@@ -100,14 +102,14 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s0, 200)
         self.assertEqual(json.loads(body0), [])
 
-        # Persist a custom instructor OSCE scenario (including orthopedics!)
+        # Persist a custom instructor OSCE scenario (including cabg!)
         s_post, created = self._post(
             "/api/scenarios",
             {
-                "title": "PGY-4 Ortho Femur IM Nail OSCE",
-                "procedureType": "orthopedics",
-                "caseId": "midshaft_transverse_femur",
-                "timeLimitS": 210,
+                "title": "PGY-5 Off-Pump LIMA-to-LAD CABG OSCE",
+                "procedureType": "cabg",
+                "caseId": "proximal_lad_stenosis",
+                "timeLimitS": 240,
                 "passingScore": 88,
                 "crisisAtS": 0,
                 "guidesAllowed": False,
@@ -117,7 +119,7 @@ class TheatreServerTests(unittest.TestCase):
         )
         self.assertEqual(s_post, 201)
         self.assertTrue(created["id"].startswith("scn_"))
-        self.assertEqual(created["procedureType"], "orthopedics")
+        self.assertEqual(created["procedureType"], "cabg")
         self.assertEqual(created["guidesAllowed"], False)
 
         # Verify GET /api/scenarios returns persisted scenario
@@ -125,8 +127,8 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_list, 200)
         scenarios = json.loads(body_list)
         self.assertEqual(len(scenarios), 1)
-        self.assertEqual(scenarios[0]["title"], "PGY-4 Ortho Femur IM Nail OSCE")
-        self.assertEqual(scenarios[0]["timeLimitS"], 210)
+        self.assertEqual(scenarios[0]["title"], "PGY-5 Off-Pump LIMA-to-LAD CABG OSCE")
+        self.assertEqual(scenarios[0]["timeLimitS"], 240)
 
         # Verify DELETE /api/scenarios/<id> deletes custom scenario & 404s on repeat
         s_del, del_res = self._delete(f"/api/scenarios/{created['id']}")
@@ -138,44 +140,44 @@ class TheatreServerTests(unittest.TestCase):
             self._delete(f"/api/scenarios/{created['id']}")
         self.assertEqual(ctx_404.exception.code, 404)
 
-        # Verify orthopedics case + OSCE exam verdict renders cleanly in HTML operative note
+        # Verify CABG case + OSCE exam verdict renders cleanly in HTML operative note & /api/transcript
         s_save, saved = self._post(
             "/api/cases",
             {
                 "surgeonId": "surg_1",
                 "record": {
-                    "version": "7.0.0",
-                    "procedureType": "orthopedics",
-                    "caseId": "midshaft_transverse_femur",
-                    "caseLabel": "AO/OTA 32-A3 Midshaft Transverse Femoral Fracture",
+                    "version": "7.1.0",
+                    "procedureType": "cabg",
+                    "caseId": "proximal_lad_stenosis",
+                    "caseLabel": "Proximal 95% LAD Critical Stenosis (OPCAB)",
                     "completed": True,
-                    "durationS": 56.8,
+                    "durationS": 68.4,
                     "engineSource": "SYNTHETIC",
-                    "metrics": {"reductionSafeConfirmed": True, "femoralVascularInjury": False, "sciaticCortexInjury": False, "eblMl": 95.0},
+                    "metrics": {"limaSafeConfirmed": True, "lvWallInjury": False, "phrenicInjury": False, "eblMl": 110.0},
                 },
                 "assessment": {"verified": True, "compositeScore": 98, "tier": "Attending Ready"},
                 "note": {
                     "surgeon": {"name": "Dr. A. Sharma", "role": "PGY-3 Resident", "institution": "Sim Lab"},
-                    "patient": {"id": "SIM-OR-1102", "ageSex": "31M", "asa": "ASA IIE"},
-                    "procedure": {"type": "orthopedics", "title": "Intramedullary Femoral Shaft Nailing (ORIF)", "caseLabel": "AO/OTA 32-A3 Midshaft Femur"},
+                    "patient": {"id": "SIM-CT-1201", "ageSex": "62M", "asa": "ASA III"},
+                    "procedure": {"type": "cabg", "title": "Off-Pump CABG (LIMA-to-LAD)", "caseLabel": "Proximal 95% LAD Critical Stenosis"},
                     "osceExam": {
                         "verdict": "OSCE PASS",
-                        "title": "PGY-4 Ortho Femur IM Nail OSCE",
-                        "durationS": 56.8,
-                        "timeLimitS": 210,
+                        "title": "PGY-5 Off-Pump LIMA-to-LAD CABG OSCE",
+                        "durationS": 68.4,
+                        "timeLimitS": 240,
                         "passingScore": 88,
                         "reasons": ["All OSCE technical, safety & timing criteria met"],
                     },
                     "safetyChecklist": {
                         "whoTimeOutCompleted": True,
-                        "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True, "label": "Anatomic Fracture Reduction & Central Ball-Tip Guidewire C-Arm View"},
+                        "criticalViewOfSafety": {"confirmed": True, "verifiedBeforeClipping": True, "label": "Brisk LIMA Free-Flow & Clean Mid-LAD Arteriotomy Safety View"},
                     },
                     "operativeFindings": {
-                        "reductionAndGuidewire": "Reduction 3/3 (0 mm / 0°) · Guidewire 3/3",
-                        "canalReamingAndInterlocks": "Reamed 3/3 (12 mm) · Interlocking Bolts 4/4",
-                        "cArmFluoroscopyAlara": "3 shots (4.4 mGy) · Final AP/Lat Confirmed ✓",
-                        "femoralVascularInjury": False,
-                        "sciaticCortexInjury": False,
+                        "ladExposureAndArteriotomy": "Epicardial 3/3 · Arteriotomy 3/3 · IC Shunt 3/3",
+                        "limaToLadAnastomosis": "6/6 Bites (8-0 Prolene Parachute)",
+                        "ttfmGraftFlowmetry": "54 mL/min · PI 1.4 · Final ST +0.1 mm ✓",
+                        "lvWallInjury": False,
+                        "phrenicInjury": False,
                         "complications": ["None recorded"],
                     },
                     "assessment": {"domains": []},
@@ -186,11 +188,20 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 7.0", note_html)
+        self.assertIn("Omega Virtual OT 7.1", note_html)
         self.assertIn("OSCE PASS", note_html)
-        self.assertIn("Reduction 3/3", note_html)
-        self.assertIn("Interlocking Bolts 4/4", note_html)
-        self.assertIn("4.4 mGy", note_html)
+        self.assertIn("6/6 Bites (8-0 Prolene Parachute)", note_html)
+        self.assertIn("54 mL/min", note_html)
+
+        # Verify Printable 12-Specialty Competency Transcript endpoint (cohort & single-surgeon filter)
+        s_tr, tr_html, tr_ctype = self._get("/api/transcript?surgeon_id=surg_1")
+        self.assertEqual(s_tr, 200)
+        self.assertIn("text/html", tr_ctype)
+        self.assertIn("12-Specialty Competency Transcript", tr_html)
+        self.assertIn("Dr. A. Sharma", tr_html)
+        self.assertIn("Off-Pump CABG (LIMA-to-LAD)", tr_html)
+        self.assertIn("1 / 12", tr_html)
+        self.assertIn("Autonomous", tr_html)
 
     def test_surgeon_case_faculty_and_exports(self):
         # Add surgeon profile

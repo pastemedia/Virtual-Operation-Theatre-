@@ -101,6 +101,18 @@
       passingScore: 85,
       author: 'Orthopedic Trauma Fellowship',
     },
+    {
+      id: 'osce_cardiac_cabg',
+      title: 'OSCE Station 9 — Off-Pump LIMA-to-LAD CABG & TTFM Verification',
+      procedureType: 'cabg',
+      caseId: 'left_main_triple_vessel',
+      timeLimitS: 240,
+      guidesAllowed: false,
+      autoRetractAllowed: false,
+      crisisAtS: 0,
+      passingScore: 85,
+      author: 'Cardiothoracic Surgery Fellowship',
+    },
   ];
 
   const DEFAULT_OSCE_CIRCUITS = [
@@ -291,6 +303,7 @@
       'craniotomy',
       'cesarean',
       'orthopedics',
+      'cabg',
     ];
     const procedureType = validProcs.includes(raw?.procedureType) ? raw.procedureType : 'cholecystectomy';
     return {

@@ -465,11 +465,11 @@ def main() -> int:
                 assert "/100" in thor_score, f"Unexpected Thoracostomy OSATS score: {thor_score}"
                 page.click("#closeDebriefBtn")
 
-                # Open Surgeon Log & Curriculum and verify 5/11 Specialties Autonomous before completing Sleeve, Airway, Colon, Neuro, OB/GYN & Ortho
+                # Open Surgeon Log & Curriculum and verify 5/12 Specialties Autonomous before completing Sleeve, Airway, Colon, Neuro, OB/GYN, Ortho & CABG
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge_5 = page.locator("#curriculumCompletionBadge").text_content()
-                assert "45% Autonomous (5/11 Specialties)" in curr_badge_5, f"Unexpected 5/11 curriculum badge: {curr_badge_5}"
+                assert "42% Autonomous (5/12 Specialties)" in curr_badge_5, f"Unexpected 5/12 curriculum badge: {curr_badge_5}"
                 page.wait_for_timeout(120)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "14_curriculum_progression.png"))
@@ -941,15 +941,89 @@ def main() -> int:
                 assert "/100" in ortho_score, f"Unexpected Ortho OSATS score: {ortho_score}"
                 page.click("#closeDebriefBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (11/11 Specialties) cleanly!
+                # 17. Procedure #12 -> Cardiothoracic Surgery: Off-Pump CABG (LIMA-to-LAD w/ Octopus Stabilizer & TTFM)
+                page.select_option("#procedureSelect", "cabg")
+                page.select_option("#caseSelect", "proximal_lad_stenosis")
+                page.wait_for_timeout(120)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "33_cabg_coronary_angiogram.png"))
+
+                page.click("#checkAllWho")
+                page.click("#startOpBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.autoRetractOptimal();
+                      sim.selectTool('dissector');
+                      for (const site of sim.anatomy.epicardialSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('hook');
+                      for (const site of sim.anatomy.arteriotomySites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      sim.selectTool('suction');
+                      for (const site of sim.anatomy.shuntSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.rightActive = true;
+                        for (let i = 0; i < 65 && !site.cleared; i++) sim.step();
+                        sim.rightActive = false;
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#confirmCvsBtn")
+                page.evaluate(
+                    """() => {
+                      const sim = window.__omegaTheatre.getSim();
+                      sim.selectTool('clipper');
+                      for (const site of sim.anatomy.anastomosisSites) {
+                        sim.moveRight(site.pos[0], site.pos[1]);
+                        sim.performDiscreteAction();
+                        for (let i = 0; i < 8; i++) sim.step();
+                      }
+                      window.__omegaTheatre.updateHud();
+                    }"""
+                )
+                page.click("#verifyTtfmBtn")
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "34_cabg_beating_heart_ttfm.png"))
+
+                page.click("#finishOpBtn")
+                page.wait_for_selector("#debriefDialog[open]")
+                page.wait_for_function("() => document.getElementById('saveStatus').textContent.includes('SQLite')")
+                cabg_score = page.locator("#debriefScore").text_content()
+                cabg_tier = page.locator("#debriefTier").text_content()
+                assert "/100" in cabg_score, f"Unexpected CABG OSATS score: {cabg_score}"
+                page.click("#closeDebriefBtn")
+
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (12/12 Specialties) in balanced 6x2 grid + Print Transcript!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
-                assert "100% Autonomous (11/11 Specialties)" in curr_badge, f"Unexpected 11/11 curriculum badge: {curr_badge}"
+                assert "100% Autonomous (12/12 Specialties)" in curr_badge, f"Unexpected 12/12 curriculum badge: {curr_badge}"
+                assert page.locator("#printTranscriptBtn").is_visible(), "Expected Print Transcript button visible in Portfolio"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
-                    page.screenshot(path=str(screenshot_dir / "32_curriculum_11_specialties.png"))
+                    page.screenshot(path=str(screenshot_dir / "35_curriculum_12_specialties.png"))
                 page.click("#closePortfolioBtn")
+
+                # Verify GET /api/transcript returns HTTP 200 HTML with 100% (12 / 12) readiness
+                tr_status = page.evaluate(
+                    """async () => {
+                      const r = await fetch('/api/transcript');
+                      const txt = await r.text();
+                      return { ok: r.ok, status: r.status, hasTitle: txt.includes('12-Specialty Competency Transcript'), hasTwelve: txt.includes('12 / 12') };
+                    }"""
+                )
+                assert tr_status["ok"] and tr_status["hasTitle"] and tr_status["hasTwelve"], f"Transcript check failed: {tr_status}"
 
                 browser.close()
         finally:
@@ -958,11 +1032,11 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 7.0 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 7.1 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
             f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} + "
-            f"OB/GYN {ob_score} + Ortho {ortho_score} ({ortho_tier}) + Live C-Arm + Anesthesia Drugs + "
-            f"Curriculum ({curr_badge}), SQLite verified"
+            f"OB/GYN {ob_score} + Ortho {ortho_score} + CABG {cabg_score} ({cabg_tier}) + "
+            f"Transcript + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0
 

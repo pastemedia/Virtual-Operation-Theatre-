@@ -60,6 +60,9 @@
     interlock_bolt_placed: { label: 'IM Interlock Bolt Seated', severity: 'info' },
     fluoro_shot: { label: 'C-Arm Fluoro Shot', severity: 'info' },
     fluoro_final_verified: { label: 'Final AP/Lat C-Arm Verified', severity: 'good' },
+    lima_safety_confirmed: { label: 'LIMA Flow & LAD View Safe', severity: 'good' },
+    cabg_prolene_bite: { label: '8-0 Prolene LIMA-LAD Bite', severity: 'info' },
+    ttfm_flow_verified: { label: 'TTFM Graft Flow Verified', severity: 'good' },
     anesthesia_bolus: { label: '500 mL LR Fluid Bolus', severity: 'info' },
     anesthesia_txa: { label: 'IV TXA 1 g Given', severity: 'good' },
     anesthesia_pressor: { label: 'Phenylephrine 100 µg', severity: 'info' },
@@ -86,6 +89,8 @@
     uterine_artery_injury: { label: 'Uterine Artery Pedicle Tear', severity: 'critical' },
     femoral_vascular_injury: { label: 'Medial Femoral Artery Injury', severity: 'critical' },
     sciatic_cortex_injury: { label: 'Sciatic Nerve / Cortex Blowout', severity: 'critical' },
+    lv_wall_injury: { label: 'LV Free-Wall / Diagonal Tear', severity: 'critical' },
+    phrenic_injury: { label: 'Phrenic Nerve / LIMA Pedicle Injury', severity: 'critical' },
     suture_blowout: { label: 'Suture Line Blowout', severity: 'critical' },
     fecal_spill: { label: 'Fecal Contamination', severity: 'critical' },
     thermal_warning: { label: 'Thermal Proximity Alert', severity: 'warn' },
@@ -99,6 +104,7 @@
     premature_tackup_blocked: { label: 'Premature Tack-Up Block', severity: 'warn' },
     premature_delivery_blocked: { label: 'Premature Delivery Block', severity: 'warn' },
     premature_nail_blocked: { label: 'Premature IM Nail Block', severity: 'warn' },
+    premature_cabg_blocked: { label: 'Premature 8-0 Prolene Block', severity: 'warn' },
     wrong_unclamp_order: { label: 'Proximal-First Unclamp', severity: 'warn' },
     traction_tear: { label: 'Excessive Traction Tear', severity: 'warn' },
     operation_complete: { label: 'Operation Complete', severity: 'good' },
@@ -117,6 +123,7 @@
     craniotomy: [[-4.5, 4.5], [0.5, 0.5], [4.5, -3.5], [-1.5, 1.5], [0.5, -0.5], [2.8, 1.8], [-4, -3], [0, 0], [4, 3], [-3.5, -1.5], [-0.5, 2.8], [3.2, -1], [-2, 6.5], [-6.5, -1], [4.5, -5.5]],
     cesarean: [[-5.5, -6.5], [0, -7.2], [5.5, -6.5], [0, -1.8], [-6, -0.5], [6, -0.5], [-4.5, 4], [0, 5.2], [4.5, 4], [-6.5, -0.6], [-2.2, -1.7], [2.2, -1.7], [6.5, -0.6]],
     orthopedics: [[-4, 0.8], [0, 0], [4.5, -0.6], [-11.5, 0.5], [0, 0], [10.5, 0], [-8.5, 0.2], [0, 0], [8.5, 0], [-10, 1.4], [-7.2, -1], [7.8, 1], [10.4, -1]],
+    cabg: [[-1, 5], [0, 0], [1, -5], [-1.2, 6.2], [0, 0.8], [0.5, -3.2], [0, 0.5], [-0.6, 3.2], [0.6, -2.8], [-0.8, 3.2], [2, 1.4], [2.2, -1.4], [0.8, -3.4], [-1.8, -1.2], [-1.8, 1.6]],
   };
 
   function benchmarkPathMm(procedureType) {
@@ -596,6 +603,56 @@
       ctx.fillText('MEDIAL FEMORAL NV BUNDLE', toX(-10), toY(-16.5));
       ctx.fillStyle = 'rgba(255,214,120,0.85)';
       ctx.fillText('SCIATIC / POST. CORTEX', toX(-12), toY(16.2));
+    } else if (pType === 'cabg') {
+      // Anterior Beating Myocardium, Mid-LAD Coronary Groove, Incoming Pedicled LIMA, LV Free Wall & Phrenic Hazards
+      ctx.fillStyle = 'rgba(176,56,70,0.22)';
+      ctx.strokeStyle = 'rgba(220,96,110,0.55)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(toX(0), toY(-1), 62, 74, -0.06, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mid-LAD coronary artery longitudinal axis
+      ctx.strokeStyle = 'rgba(228,68,84,0.85)';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(toX(-0.4), toY(16));
+      ctx.lineTo(toX(0.4), toY(-15));
+      ctx.stroke();
+
+      // Incoming Pedicled LIMA Conduit
+      ctx.strokeStyle = 'rgba(84,216,184,0.78)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(toX(-12), toY(15));
+      ctx.quadraticCurveTo(toX(-5), toY(7), toX(-0.8), toY(2));
+      ctx.stroke();
+
+      // LV Free-Wall / 1st Diagonal Hazard (right lateral)
+      ctx.fillStyle = 'rgba(235,58,76,0.22)';
+      ctx.strokeStyle = 'rgba(255,104,120,0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(toX(13.5), toY(-2.0), 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Left Phrenic Nerve / LIMA Pedicle Hazard (upper-left)
+      ctx.fillStyle = 'rgba(255,196,86,0.18)';
+      ctx.strokeStyle = 'rgba(255,204,102,0.8)';
+      ctx.beginPath();
+      ctx.arc(toX(-14.5), toY(9.5), 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(232,244,252,0.75)';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('MID-LAD / LIMA GRAFT', toX(-6), toY(17.5));
+      ctx.fillStyle = 'rgba(255,134,148,0.85)';
+      ctx.fillText('LV FREE WALL / D1', toX(9.5), toY(-7.8));
+      ctx.fillStyle = 'rgba(255,214,120,0.85)';
+      ctx.fillText('PHRENIC / PEDICLE', toX(-22), toY(15.2));
     } else {
       // Cholecystectomy: Gallbladder, Cystic Duct/Artery, CBD danger zone
       ctx.fillStyle = 'rgba(84,158,112,0.18)';

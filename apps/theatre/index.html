@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="7.0.0">
+  <meta name="omega-version" content="7.1.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 7.0 · Multi-Specialty Surgical Operating Theatre</title>
+  <title>Omega Virtual OT 7.1 · Multi-Specialty Surgical Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Multi-Specialty Operating Theatre</div>
-        <div class="brand-sub">Version 7.0 · 11 Specialties · 33 Clinical Cases · Ortho IM Nail C-Arm &amp; Anesthesia Resuscitation</div>
+        <div class="brand-sub">Version 7.1 · 12 Specialties · 36 Clinical Cases · Off-Pump CABG &amp; Printable Competency Transcript</div>
       </div>
     </div>
     <div class="toolbar">
@@ -34,6 +34,7 @@
           <option value="craniotomy">Emergency Burr Hole Craniotomy (EDH)</option>
           <option value="cesarean">Emergency Cesarean Section &amp; PPH Control</option>
           <option value="orthopedics">Intramedullary Femoral Shaft Nailing (ORIF)</option>
+          <option value="cabg">Off-Pump CABG (LIMA-to-LAD)</option>
         </select>
       </label>
       <label>Case
@@ -105,6 +106,7 @@
           <button id="confirmToneBtn" hidden class="primary" title="Administer IV Oxytocin + 1g TXA &amp; verify firm uterine fundus tone">Administer Oxytocin + TXA &amp; Check Tone</button>
           <button id="fluoroToggleBtn" hidden title="Toggle live 3D C-Arm AP X-Ray Fluoroscopy view">C-Arm X-Ray: OFF</button>
           <button id="fluoroShotBtn" hidden class="primary" title="Acquire C-Arm AP/Lateral fluoroscopy shot to verify reduction, guidewire, or final nail seating">Final C-Arm AP/Lat Shot</button>
+          <button id="verifyTtfmBtn" hidden class="primary" title="Measure Transit-Time Flowmetry (mL/min &amp; PI) on LIMA-to-LAD graft and verify ST normalization">Verify TTFM Graft Flow</button>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -203,7 +205,7 @@
   </main>
 
   <div class="disclaimer-bar">
-    Omega Virtual OT 7.0 · 11-Specialty surgical training, Ortho IM Nail C-Arm, Anesthesia Resuscitation, OB/GYN C-Section, Attending Benchmark Replay &amp; OSCE board circuits. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
+    Omega Virtual OT 7.1 · 12-Specialty / 36-Case surgical training (Off-Pump CABG, Ortho IM Nail C-Arm, OB/GYN C-Section, Neuro EDH, Colorectal CME, Airway CICO, Bariatric, Thoracic, Hernia, Vascular, Appendectomy, Cholecystectomy), Printable Competency Transcript &amp; OSCE circuits. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
   </div>
 
   <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
@@ -251,9 +253,10 @@
         <div class="brand-sub">SURGEON PORTFOLIO · COMPETENCY CURRICULUM &amp; FACULTY REVIEW</div>
         <h2 style="margin:4px 0 0">Longitudinal Case Log &amp; Milestone Progression</h2>
       </div>
-      <div style="display:flex;gap:8px">
-        <button id="importCaseJsonBtn" title="Import an exported Omega JSON case record for Kinematic Replay & OSATS audit">Import Case JSON</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="importCaseJsonBtn" title="Import an exported Omega JSON case record for Kinematic Replay &amp; OSATS audit">Import Case JSON</button>
         <input id="importCaseFile" type="file" accept=".json,application/json" hidden>
+        <button id="printTranscriptBtn" title="Open printable / PDF 12-Specialty ACGME/OSATS Competency Transcript">Print Transcript</button>
         <button id="exportCsvBtn">Export Cohort CSV</button>
         <button id="closePortfolioBtn" class="primary">Close</button>
       </div>
@@ -261,13 +264,13 @@
 
     <div class="card" style="margin-bottom:10px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <h3 style="margin:0">11-Specialty Competency Progression</h3>
+        <h3 style="margin:0">12-Specialty Competency Progression</h3>
         <div style="display:flex;align-items:center;gap:8px">
           <select id="curriculumSurgeonFilter" aria-label="Filter curriculum by surgeon" style="font-size:11.5px"></select>
           <span id="curriculumCompletionBadge" class="badge live">0% Autonomous</span>
         </div>
       </div>
-      <canvas id="curriculumChartCanvas" class="replay-canvas" width="780" height="264" aria-label="Specialty mastery bars and longitudinal OSATS learning curve"></canvas>
+      <canvas id="curriculumChartCanvas" class="replay-canvas" width="780" height="284" aria-label="Specialty mastery bars and longitudinal OSATS learning curve"></canvas>
       <div id="curriculumGrid" class="curriculum-grid"></div>
     </div>
 
@@ -390,7 +393,7 @@
     <div class="card">
       <h3>Create Custom Instructor Scenario (Persisted to SQLite)</h3>
       <div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,0.9fr) minmax(0,1.2fr);gap:8px;margin-top:8px">
-        <input id="customTitle" type="text" placeholder="e.g. PGY-4 Femur IM Nail C-Arm Exam">
+        <input id="customTitle" type="text" placeholder="e.g. PGY-5 Off-Pump LIMA-to-LAD CABG Exam">
         <select id="customProcedure" aria-label="Custom scenario specialty">
           <option value="cholecystectomy">Lap. Cholecystectomy</option>
           <option value="appendectomy">Lap. Appendectomy</option>
@@ -402,7 +405,8 @@
           <option value="colectomy">Right Hemicolectomy (CME)</option>
           <option value="craniotomy">Burr Hole Craniotomy (EDH)</option>
           <option value="cesarean">Emergency C-Section &amp; PPH</option>
-          <option value="orthopedics" selected>Femur IM Nailing (ORIF)</option>
+          <option value="orthopedics">Femur IM Nailing (ORIF)</option>
+          <option value="cabg" selected>Off-Pump CABG (LIMA-to-LAD)</option>
         </select>
         <select id="customCase" aria-label="Custom scenario base case"></select>
       </div>

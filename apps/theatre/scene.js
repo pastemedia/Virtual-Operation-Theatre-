@@ -291,7 +291,7 @@
       this._clearGroup(this.toolsGroup);
 
       const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics'].includes(sim.procedureType);
+      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -312,6 +312,8 @@
         this._renderCesareanField(sim, pulsePhase);
       } else if (sim.procedureType === 'orthopedics') {
         this._renderOrthopedicsField(sim, pulsePhase);
+      } else if (sim.procedureType === 'cabg') {
+        this._renderCabgField(sim, pulsePhase);
       } else {
         this._renderCholecystectomyField(sim, pulsePhase);
       }
@@ -320,7 +322,7 @@
       if (sim.bleed && !sim.bleed.controlled) {
         const bp = sim.bleed.pos;
         const jetLen = 3.5 + 1.8 * Math.abs(pulsePhase);
-        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
+        const arterial = ['cystic_artery', 'appendiceal_artery', 'primary_artery', 'suture_line', 'iliac_vessel', 'intercostal_artery', 'splenic_vessel', 'carotid_vessel', 'mesocolic_vessel', 'uterine_vessel', 'femoral_perforator', 'coronary_vessel'].includes(sim.bleed.source) || sim.procedureType === 'craniotomy';
         const jet = this._makeTube(
           [
             [bp[0], bp[1], 0.8],
@@ -355,7 +357,7 @@
       this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics'].includes(sim.procedureType)) {
+      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -363,6 +365,169 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    _renderCabgField(sim, pulsePhase) {
+      const T = this.T;
+      // Beating-heart systolic/diastolic epicardial motion (dampened cleanly when Octopus stabilizer is locked!)
+      const beatAmp = sim.tractionOptimal ? 0.018 : 0.055;
+      const heartScale = 1.0 + pulsePhase * beatAmp;
+      const artFrac = sim.anatomy.arteriotomySites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.arteriotomySites.length);
+      const shuntFrac = sim.anatomy.shuntSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.shuntSites.length);
+
+      // 1. Median Sternotomy Pericardial Well & Stainless Steel Sternal Retractor Blades
+      const drape = new T.Mesh(
+        new T.PlaneGeometry(78, 56),
+        new T.MeshStandardMaterial({ color: 0x0b2a3c, roughness: 0.8 })
+      );
+      drape.position.set(0, 0, -5.2);
+      this.dynamicGroup.add(drape);
+
+      for (const sx of [-23, 23]) {
+        const blade = new T.Mesh(
+          new T.BoxGeometry(3.4, 34, 2.2),
+          new T.MeshStandardMaterial({ color: 0xc8d8e6, metalness: 0.85, roughness: 0.22 })
+        );
+        blade.position.set(sx, 0, -1.6);
+        this.dynamicGroup.add(blade);
+      }
+
+      // 2. Beating Anterior Cardiac Myocardium (Left & Right Ventricles — front surface sits cleanly at z ≈ -0.64)
+      const heartGeo = new T.SphereGeometry(16.5, 32, 24);
+      heartGeo.scale(1.08 * heartScale, 1.12 * heartScale, 0.24);
+      const heart = new T.Mesh(
+        heartGeo,
+        new T.MeshStandardMaterial({ color: 0x9e2c38, roughness: 0.34, metalness: 0.06, bumpMap: this.tissueBump, bumpScale: 0.18 })
+      );
+      heart.position.set(1.0, -0.5, -4.6);
+      this.dynamicGroup.add(heart);
+
+      // Epicardial Anterior Interventricular Fat Groove (hugs anterior epicardial surface at z ≈ -0.45)
+      const groove = new T.Mesh(
+        new T.CapsuleGeometry(3.1, 22, 8, 16),
+        new T.MeshStandardMaterial({ color: 0xe6c770, roughness: 0.52, transparent: true, opacity: 0.58 })
+      );
+      groove.scale.set(1.0, 1.0, 0.22);
+      groove.rotation.z = -0.1;
+      groove.position.set(0, 0, -0.55);
+      this.dynamicGroup.add(groove);
+
+      // 3. Octopus Beating-Heart Suction Tissue Stabilizer Pods flanking mid-LAD (when engaged!)
+      if (sim.leftGrasping) {
+        const podMat = new T.MeshStandardMaterial({ color: 0x56d8f2, metalness: 0.38, roughness: 0.28, emissive: 0x0b3a4a, emissiveIntensity: 0.35 });
+        for (const ox of [-4.2, 4.2]) {
+          const pod = new T.Mesh(new T.CapsuleGeometry(0.9, 9.5, 8, 14), podMat);
+          pod.position.set(ox, 0.2, 0.65);
+          this.dynamicGroup.add(pod);
+        }
+      }
+
+      // 4. Left Anterior Descending (LAD) Coronary Artery + Focal Proximal Stenotic Plaque
+      const ladPts = [[-2.0, 13.5, 0.2], [-1.0, 6.0, 0.65], [0.0, 0.0, 0.8], [1.0, -6.5, 0.65], [2.4, -13.5, 0.1]];
+      this.dynamicGroup.add(this._makeTube(ladPts, 1.05 + 0.08 * pulsePhase, 0xe42238, { roughness: 0.2 }));
+
+      // Proximal Calcified Stenotic Plaque Collar
+      const plaque = new T.Mesh(
+        new T.TorusGeometry(1.25, 0.42, 10, 18),
+        new T.MeshStandardMaterial({ color: 0xf4e3a0, roughness: 0.44 })
+      );
+      plaque.rotation.x = Math.PI / 2;
+      plaque.position.set(-1.3, 8.2, 0.78);
+      this.dynamicGroup.add(plaque);
+
+      // 1st Diagonal Branch & LV Free Wall Danger Zone (right-lateral) + Phrenic/LIMA Pedicle Danger Zone (superior-left)
+      const lv = sim.anatomy.lvFreeWallCenter;
+      const phr = sim.anatomy.phrenicPedicleCenter;
+      this.dynamicGroup.add(
+        this._makeTube([[0.2, 1.5, 0.65], [7.5, -0.5, 0.45], [lv[0], lv[1], 0.1], [18, -5.5, -0.5]], 0.72, sim.lvWallInjury ? 0xff1e38 : 0xc82436),
+        this._makeTube([[-17, 16, -0.4], [phr[0], phr[1], 0.1], [-12.5, 2.0, -0.6]], 0.75, sim.phrenicInjury ? 0xff2842 : 0xefe098)
+      );
+      if (this.showGuides || sim.lvWallInjury) {
+        this.guidesGroup.add(this._makeRing(lv[0], lv[1], 1.8, sim.config.lvDangerRadius - 0.5, sim.config.lvDangerRadius, 0xff3b52, sim.lvWallInjury ? 0.92 : 0.48));
+      }
+      if (this.showGuides || sim.phrenicInjury) {
+        this.guidesGroup.add(this._makeRing(phr[0], phr[1], 1.8, sim.config.phrenicDangerRadius - 0.5, sim.config.phrenicDangerRadius, 0xffbe55, sim.phrenicInjury ? 0.92 : 0.48));
+      }
+
+      // 5. Pedicled LIMA Arterial Conduit (swings directly into LAD anastomosis once sutures begin!)
+      const limaTip = sim.metrics.anastomosisPlaced > 0 || sim.phase === 'ttfm_verify' || sim.phase === 'complete' ? [0.0, 0.4, 1.35] : [-8.5, 4.5, 1.2];
+      const limaColor = sim.ttfmVerified ? 0x3ef0a8 : 0xe42c42;
+      this.dynamicGroup.add(
+        this._makeTube([[-18.0, 15.0, 1.0], [-11.5, 9.5, 1.4], limaTip], 1.12 + 0.14 * pulsePhase, limaColor, {
+          roughness: 0.2,
+          emissive: sim.ttfmVerified ? 0x106b48 : 0x000000,
+          emissiveIntensity: sim.ttfmVerified ? 0.6 : 0,
+        })
+      );
+
+      // 6. Epicardial Fat Dissection Pads (Phase 2)
+      for (const s of sim.anatomy.epicardialSites) {
+        if (s.cleared) continue;
+        const remain = 1 - s.progress;
+        const pad = new T.Mesh(
+          new T.IcosahedronGeometry(2.6 * (0.45 + 0.55 * remain), 2),
+          new T.MeshStandardMaterial({ color: 0xebd184, roughness: 0.52, transparent: true, opacity: 0.55 + 0.35 * remain })
+        );
+        pad.scale.set(1.1, 0.9, 0.35);
+        pad.position.set(s.pos[0], s.pos[1], 1.25);
+        this.dynamicGroup.add(pad);
+        if (this.showGuides && sim.phase === 'epicardial_exposure') {
+          this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.4, 1.9, 2.45, 0x62f2d8, 0.9));
+        }
+      }
+
+      // 7. LAD Longitudinal Arteriotomy Slit & Intracoronary Shunt (Phases 3-4)
+      if (artFrac > 0.2 && sim.metrics.anastomosisPlaced < 6) {
+        const slit = new T.Mesh(
+          new T.BoxGeometry(0.65, 5.8 * artFrac, 0.5),
+          new T.MeshStandardMaterial({ color: 0x2a0408, roughness: 0.15 })
+        );
+        slit.position.set(0.0, 0.0, 1.35);
+        this.dynamicGroup.add(slit);
+      }
+      if (shuntFrac > 0.3 && sim.metrics.anastomosisPlaced < 6) {
+        const shunt = new T.Mesh(
+          new T.CylinderGeometry(0.32, 0.32, 5.4, 12),
+          new T.MeshStandardMaterial({ color: 0x86e8ff, roughness: 0.2, transparent: true, opacity: 0.85 })
+        );
+        shunt.position.set(0.0, 0.0, 1.5);
+        this.dynamicGroup.add(shunt);
+      }
+
+      if (this.showGuides && sim.phase === 'lad_arteriotomy') {
+        for (const s of sim.anatomy.arteriotomySites) {
+          if (!s.cleared) this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.5, 1.8, 2.35, 0xffbe55, 0.92));
+        }
+      }
+      if (this.showGuides && sim.phase === 'shunt_prep') {
+        for (const s of sim.anatomy.shuntSites) {
+          if (!s.cleared) this.guidesGroup.add(this._makeRing(s.pos[0], s.pos[1], 2.5, 1.8, 2.35, 0x57c8ff, 0.92));
+        }
+      }
+
+      // 8. 6 Micro 8-0 Prolene Parachute Anastomotic Stitches (bright monofilament cyan-blue)
+      for (const site of sim.anatomy.anastomosisSites) {
+        if (site.placed) {
+          const stitch = new T.Mesh(
+            new T.TorusGeometry(0.75, 0.14, 8, 18),
+            new T.MeshStandardMaterial({ color: 0x45c8ff, emissive: 0x0b3a66, roughness: 0.2 })
+          );
+          stitch.position.set(site.pos[0], site.pos[1], 1.75);
+          this.dynamicGroup.add(stitch);
+        } else if (this.showGuides && sim.phase === 'lima_anastomosis') {
+          this.guidesGroup.add(this._makeRing(site.pos[0], site.pos[1], 2.6, 1.35, 1.85, 0x62f2d8, 0.95));
+        }
+      }
+
+      // Live Green TTFM Doppler Flow Halo once graft patency is verified!
+      if (sim.ttfmVerified) {
+        this.guidesGroup.add(this._makeRing(0.0, 0.0, 2.4, 3.6 + 0.35 * pulsePhase, 4.3 + 0.35 * pulsePhase, 0x4ef2b8, 0.88));
+      }
+
+      if (this.showGuides && !sim.tractionOptimal && (sim.phase === 'epicardial_exposure' || sim.phase === 'lad_arteriotomy')) {
+        const rg = sim.retractGoal;
+        this.guidesGroup.add(this._makeRing(rg[0], rg[1], 2.6, 2.8, 3.4, 0x58c7ff, 0.85));
+      }
     }
 
     _renderOrthopedicsField(sim, pulsePhase) {

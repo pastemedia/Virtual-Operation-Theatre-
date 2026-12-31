@@ -1568,6 +1568,159 @@
     ctx.restore();
   }
 
+  function drawCoronaryAngiogramSlice(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const z = Math.max(0, Math.min(23, Number(sliceIndex) || 0));
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const caseId = options.caseId || 'proximal_lad_stenosis';
+    const showLabels = options.showLabels !== false;
+
+    const shade = (huBase) => {
+      const v = Math.max(0, Math.min(255, Math.round(huBase * win.gain + win.bias)));
+      return `rgb(${v},${v},${v})`;
+    };
+
+    ctx.fillStyle = '#04080e';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.53;
+    const r = Math.min(w, h) * 0.43;
+    const isLm = caseId === 'left_main_triple_vessel';
+    const isCalc = caseId === 'calcified_intramyocardial_lad';
+    const cardiacBeat = Math.sin((z / 24) * Math.PI * 4) * 3.5;
+
+    ctx.save();
+    // Circular Cath-Lab Image Intensifier Frame
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = shade(145);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+
+    // Cardiac silhouette shadow (subtle radiographic grey density)
+    ctx.fillStyle = shade(118);
+    ctx.beginPath();
+    ctx.ellipse(cx + 8, cy + 12 + cardiacBeat * 0.4, r * 0.72, r * 0.64, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Judkins Left (JL4) Catheter entering Left Main Ostium from superior-right
+    ctx.strokeStyle = '#1b2632';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx + 28, cy - r);
+    ctx.quadraticCurveTo(cx + 16, cy - 42, cx - 2, cy - 36);
+    ctx.stroke();
+
+    // Left Main Coronary Artery (dark iodinated contrast on bright angiogram background!)
+    ctx.strokeStyle = '#141e28';
+    ctx.lineWidth = isLm ? 3.2 : 6.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy - 36);
+    ctx.lineTo(cx - 18, cy - 26);
+    ctx.stroke();
+
+    // Left Circumflex (LCx) coursing right-inferiorly
+    ctx.strokeStyle = '#1d2b38';
+    ctx.lineWidth = 4.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, cy - 26);
+    ctx.quadraticCurveTo(cx + 22, cy - 10, cx + 44, cy + 48);
+    ctx.stroke();
+
+    // Left Anterior Descending (LAD) Artery coursing toward apex (focal critical stenosis!)
+    ctx.strokeStyle = '#101820';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, cy - 26);
+    ctx.lineTo(cx - 22, cy - 10);
+    ctx.stroke();
+
+    // Critical 90% Stenotic Pinch Segment (highlighted by crimson pulse bracket)
+    ctx.strokeStyle = '#101820';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, cy - 10);
+    ctx.lineTo(cx - 20, cy + 4);
+    ctx.stroke();
+
+    // Distal LAD target segment (bright turquoise planned LIMA graft landing zone)
+    ctx.strokeStyle = '#182430';
+    ctx.lineWidth = isCalc ? 2.8 : 3.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 20, cy + 4);
+    ctx.quadraticCurveTo(cx - 12 + cardiacBeat * 0.5, cy + 38, cx + 8, cy + 72);
+    ctx.stroke();
+
+    // 1st Diagonal Branch (D1) branching laterally
+    ctx.strokeStyle = '#243444';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 20, cy + 12);
+    ctx.quadraticCurveTo(cx + 6, cy + 26, cx + 32, cy + 46);
+    ctx.stroke();
+
+    // Red circle highlighting critical LAD / Left Main stenosis
+    const stenX = isLm ? cx - 10 : cx - 21;
+    const stenY = isLm ? cy - 31 : cy - 3;
+    ctx.strokeStyle = '#ff4b5c';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(stenX, stenY, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Planned LIMA-to-LAD pedicle graft trajectory (mint dashed curve from superior-left)
+    ctx.strokeStyle = '#0ea58a';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx - 56, cy - 68);
+    ctx.quadraticCurveTo(cx - 46, cy - 8, cx - 16, cy + 28);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.restore(); // end circular clip
+
+    ctx.strokeStyle = 'rgba(115,228,208,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (showLabels) {
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      const annotate = (x, y, tx, ty, text, color, alignRight = false) => {
+        const tw = ctx.measureText(text).width;
+        const textX = alignRight ? Math.max(8, tx - tw - 4) : Math.min(w - tw - 8, tx + 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, ty + 3);
+      };
+      annotate(cx - 46, cy - 36, 8, 38, 'Planned LIMA Graft', '#57f2d6', false);
+      annotate(stenX + 10, stenY, w - 8, 40, isLm ? '80% Left Main + LAD' : isCalc ? 'Calcified Mid-LAD' : '90% Prox. LAD Stenosis', '#ff7b89', true);
+      annotate(cx - 16, cy + 32, 8, h - 24, 'LAD Anastomosis Target', '#66e8d4', false);
+      annotate(cx + 22, cy + 36, w - 8, h - 24, 'D1 / LV Free Wall', '#ffd17a', true);
+    }
+
+    ctx.fillStyle = '#73e4d0';
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillText(`CORONARY ANGIOGRAM · LAO CRANIAL · CINE ${String(z + 1).padStart(2, '0')}/24`, 10, 16);
+    ctx.fillStyle = '#8faec2';
+    ctx.fillText(win.label, 10, h - 8);
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
     if (options.procedureType === 'appendectomy') {
@@ -1600,6 +1753,9 @@
     if (options.procedureType === 'orthopedics') {
       return drawFemurFluoroscopySlice(canvas, sliceIndex, options);
     }
+    if (options.procedureType === 'cabg') {
+      return drawCoronaryAngiogramSlice(canvas, sliceIndex, options);
+    }
     return drawCTSlice(canvas, sliceIndex, options);
   }
 
@@ -1616,6 +1772,7 @@
     drawCraniotomyCTSlice,
     drawCesareanUltrasoundSlice,
     drawFemurFluoroscopySlice,
+    drawCoronaryAngiogramSlice,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

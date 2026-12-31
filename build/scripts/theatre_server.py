@@ -190,8 +190,8 @@ class TheatreStore:
                     1 if assessment.get("verified") else 0,
                     assessment.get("compositeScore"),
                     str(assessment.get("tier") or "Incomplete"),
-                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed") or metrics.get("cranialSafetyConfirmed") or metrics.get("hysterotomySafeConfirmed") or metrics.get("reductionSafeConfirmed")) else 0,
-                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury") or metrics.get("sinusInjury") or metrics.get("corticalPlunge") or metrics.get("bladderInjury") or metrics.get("uterineArteryInjury") or metrics.get("femoralVascularInjury") or metrics.get("sciaticCortexInjury")) else 0,
+                    1 if (metrics.get("cvsConfirmed") or metrics.get("baseViewConfirmed") or metrics.get("edgesConfirmed") or metrics.get("mpoConfirmed") or metrics.get("pleuralEntryConfirmed") or metrics.get("bougieConfirmed") or metrics.get("trachealConfirmed") or metrics.get("retroperitonealConfirmed") or metrics.get("cranialSafetyConfirmed") or metrics.get("hysterotomySafeConfirmed") or metrics.get("reductionSafeConfirmed") or metrics.get("limaSafeConfirmed")) else 0,
+                    1 if (metrics.get("cbdInjury") or metrics.get("ureterInjury") or metrics.get("nerveVeinInjury") or metrics.get("sutureBlowout") or metrics.get("doomViolation") or metrics.get("painViolation") or metrics.get("vanInjury") or metrics.get("organInjury") or metrics.get("spleenInjury") or metrics.get("strictureInjury") or metrics.get("carotidInjury") or metrics.get("posteriorWallInjury") or metrics.get("smvInjury") or metrics.get("duodenumUreterInjury") or metrics.get("sinusInjury") or metrics.get("corticalPlunge") or metrics.get("bladderInjury") or metrics.get("uterineArteryInjury") or metrics.get("femoralVascularInjury") or metrics.get("sciaticCortexInjury") or metrics.get("lvWallInjury") or metrics.get("phrenicInjury")) else 0,
                     float(metrics.get("eblMl") or 0.0),
                     float(record.get("durationS") or 0.0),
                     str(record.get("engineSource") or "SYNTHETIC"),
@@ -242,6 +242,7 @@ class TheatreStore:
             "craniotomy",
             "cesarean",
             "orthopedics",
+            "cabg",
         )
         proc = str(payload.get("procedureType") or "cholecystectomy")
         if proc not in valid_procs:
@@ -469,7 +470,7 @@ def render_operative_note_html(row: dict) -> str:
 </style></head>
 <body>
   <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-  <h1>Omega Virtual OT 7.0 — Simulated Operative Note</h1>
+  <h1>Omega Virtual OT 7.1 — Simulated Operative Note</h1>
   <div style="font:600 12px system-ui,sans-serif;color:#4a677a;margin-top:2px">Record ID: {esc(row['id'])} · Generated {esc(row['created_at'])}</div>
 
   <div class="meta">
@@ -529,6 +530,10 @@ def render_operative_note_html(row: dict) -> str:
       f"<b>C-Arm Fluoroscopy (ALARA):</b> {esc(str(findings.get('cArmFluoroscopyAlara', '')))}<br>"
       f"<b>Femoral NV / Sciatic Safety:</b> {'INJURY!' if (findings.get('femoralVascularInjury') or findings.get('sciaticCortexInjury')) else 'Protected ✓'}<br>"
   ) if proc.get('type') == 'orthopedics' else (
+      f"<b>LAD Exposure &amp; Intracoronary Shunt:</b> {esc(str(findings.get('ladExposureAndArteriotomy', '')))}<br>"
+      f"<b>LIMA-to-LAD Anastomosis:</b> {esc(str(findings.get('limaToLadAnastomosis', '')))} · <b>TTFM Graft Flowmetry:</b> {esc(str(findings.get('ttfmGraftFlowmetry', '')))}<br>"
+      f"<b>LV Free Wall / Phrenic Pedicle:</b> {'INJURY!' if (findings.get('lvWallInjury') or findings.get('phrenicInjury')) else 'Protected ✓'}<br>"
+  ) if proc.get('type') == 'cabg' else (
       f"<b>Cystic Artery:</b> {esc(str(findings.get('arteryClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('arteryDivided') else 'Not divided'}<br>"
       f"<b>Cystic Duct:</b> {esc(str(findings.get('ductClipsApplied', 0)))}/3 titanium clips · {'Divided cleanly' if findings.get('ductDivided') else 'Not divided'}<br>"
       f"<b>Gallbladder Bed Dissection:</b> {esc(str(findings.get('gallbladderBedCleared', '0/5')))} attachments cleared<br>"
@@ -545,6 +550,149 @@ def render_operative_note_html(row: dict) -> str:
   {faculty_html}
 
   <div class="disclaimer">{esc(str(note.get('disclaimer', 'Synthetic training record only. No clinical credentialing use.')))}</div>
+</body></html>"""
+
+
+TRANSCRIPT_SPECIALTIES = [
+    ("cholecystectomy", "Laparoscopic Cholecystectomy", ("standard_cholelithiasis", "acute_cholecystitis", "short_cystic_duct"), ("chole", "gallbladder")),
+    ("appendectomy", "Laparoscopic Appendectomy", ("uncomplicated_appendicitis", "retrocecal_appendicitis", "perforated_appendicitis"), ("append",)),
+    ("vascular", "Vascular Trauma & Arterial Repair", ("femoral_laceration", "brachial_transection", "carotid_penetrating"), ("vascular", "arterial", "carotid", "brachial")),
+    ("hernia", "Inguinal Hernia Repair (TAPP)", ("indirect_inguinal", "direct_inguinal", "incarcerated_inguinal"), ("hernia", "tapp", "inguinal")),
+    ("thoracostomy", "Emergency Tube Thoracostomy", ("tension_pneumothorax", "traumatic_hemothorax", "empyema_loculated"), ("thorac", "pneumothorax", "hemothorax")),
+    ("gastrectomy", "Laparoscopic Sleeve Gastrectomy", ("standard_obesity", "short_gastric_adhesions", "hiatal_crura_obesity"), ("gastrect", "sleeve", "bariatric")),
+    ("cricothyroidotomy", "Emergency Cricothyroidotomy (CICO)", ("facial_trauma_cico", "edematous_anaphylaxis_cico", "hematoma_neck_cico"), ("cric", "airway", "cico")),
+    ("colectomy", "Right Hemicolectomy (CME + ICG)", ("cecal_adenocarcinoma", "hepatic_flexure_tumor", "obstructing_ascending_mass"), ("colect", "colon", "hemicolect")),
+    ("craniotomy", "Burr Hole Craniotomy (EDH)", ("temporal_edh_lucid", "herniating_edh_blown_pupil", "fracture_sinus_adjacent_edh"), ("cranio", "burr", "epidural", "edh")),
+    ("cesarean", "Emergency C-Section & PPH Control", ("fetal_distress_stat", "placenta_previa_pph", "arrest_of_descent_repeat"), ("cesarean", "c-section", "hysterotomy", "placenta")),
+    ("orthopedics", "Femoral Shaft IM Nailing (ORIF)", ("midshaft_transverse_femur", "comminuted_spiral_femur", "subtrochanteric_proximal_femur"), ("femur", "fracture", "nail", "ortho")),
+    ("cabg", "Off-Pump CABG (LIMA-to-LAD)", ("proximal_lad_stenosis", "left_main_triple_vessel", "calcified_intramyocardial_lad"), ("cabg", "lima", "lad", "coronary")),
+]
+
+
+def _infer_transcript_specialty(case_row: dict) -> str:
+    cid = str(case_row.get("caseId") or "").lower()
+    lbl = str(case_row.get("caseLabel") or "").lower()
+    for sp_id, _, prefixes, _ in TRANSCRIPT_SPECIALTIES:
+        if any(cid.startswith(p) for p in prefixes):
+            return sp_id
+    for sp_id in ("orthopedics", "cabg", "cesarean", "craniotomy", "colectomy", "cricothyroidotomy", "gastrectomy", "thoracostomy", "hernia", "vascular", "appendectomy", "cholecystectomy"):
+        entry = next(x for x in TRANSCRIPT_SPECIALTIES if x[0] == sp_id)
+        if any(k in lbl for k in entry[3]):
+            return sp_id
+    return "cholecystectomy"
+
+
+def render_curriculum_transcript_html(store: TheatreStore, surgeon_id: str | None = None) -> str:
+    esc = html.escape
+    surgeons = store.list_surgeons()
+    all_cases = store.list_cases(limit=1000)
+    target_surgeon = None
+    if surgeon_id and surgeon_id != "ALL":
+        target_surgeon = next((s for s in surgeons if s["id"] == surgeon_id), None)
+        cases = [c for c in all_cases if c["surgeonId"] == surgeon_id]
+    else:
+        cases = all_cases
+
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    trainee_header = (
+        f"{target_surgeon['name']} ({target_surgeon['role']}) · {target_surgeon['institution']}"
+        if target_surgeon
+        else f"Full Program Cohort ({len(surgeons)} Surgeons)"
+    )
+
+    rows_html = []
+    autonomous_count = 0
+    for sp_id, sp_label, _, _ in TRANSCRIPT_SPECIALTIES:
+        sp_cases = [c for c in cases if _infer_transcript_specialty(c) == sp_id]
+        completed = [c for c in sp_cases if c["completed"] and c["compositeScore"] is not None]
+        scores = [int(c["compositeScore"]) for c in completed]
+        best = max(scores) if scores else None
+        mean = round(sum(scores) / len(scores), 1) if scores else None
+        safety_pct = round(sum(1 for c in completed if c["cvsConfirmed"]) / len(completed) * 100) if completed else None
+        mean_ebl = round(sum(float(c["eblMl"] or 0) for c in completed) / len(completed)) if completed else None
+        attending_passes = sum(1 for c in completed if c["compositeScore"] >= 90 and not c["cbdInjury"])
+        if attending_passes >= 1:
+            level = "Autonomous"
+            autonomous_count += 1
+        elif best is not None and best >= 80:
+            level = "Indirect Supervision"
+        elif completed:
+            level = "Direct Supervision"
+        else:
+            level = "Not Started"
+        badge_cls = "ok" if level == "Autonomous" else "warn" if level != "Not Started" else "muted"
+        rows_html.append(
+            f"<tr><td><b>{esc(sp_label)}</b></td>"
+            f"<td><span class='badge {badge_cls}'>{esc(level)}</span></td>"
+            f"<td>{len(completed)}</td>"
+            f"<td>{'—' if best is None else f'{best}/100'}</td>"
+            f"<td>{'—' if mean is None else f'{mean:.1f}'}</td>"
+            f"<td>{'—' if safety_pct is None else f'{safety_pct}%'}</td>"
+            f"<td>{'—' if mean_ebl is None else f'{mean_ebl} mL'}</td></tr>"
+        )
+
+    total_sp = len(TRANSCRIPT_SPECIALTIES)
+    completion_pct = round((autonomous_count / total_sp) * 100) if total_sp else 0
+    completed_all = [c for c in cases if c["completed"] and c["compositeScore"] is not None]
+    cohort_mean = f"{sum(c['compositeScore'] for c in completed_all) / len(completed_all):.1f}/100" if completed_all else "—"
+
+    recent_rows = "".join(
+        f"<tr><td>{esc(str(c['createdAt'])[:16].replace('T', ' '))}</td>"
+        f"<td>{esc(c['surgeonName'])}</td>"
+        f"<td>{esc(c['caseLabel'])}</td>"
+        f"<td><b>{c['compositeScore'] if c['compositeScore'] is not None else 'Inc.'}</b></td>"
+        f"<td>{esc(c['tier'])}</td>"
+        f"<td>{esc(c['facultyVerdict'] or 'Pending')}</td></tr>"
+        for c in cases[:18]
+    ) or "<tr><td colspan='6' style='text-align:center;color:#5f7889'>No surgical cases logged yet.</td></tr>"
+
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Omega Virtual OT 7.1 — 12-Specialty Competency Transcript</title>
+<style>
+  body {{ font: 13px/1.5 system-ui, -apple-system, sans-serif; color: #10212e; max-width: 920px; margin: 24px auto; padding: 0 22px 40px; }}
+  h1 {{ font-size: 22px; margin: 0; color: #092536; }}
+  h2 {{ font-size: 13px; letter-spacing: 0.9px; text-transform: uppercase; color: #135969; border-bottom: 1px solid #c5d6e0; padding-bottom: 4px; margin-top: 22px; }}
+  .summary {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }}
+  .kpi {{ background: #f3f7fa; border: 1px solid #d4e0e8; border-radius: 8px; padding: 10px 12px; }}
+  .kpi .lbl {{ font-size: 10.5px; text-transform: uppercase; color: #546e80; }}
+  .kpi .val {{ font-size: 20px; font-weight: 800; color: #092536; margin-top: 2px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.5px; }}
+  th, td {{ border: 1px solid #cfdbe4; padding: 7px 9px; text-align: left; }}
+  th {{ background: #ebf2f7; }}
+  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 99px; font-weight: 700; font-size: 11px; }}
+  .badge.ok {{ background: #d5f6eb; color: #064d3e; }}
+  .badge.warn {{ background: #fff0d4; color: #7a4500; }}
+  .badge.muted {{ background: #e8eef3; color: #516676; }}
+  .print-btn {{ float: right; padding: 8px 14px; font-weight: 600; background: #0e4c60; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }}
+  .disclaimer {{ margin-top: 24px; font-size: 11px; color: #546e80; border-top: 1px dashed #b9cad6; padding-top: 10px; }}
+  @media print {{ .print-btn {{ display: none; }} body {{ margin: 0; }} }}
+</style></head>
+<body>
+  <button class="print-btn" onclick="window.print()">Print / Save PDF Transcript</button>
+  <h1>Omega Virtual OT 7.1 — 12-Specialty Competency Transcript</h1>
+  <div style="font-size:12.5px;color:#4a677a;margin-top:3px"><b>Trainee / Scope:</b> {esc(trainee_header)} &nbsp;·&nbsp; <b>Generated:</b> {esc(generated)}</div>
+
+  <div class="summary">
+    <div class="kpi"><div class="lbl">Curriculum Readiness</div><div class="val">{completion_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Autonomous Specialties</div><div class="val">{autonomous_count} / {total_sp}</div></div>
+    <div class="kpi"><div class="lbl">Completed Cases</div><div class="val">{len(completed_all)}</div></div>
+    <div class="kpi"><div class="lbl">Mean OSATS Score</div><div class="val">{cohort_mean}</div></div>
+  </div>
+
+  <h2>12-Specialty ACGME / OSATS Entrustment Matrix</h2>
+  <table>
+    <thead><tr><th>Surgical Specialty</th><th>Entrustment Level</th><th>Completed</th><th>Best OSATS</th><th>Mean OSATS</th><th>Safety View</th><th>Mean EBL</th></tr></thead>
+    <tbody>{''.join(rows_html)}</tbody>
+  </table>
+
+  <h2>Recent Operative Log &amp; Faculty Sign-Offs</h2>
+  <table>
+    <thead><tr><th>Timestamp (UTC)</th><th>Surgeon</th><th>Case Scenario</th><th>Score</th><th>Tier</th><th>Faculty</th></tr></thead>
+    <tbody>{recent_rows}</tbody>
+  </table>
+
+  <div class="disclaimer">Synthetic multi-specialty surgical simulation competency transcript generated by Omega Virtual OT 7.1. For educational tracking and simulation debriefing only — not validated for clinical credentialing or patient care.</div>
 </body></html>"""
 
 
@@ -632,7 +780,12 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
         def do_GET(self):
-            path = self.path.split("?", 1)[0]
+            from urllib.parse import parse_qs
+            if "?" in self.path:
+                path, query_str = self.path.split("?", 1)
+                query = parse_qs(query_str)
+            else:
+                path, query = self.path, {}
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
@@ -649,7 +802,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                 engines = detect_live_engines()
                 self._send_json(
                     {
-                        "version": "7.0.0",
+                        "version": "7.1.0",
                         "dbPath": str(store.db_path),
                         "procedures": [
                             "cholecystectomy",
@@ -663,10 +816,21 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
                             "craniotomy",
                             "cesarean",
                             "orthopedics",
+                            "cabg",
                         ],
                         **engines,
                     }
                 )
+                return
+            if path == "/api/transcript":
+                surgeon_id = (query.get("surgeon_id") or [None])[0]
+                transcript_html = render_curriculum_transcript_html(store, surgeon_id=surgeon_id).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(transcript_html)))
+                self.end_headers()
+                self.wfile.write(transcript_html)
                 return
             if path == "/api/surgeons":
                 self._send_json(store.list_surgeons())
@@ -787,7 +951,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, db_path: Path | None =
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Omega Virtual OT 7.0 Desktop Operating Theatre Server")
+    parser = argparse.ArgumentParser(description="Omega Virtual OT 7.1 Desktop Operating Theatre Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8760)
     parser.add_argument("--db", type=Path, default=None)
@@ -795,7 +959,7 @@ def main() -> int:
 
     server = create_server(args.host, args.port, args.db)
     addr, bound_port = server.server_address
-    print(f"Omega Virtual OT 7.0 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"Omega Virtual OT 7.1 Operating Theatre listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
