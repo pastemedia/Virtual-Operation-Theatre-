@@ -397,11 +397,41 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(recs[0]["modality"], "MR+ECG+FHIR")
         self.assertEqual(recs[0]["summary"]["ecg"]["hrBpm"], 76)
 
+        # Verify GET /api/medical-records/<id> reloads the exact saved record
+        s_one, body_one, _ = self._get(f"/api/medical-records/{created['id']}")
+        self.assertEqual(s_one, 200)
+        one = json.loads(body_one)
+        self.assertEqual(one["id"], created["id"])
+        self.assertEqual(one["patientLabel"], "Rajesh Verma (PT-9901)")
+
+        # Verify missing record returns 404
+        with self.assertRaises(urllib.request.HTTPError) as ctx_nf:
+            self._get("/api/medical-records/med_missing_999")
+        self.assertEqual(ctx_nf.exception.code, 404)
+
         s_del, del_res = self._delete(f"/api/medical-records/{created['id']}")
         self.assertEqual(s_del, 200)
         self.assertTrue(del_res["ok"])
         _, after_body, _ = self._get("/api/medical-records")
         self.assertEqual(json.loads(after_body), [])
+
+    def test_auth_pin_rate_limit_and_volume3d_bundle(self):
+        # Verify OmegaVolume3D and ORVoiceAssistant are bundled into the served HTML
+        s_html, html_body, _ = self._get("/")
+        self.assertEqual(s_html, 200)
+        self.assertIn("OmegaVolume3D", html_body)
+        self.assertIn("ORVoiceAssistant", html_body)
+        self.assertIn("volumeMeshBtn", html_body)
+        self.assertIn("voiceCmdBtn", html_body)
+
+        # Trigger 8 invalid PIN attempts (403), then verify 9th is rate-limited with 429
+        for _ in range(8):
+            with self.assertRaises(urllib.request.HTTPError) as ctx:
+                self._post("/api/auth/verify", {"pin": "9999"})
+            self.assertEqual(ctx.exception.code, 403)
+        with self.assertRaises(urllib.request.HTTPError) as ctx_rl:
+            self._post("/api/auth/verify", {"pin": "9999"})
+        self.assertEqual(ctx_rl.exception.code, 429)
 
 
 if __name__ == "__main__":

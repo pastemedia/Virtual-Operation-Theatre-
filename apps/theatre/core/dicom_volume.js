@@ -114,6 +114,8 @@
     let pixelOffset = -1;
     let pixelLen = 0;
     let isEncapsulatedRle = false;
+    let isEncapsulatedJpeg = false;
+    let jpegBytes = null;
 
     const EXPLICIT_LONG = new Set(['OB', 'OD', 'OF', 'OL', 'OW', 'SQ', 'UC', 'UN', 'UR', 'UT']);
     const VALID_VR = new Set([
@@ -154,17 +156,28 @@
       }
 
       if (group === 0x7fe0 && elem === 0x0010) {
-        if (vl === 0xffffffff && transferSyntax.includes('1.2.840.10008.1.2.5')) {
+        if (vl === 0xffffffff) {
           let pos = valStart;
           if (pos + 8 <= bytes.length && dv.getUint16(pos, true) === 0xfffe && dv.getUint16(pos + 2, true) === 0xe000) {
             const botLen = dv.getUint32(pos + 4, true);
             pos += 8 + botLen;
           }
-          if (pos + 8 <= bytes.length && dv.getUint16(pos, true) === 0xfffe && dv.getUint16(pos + 2, true) === 0xe000) {
-            const fragLen = dv.getUint32(pos + 4, true);
-            pixelOffset = pos + 8;
-            pixelLen = Math.min(fragLen, bytes.length - pixelOffset);
-            isEncapsulatedRle = true;
+          if (transferSyntax.includes('1.2.840.10008.1.2.5')) {
+            if (pos + 8 <= bytes.length && dv.getUint16(pos, true) === 0xfffe && dv.getUint16(pos + 2, true) === 0xe000) {
+              const fragLen = dv.getUint32(pos + 4, true);
+              pixelOffset = pos + 8;
+              pixelLen = Math.min(fragLen, bytes.length - pixelOffset);
+              isEncapsulatedRle = true;
+            }
+            break;
+          }
+          // Encapsulated JPEG / JPEG-Baseline / JPEG-Extended (1.2.840.10008.1.2.4.50 / .51 / .57 / .70)
+          const extractedJpeg = extractEncapsulatedJpegBytes(bytes, dv, valStart);
+          if (extractedJpeg) {
+            jpegBytes = extractedJpeg;
+            isEncapsulatedJpeg = true;
+            pixelOffset = pos;
+            pixelLen = extractedJpeg.byteLength;
           }
           break;
         }
@@ -215,11 +228,45 @@
       offset = valStart + vl;
     }
 
-    if (!rows || !cols || pixelOffset < 0) {
+    if (!rows || !cols || (pixelOffset < 0 && !isEncapsulatedJpeg)) {
       return { ok: false, error: 'Missing PixelData (7FE0,0010) or Rows/Columns tags.' };
     }
     const count = rows * cols;
     const pixels = new Float32Array(count);
+
+    if (isEncapsulatedJpeg) {
+      // Encapsulated JPEG frame bytes extracted; sync parser flags jpegCompressed for parseDicomAsync decoding
+      const modUpper = modality.toUpperCase();
+      return {
+        ok: true,
+        rows,
+        cols,
+        bitsAllocated,
+        instanceNumber,
+        sliceLocation,
+        modality: modUpper,
+        transferSyntax,
+        patientName,
+        patientId,
+        patientSex,
+        patientAge,
+        studyDescription,
+        seriesDescription,
+        photometric,
+        invertGrayscale: photometric.toUpperCase() === 'MONOCHROME1',
+        magneticFieldT,
+        kvp,
+        isHounsfield: modUpper === 'CT',
+        windowCenter: Number.isFinite(windowCenter) ? windowCenter : 128,
+        windowWidth: Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 255,
+        rescaleSlope,
+        rescaleIntercept,
+        rleCompressed: false,
+        jpegCompressed: true,
+        jpegBytes,
+        pixels,
+      };
+    }
 
     if (isEncapsulatedRle) {
       const bps = bitsAllocated <= 8 ? 1 : 2;
@@ -268,6 +315,7 @@
       instanceNumber,
       sliceLocation,
       modality: modUpper,
+      transferSyntax,
       patientName,
       patientId,
       patientSex,
@@ -282,19 +330,93 @@
       windowCenter,
       windowWidth,
       rleCompressed: isEncapsulatedRle,
+      jpegCompressed: false,
       pixels,
     };
   }
 
-  /** Assemble a sorted 3D HU/MRI/X-Ray voxel volume from one or more DICOM Part 10 files. */
-  function buildVolumeFromDicomFiles(arrayBuffers) {
-    const slices = [];
-    for (const buf of arrayBuffers || []) {
-      const s = parseDicomAdvanced(buf);
-      if (s.ok) slices.push(s);
+  /** Extract concatenated encapsulated JPEG bitstream (0xFF 0xD8 ... 0xFF 0xD9) from DICOM PixelData items. */
+  function extractEncapsulatedJpegBytes(bytes, dv, valStart) {
+    let pos = valStart;
+    // Skip Basic Offset Table (FFFE,E000)
+    if (pos + 8 <= bytes.length && dv.getUint16(pos, true) === 0xfffe && dv.getUint16(pos + 2, true) === 0xe000) {
+      const botLen = dv.getUint32(pos + 4, true);
+      pos += 8 + botLen;
     }
-    if (!slices.length) return { ok: false, error: 'No valid DICOM slices found.' };
+    const frags = [];
+    let total = 0;
+    let guard = 0;
+    while (pos + 8 <= bytes.length && guard++ < 256) {
+      const g = dv.getUint16(pos, true);
+      const e = dv.getUint16(pos + 2, true);
+      const len = dv.getUint32(pos + 4, true);
+      if (g === 0xfffe && e === 0xe0dd) break; // Sequence Delimitation Item
+      if (g !== 0xfffe || e !== 0xe000) break;
+      const start = pos + 8;
+      const end = Math.min(bytes.length, start + len);
+      if (end > start) {
+        frags.push(bytes.subarray(start, end));
+        total += end - start;
+      }
+      pos = end;
+    }
+    if (!total) return null;
+    const combined = new Uint8Array(total);
+    let off = 0;
+    for (const f of frags) {
+      combined.set(f, off);
+      off += f.length;
+    }
+    // Verify JPEG Start-Of-Image marker (FF D8)
+    for (let i = 0; i < Math.min(16, combined.length - 1); i++) {
+      if (combined[i] === 0xff && combined[i + 1] === 0xd8) {
+        return i === 0 ? combined : combined.subarray(i);
+      }
+    }
+    return null;
+  }
 
+  /** Async DICOM slice parser that also decodes encapsulated JPEG-Baseline/Extended frames in browser. */
+  async function parseDicomAsync(arrayBuffer) {
+    const parsed = parseDicomAdvanced(arrayBuffer);
+    if (!parsed.ok || !parsed.jpegCompressed || !parsed.jpegBytes) return parsed;
+
+    if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+      try {
+        const blob = new Blob([parsed.jpegBytes], { type: 'image/jpeg' });
+        const bmp = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = parsed.cols;
+        canvas.height = parsed.rows;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bmp, 0, 0, parsed.cols, parsed.rows);
+        if (typeof bmp.close === 'function') bmp.close();
+        const imgData = ctx.getImageData(0, 0, parsed.cols, parsed.rows).data;
+        const slope = parsed.rescaleSlope ?? 1;
+        const intercept = parsed.rescaleIntercept ?? 0;
+        const count = parsed.cols * parsed.rows;
+        let minP = Infinity;
+        let maxP = -Infinity;
+        for (let i = 0; i < count; i++) {
+          const lum = 0.299 * imgData[i * 4] + 0.587 * imgData[i * 4 + 1] + 0.114 * imgData[i * 4 + 2];
+          const val = lum * slope + intercept;
+          parsed.pixels[i] = val;
+          if (val < minP) minP = val;
+          if (val > maxP) maxP = val;
+        }
+        const span = Math.max(1, maxP - minP);
+        parsed.windowCenter = Number((minP + span * 0.5).toFixed(1));
+        parsed.windowWidth = Number(span.toFixed(1));
+        parsed.jpegDecoded = true;
+      } catch (err) {
+        return { ok: false, error: `Encapsulated JPEG DICOM decode failed: ${err.message}` };
+      }
+    }
+    return parsed;
+  }
+
+  function assembleSlicesToVolume(slices) {
+    if (!slices.length) return { ok: false, error: 'No valid DICOM slices found.' };
     slices.sort((a, b) => (a.instanceNumber - b.instanceNumber) || (a.sliceLocation - b.sliceLocation));
     const cols = slices[0].cols;
     const rows = slices[0].rows;
@@ -326,8 +448,29 @@
       windowCenter: first.windowCenter,
       windowWidth: first.windowWidth,
       rleCompressed: compatible.some((s) => s.rleCompressed),
+      jpegCompressed: compatible.some((s) => s.jpegCompressed),
       voxels,
     };
+  }
+
+  /** Assemble a sorted 3D HU/MRI/X-Ray voxel volume from one or more DICOM Part 10 files (sync). */
+  function buildVolumeFromDicomFiles(arrayBuffers) {
+    const slices = [];
+    for (const buf of arrayBuffers || []) {
+      const s = parseDicomAdvanced(buf);
+      if (s.ok) slices.push(s);
+    }
+    return assembleSlicesToVolume(slices);
+  }
+
+  /** Async DICOM series loader supporting Uncompressed, RLE Lossless, AND Encapsulated JPEG frames. */
+  async function buildVolumeFromDicomFilesAsync(arrayBuffers) {
+    const slices = [];
+    for (const buf of arrayBuffers || []) {
+      const s = await parseDicomAsync(buf);
+      if (s.ok) slices.push(s);
+    }
+    return assembleSlicesToVolume(slices);
   }
 
   /** Generate a true 3D anatomical HU voxel volume (64x64x32) for synchronized 3-plane MPR & MIP. */
@@ -562,8 +705,11 @@
     HU_WINDOWS,
     classifyHU,
     decodeDicomRle,
+    extractEncapsulatedJpegBytes,
     parseDicomAdvanced,
+    parseDicomAsync,
     buildVolumeFromDicomFiles,
+    buildVolumeFromDicomFilesAsync,
     buildSyntheticVolume,
     sampleVolumeHU,
     renderVolumeMpr,

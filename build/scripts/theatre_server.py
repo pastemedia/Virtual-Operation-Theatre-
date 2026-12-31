@@ -11,6 +11,7 @@ import argparse
 from contextlib import closing
 import csv
 from datetime import datetime, timezone
+import hmac
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -20,6 +21,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import threading
+import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -179,6 +181,23 @@ class TheatreStore:
                 }
                 for r in rows
             ]
+
+    def get_medical_record(self, record_id: str) -> dict | None:
+        with closing(self._connect()) as db:
+            r = db.execute(
+                "SELECT id, created_at, modality, title, patient_label, summary_json FROM medical_records WHERE id=?",
+                (record_id,),
+            ).fetchone()
+            if not r:
+                return None
+            return {
+                "id": r["id"],
+                "createdAt": r["created_at"],
+                "modality": r["modality"],
+                "title": r["title"],
+                "patientLabel": r["patient_label"],
+                "summary": json.loads(r["summary_json"]),
+            }
 
     def delete_medical_record(self, record_id: str) -> bool:
         with closing(self._connect()) as db:
@@ -931,6 +950,10 @@ def create_server(
     team_lock = threading.Lock()
     team_events: list[dict] = []
     team_seq = {"n": 0}
+    auth_lock = threading.Lock()
+    auth_failures: dict[str, list[float]] = {}
+    AUTH_MAX_FAILURES = 8
+    AUTH_WINDOW_S = 60.0
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -957,7 +980,7 @@ def create_server(
             supplied = hdr_pin if hdr_pin is not None else body_pin
             if supplied is None:
                 return not require_attending_pin
-            return str(supplied) == str(attending_pin)
+            return hmac.compare_digest(str(supplied), str(attending_pin))
 
         def do_GET(self):
             from urllib.parse import parse_qs
@@ -1042,6 +1065,14 @@ def create_server(
             if path == "/api/medical-records":
                 self._send_json(store.list_medical_records())
                 return
+            if path.startswith("/api/medical-records/") and path.count("/") == 3:
+                rid = path.split("/")[3]
+                rec = store.get_medical_record(rid)
+                if not rec:
+                    self._send_json({"error": "Medical record not found"}, 404)
+                    return
+                self._send_json(rec)
+                return
             if path == "/api/export/csv":
                 csv_bytes = store.export_csv().encode("utf-8")
                 self.send_response(200)
@@ -1108,10 +1139,25 @@ def create_server(
             try:
                 body = self._read_json()
                 if path == "/api/auth/verify":
+                    client_ip = (self.client_address[0] if self.client_address else "local")
+                    now_ts = time.monotonic()
+                    with auth_lock:
+                        recent = [t for t in auth_failures.get(client_ip, []) if now_ts - t < AUTH_WINDOW_S]
+                        auth_failures[client_ip] = recent
+                        if len(recent) >= AUTH_MAX_FAILURES:
+                            self._send_json(
+                                {"ok": False, "error": "Too many failed PIN attempts. Retry in 60 seconds."},
+                                429,
+                            )
+                            return
                     pin = str(body.get("pin") or "")
-                    if pin == str(attending_pin):
+                    if hmac.compare_digest(pin, str(attending_pin)):
+                        with auth_lock:
+                            auth_failures.pop(client_ip, None)
                         self._send_json({"ok": True, "role": "attending"})
                     else:
+                        with auth_lock:
+                            auth_failures.setdefault(client_ip, []).append(now_ts)
                         self._send_json({"ok": False, "error": "Invalid Attending Instructor PIN"}, 403)
                     return
                 if path == "/api/team/action":

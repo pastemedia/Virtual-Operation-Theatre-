@@ -451,20 +451,21 @@
     });
   }
 
+  const _physCache = new Map();
+
   /**
    * Automatically upgrade biological/metallic MeshStandardMaterials inside an operative 3D group
    * into high-gloss wet MeshPhysicalMaterials with capillary micro-relief and IBL clearcoat.
-   * Safe & idempotent: caches upgraded materials via __pbrUpgraded flag.
+   * Uses a shared material cache keyed by visual signature for ZERO per-frame shader churn!
    */
   function applyPhotorealismPass(group, T, textures, enabled = true) {
-    if (!group || !T || !T.MeshPhysicalMaterial) return;
+    if (!group || !T || !T.MeshPhysicalMaterial || !enabled) return;
     group.traverse((obj) => {
       if (!obj || !obj.isMesh || !obj.material) return;
       const mat = obj.material;
       if (mat.__pbrUpgraded || mat.isMeshBasicMaterial || mat.isShaderMaterial) return;
       if (!mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) return;
 
-      // Classify material: metallic instrument vs wet biological tissue vs bone/fat/drape
       const isMetal = (mat.metalness || 0) >= 0.55;
       const isTransparentGuide = Boolean(mat.transparent) && (mat.opacity ?? 1) < 0.5;
       if (isTransparentGuide) {
@@ -472,40 +473,53 @@
         return;
       }
 
-      if (!enabled) return;
+      const colorHex = mat.color ? mat.color.getHex() : 0xffffff;
+      const emHex = mat.emissive ? mat.emissive.getHex() : 0x000000;
+      const emInt = Number((mat.emissiveIntensity || 0).toFixed(2));
+      const op = Number((mat.opacity ?? 1).toFixed(2));
+      const cacheKey = `${colorHex}|${emHex}|${emInt}|${Number((mat.roughness ?? 0.5).toFixed(2))}|${isMetal ? 1 : 0}|${mat.transparent ? 1 : 0}|${op}|${mat.side}|${mat.vertexColors ? 1 : 0}|${mat.map ? 'm' : ''}`;
 
-      const c = mat.color ? mat.color.clone() : new T.Color(0xffffff);
-      const hsl = { h: 0, s: 0, l: 0 };
-      c.getHSL(hsl);
-      // Warm red/pink/brown/yellow hues are organic wet tissue; neutral/blue/grey are instruments/sutures/mesh
-      const isBiological = !isMetal && (hsl.h < 0.19 || hsl.h > 0.82) && hsl.s > 0.16;
+      let phys = _physCache.get(cacheKey);
+      if (!phys) {
+        const c = mat.color ? mat.color.clone() : new T.Color(0xffffff);
+        const hsl = { h: 0, s: 0, l: 0 };
+        c.getHSL(hsl);
+        const isBiological = !isMetal && (hsl.h < 0.19 || hsl.h > 0.82) && hsl.s > 0.16;
 
-      const phys = new T.MeshPhysicalMaterial({
-        color: c,
-        roughness: isMetal ? Math.min(mat.roughness, 0.24) : isBiological ? Math.min(mat.roughness, 0.34) : mat.roughness,
-        metalness: isMetal ? Math.max(mat.metalness, 0.88) : mat.metalness,
-        transparent: mat.transparent,
-        opacity: mat.opacity,
-        emissive: mat.emissive ? mat.emissive.clone() : new T.Color(0x000000),
-        emissiveIntensity: mat.emissiveIntensity || 0,
-        side: mat.side,
-        vertexColors: mat.vertexColors,
-        map: mat.map || (isBiological && !mat.vertexColors ? textures?.visceraAlbedo || null : null),
-        bumpMap: mat.bumpMap || (isMetal ? textures?.steelBump : isBiological ? textures?.visceraBump : null),
-        bumpScale: isMetal ? 0.05 : isBiological ? 0.20 : mat.bumpScale || 0.1,
-        roughnessMap: isBiological ? textures?.visceraRoughness || null : mat.roughnessMap || null,
-        clearcoat: isBiological ? 0.88 : isMetal ? 0.28 : 0.12,
-        clearcoatRoughness: isBiological ? 0.11 : 0.22,
-        sheen: isBiological ? 0.26 : 0.0,
-        sheenRoughness: 0.55,
-        sheenColor: isBiological ? new T.Color(0xff7872) : new T.Color(0xffffff),
-        envMapIntensity: isMetal ? 1.65 : isBiological ? 1.42 : 0.85,
-      });
-      phys.__pbrUpgraded = true;
-      phys.__cached = mat.__cached;
+        phys = new T.MeshPhysicalMaterial({
+          color: c,
+          roughness: isMetal ? Math.min(mat.roughness, 0.24) : isBiological ? Math.min(mat.roughness, 0.34) : mat.roughness,
+          metalness: isMetal ? Math.max(mat.metalness, 0.88) : mat.metalness,
+          transparent: mat.transparent,
+          opacity: mat.opacity,
+          emissive: mat.emissive ? mat.emissive.clone() : new T.Color(0x000000),
+          emissiveIntensity: mat.emissiveIntensity || 0,
+          side: mat.side,
+          vertexColors: mat.vertexColors,
+          map: mat.map || (isBiological && !mat.vertexColors ? textures?.visceraAlbedo || null : null),
+          bumpMap: mat.bumpMap || (isMetal ? textures?.steelBump : isBiological ? textures?.visceraBump : null),
+          bumpScale: isMetal ? 0.05 : isBiological ? 0.20 : mat.bumpScale || 0.1,
+          roughnessMap: isBiological ? textures?.visceraRoughness || null : mat.roughnessMap || null,
+          clearcoat: isBiological ? 0.88 : isMetal ? 0.28 : 0.12,
+          clearcoatRoughness: isBiological ? 0.11 : 0.22,
+          sheen: isBiological ? 0.26 : 0.0,
+          sheenRoughness: 0.55,
+          sheenColor: isBiological ? new T.Color(0xff7872) : new T.Color(0xffffff),
+          envMapIntensity: isMetal ? 1.65 : isBiological ? 1.42 : 0.85,
+        });
+        phys.__pbrUpgraded = true;
+        phys.__cached = true;
+        if (_physCache.size > 400) _physCache.clear();
+        _physCache.set(cacheKey, phys);
+      }
+
       if (!mat.__cached && typeof mat.dispose === 'function') mat.dispose();
       obj.material = phys;
     });
+  }
+
+  function getCachedMaterialCount() {
+    return _physCache.size;
   }
 
   const api = {
@@ -517,6 +531,7 @@
     createSteelMaterial,
     createORFloorMaterial,
     applyPhotorealismPass,
+    getCachedMaterialCount,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

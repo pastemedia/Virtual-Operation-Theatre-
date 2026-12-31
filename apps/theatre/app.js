@@ -32,6 +32,7 @@
   const { CLINICAL_REFERENCE } = window.OmegaProcedureSpecs;
   const {
     buildVolumeFromDicomFiles,
+    buildVolumeFromDicomFilesAsync,
     buildSyntheticVolume,
     sampleVolumeHU,
     renderVolumeMpr,
@@ -42,10 +43,11 @@
     parseEcgData,
     renderEcgPaperCanvas,
     parseClinicalReport,
+    parseClinicalReportAsync,
     renderRadiographImage,
     detectMedicalFileKind,
   } = window.OmegaMedicalImport;
-  const { HapticFeedbackEngine, WebXRBridge } = window.OmegaXRHaptics;
+  const { HapticFeedbackEngine, WebXRBridge, ORVoiceAssistant } = window.OmegaXRHaptics;
   const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice, parseDicomSlice } = window.OmegaCT;
@@ -59,6 +61,8 @@
   const pkEngine = new AnesthesiaPKEngine();
   const haptics = new HapticFeedbackEngine();
   const webxr = new WebXRBridge();
+  const voiceAssistant = new ORVoiceAssistant();
+  let activeIsoPreset = 'auto';
   let activeMprPlane = 'axial';
   let volumetricMode = false;
   let activeVolume = null;
@@ -1695,7 +1699,7 @@
                               ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 7.2 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 9.0 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1755,13 +1759,13 @@
       .join('');
     const w = window.open('', '_blank', 'width=900,height=920');
     if (!w) return;
-    w.document.write(`<!doctype html><html><head><title>Omega Virtual OT 7.2 — 12-Specialty Competency Transcript</title>
+    w.document.write(`<!doctype html><html><head><title>Omega Virtual OT 9.0 — 12-Specialty Competency Transcript</title>
       <style>body{font:13px/1.5 system-ui,sans-serif;color:#11202c;max-width:860px;margin:24px auto;padding:0 20px}
       h1{margin:0;color:#092536}table{width:100%;border-collapse:collapse;margin-top:12px}
       th,td{border:1px solid #cfdbe4;padding:7px 9px;text-align:left}th{background:#ebf2f7}
       @media print{button{display:none}}</style></head>
       <body><button onclick="window.print()" style="float:right;padding:7px 14px">Print / Save PDF</button>
-      <h1>Omega Virtual OT 7.2 — 12-Specialty Competency Transcript</h1>
+      <h1>Omega Virtual OT 9.0 — 12-Specialty Competency Transcript</h1>
       <p><b>Trainee / Cohort:</b> ${title} · <b>Autonomous Readiness:</b> ${prog.curriculumCompletionPct}% (${prog.autonomousCount}/${prog.totalSpecialties} Specialties) · <b>Logged Cases:</b> ${prog.totalCases}</p>
       <table><thead><tr><th>Surgical Specialty</th><th>Entrustment Level</th><th>Completed</th><th>Best OSATS</th><th>Mean OSATS</th><th>Safety View %</th></tr></thead><tbody>${rows}</tbody></table>
       <p style="margin-top:18px;font-size:11px;color:#546e80">Synthetic surgical training simulation transcript. Not validated for clinical credentialing or patient care.</p>
@@ -2094,6 +2098,9 @@
 
   function setDeformableMode(enabled) {
     const on = Boolean(enabled);
+    if (on && scene?.volumeMeshMode) {
+      setVolumeMeshMode(false);
+    }
     if (scene) {
       scene.setDeformableMode(on);
       if (on && scene.cameraMode === 'full_body') {
@@ -2115,6 +2122,133 @@
       });
     }
     updateHud();
+  }
+
+  function rebuildVolumeMesh(presetKey = activeIsoPreset) {
+    activeIsoPreset = presetKey || 'auto';
+    if ($('isoPresetSelect')) $('isoPresetSelect').value = activeIsoPreset;
+    const vol =
+      importedMedical.volume?.ok
+        ? importedMedical.volume
+        : activeVolume?.ok
+          ? activeVolume
+          : buildSyntheticVolume(activeProcedure);
+    activeVolume = vol;
+    if (!scene) return { ok: false, error: 'Scene not initialized.' };
+    const res = scene.buildPatientVolumeMesh(vol, activeIsoPreset);
+    if (res.ok) {
+      scene.render(sim, 0);
+      renderAnatomyCallouts(true);
+    }
+    return res;
+  }
+
+  function setVolumeMeshMode(enabled, presetKey = activeIsoPreset) {
+    const on = Boolean(enabled);
+    if (on && scene?.deformableMode) {
+      setDeformableMode(false);
+    }
+    if (on) {
+      const built = rebuildVolumeMesh(presetKey);
+      if (!built.ok) {
+        showAlarm({ level: 'warn', text: `3D Scan Mesh error: ${built.error || 'No volumetric CT/MRI data.'}` });
+        return built;
+      }
+      if (scene) {
+        scene.setVolumeMeshMode(true);
+        if (scene.cameraMode === 'full_body') {
+          setCameraPreset(0, 1.0, 'operate');
+        }
+        scene.render(sim, 0);
+        renderAnatomyCallouts(true);
+      }
+      if ($('volumeMeshBtn')) {
+        $('volumeMeshBtn').textContent = '3D Scan Mesh: ON';
+        $('volumeMeshBtn').classList.add('active-pill');
+      }
+      if ($('isoPresetSelect')) $('isoPresetSelect').hidden = false;
+      const s = built.summary;
+      showAlarm({
+        level: 'ok',
+        text: `3D Patient Scan Mesh active (${s.modality} · ${s.triangleCount.toLocaleString()} tris${s.hasLesionOverlay ? ' · Dual-Shell Cortex + Glowing Lesion' : ''}) — Right-Drag for 360° Orbit!`,
+      });
+      updateHud();
+      return built;
+    } else {
+      if (scene) {
+        scene.setVolumeMeshMode(false);
+        scene.render(sim, 0);
+        renderAnatomyCallouts(true);
+      }
+      if ($('volumeMeshBtn')) {
+        $('volumeMeshBtn').textContent = '3D Scan Mesh: OFF';
+        $('volumeMeshBtn').classList.remove('active-pill');
+      }
+      if ($('isoPresetSelect')) $('isoPresetSelect').hidden = true;
+      updateHud();
+      return { ok: true, active: false };
+    }
+  }
+
+  function executeVoiceCommand(transcript) {
+    const cmd = voiceAssistant.parseCommand(transcript);
+    if (!cmd.matched) {
+      showAlarm({ level: 'warn', text: cmd.label });
+      return cmd;
+    }
+    if (cmd.action === 'anesthesia') {
+      const map = { fluid: 'bolus', vasopressor: 'pressor', epinephrine: 'pressor', blood: 'prbc', fio2: 'fio2' };
+      if (cmd.arg === 'fio2') {
+        pkEngine.setVentilator({ fio2Pct: 100 });
+        if ($('ventFio2')) $('ventFio2').value = 100;
+        if ($('ventFio2Val')) $('ventFio2Val').textContent = '100%';
+        updateVentVitalsLine();
+      } else {
+        const applied = administerAnesthesiaDrug(map[cmd.arg] || 'bolus');
+        if (!applied && sim?.vitals) {
+          // Even during pre-op briefing, acknowledge order cleanly on monitor status
+          if ($('anesthesiaStatus')) $('anesthesiaStatus').textContent = `${cmd.label} queued for induction`;
+        }
+      }
+    } else if (cmd.action === 'body') {
+      if (cmd.arg === 'field') setCameraPreset(0, 1.0, 'operate');
+      else {
+        setCameraPreset(0, 1.0, 'full_body');
+        setBodyMode(cmd.arg === 'xray' ? 'translucent' : cmd.arg);
+      }
+    } else if (cmd.action === 'camera') {
+      if (cmd.arg === 'wide') setCameraPreset(0, 1.0, 'full_body');
+      else if (cmd.arg === 'macro') setCameraPreset(0, 1.4, 'operate');
+      else if (cmd.arg === 'overhead') { setCameraPreset(0, 1.0, 'operate'); scene?.adjustOrbit(0, -0.35); }
+      else if (cmd.arg === 'reset') scene?.resetOrbit();
+    } else if (cmd.action === 'volume3d') {
+      setVolumeMeshMode(!scene?.volumeMeshMode);
+    } else if (cmd.action === 'deformable') {
+      setDeformableMode(!scene?.deformableMode);
+    } else if (cmd.action === 'pbr') {
+      $('pbrQualityBtn')?.click();
+    } else if (cmd.action === 'tool') {
+      const tMap = { cautery: 'hook', clip: 'clipper', scissors: 'shears', suction: 'suction', suture: 'clipper', grasper: 'dissector' };
+      const targetId = tMap[cmd.arg] || 'dissector';
+      if (typeof sim?.selectTool === 'function') {
+        sim.selectTool(targetId);
+        renderToolTray();
+      }
+    } else if (cmd.action === 'workflow') {
+      if (cmd.arg === 'who') {
+        $('checkAllWho')?.click();
+      } else if (cmd.arg === 'cvs') {
+        $('confirmCvsBtn')?.click();
+      }
+    } else if (cmd.action === 'ui' && cmd.arg === 'medical_data') {
+      $('medicalDataBtn')?.click();
+    } else if (cmd.action === 'sim') {
+      if (cmd.arg === 'pause' && !sim.paused) togglePause();
+      if (cmd.arg === 'resume' && sim.paused) togglePause();
+    }
+    showAlarm({ level: 'ok', text: `OR Voice Executed: ${cmd.label}` });
+    updateHud();
+    return cmd;
   }
 
   function addDeformableSuture(x, y) {
@@ -2976,6 +3110,39 @@
         importedMedical.streamEcgLive = Boolean(e.target.checked);
       });
     }
+    if ($('medReconstruct3dBtn')) {
+      $('medReconstruct3dBtn').addEventListener('click', () => {
+        if ($('medicalDataDialog')?.open) $('medicalDataDialog').close();
+        setVolumeMeshMode(true, activeIsoPreset);
+      });
+    }
+    if ($('volumeMeshBtn')) {
+      $('volumeMeshBtn').addEventListener('click', () => {
+        setVolumeMeshMode(!scene?.volumeMeshMode, activeIsoPreset);
+      });
+    }
+    if ($('isoPresetSelect')) {
+      $('isoPresetSelect').addEventListener('change', (e) => {
+        activeIsoPreset = e.target.value || 'auto';
+        if (scene?.volumeMeshMode) {
+          setVolumeMeshMode(true, activeIsoPreset);
+        }
+      });
+    }
+    if ($('voiceCmdBtn')) {
+      $('voiceCmdBtn').addEventListener('click', () => {
+        voiceAssistant.toggle(
+          (cmd, transcript) => {
+            executeVoiceCommand(transcript);
+          },
+          (st) => {
+            $('voiceCmdBtn').classList.toggle('active-pill', Boolean(st.listening));
+            $('voiceCmdBtn').textContent = st.listening ? 'Voice OR: ON' : 'Voice OR';
+            if (st.message) showAlarm({ level: st.listening ? 'ok' : 'warn', text: st.message });
+          }
+        );
+      });
+    }
 
     // Pharmacokinetic Blood Bank, MH Rescue & Ventilator Controls
     if ($('drugPrbcBtn')) $('drugPrbcBtn').addEventListener('click', () => administerAnesthesiaDrug('prbc'));
@@ -3550,6 +3717,9 @@
       if (dx || dy) sim.moveLeft(sim.leftTip[0] + dx, sim.leftTip[1] + dy);
 
       pollGamepad(dt);
+      if (webxr.activeSession) {
+        webxr.pollXRControllers(scene?.renderer, sim, haptics);
+      }
 
       accumulator += dt;
       while (accumulator >= 0.02) {
@@ -3673,11 +3843,11 @@
           summary.push(`${mod} Image (${importedMedical.imageRecord.width}×${importedMedical.imageRecord.height})`);
         } else if (kind === 'pdf') {
           const buf = await file.arrayBuffer();
-          const parsed = parseClinicalReport(buf, file.name);
+          const parsed = await parseClinicalReportAsync(buf, file.name);
           if (importedMedical.pdfUrl) URL.revokeObjectURL(importedMedical.pdfUrl);
           importedMedical.pdfUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
           importedMedical.report = parsed;
-          summary.push(`PDF Report (${file.name})`);
+          summary.push(`PDF Report (${file.name}${parsed.labs.length ? ` · ${parsed.labs.length} labs` : ''})`);
         } else if (kind === 'ecg') {
           const txt = await file.text();
           const ecg = parseEcgData(txt, file.name);
@@ -3722,7 +3892,7 @@
     }
 
     if (dicomBuffers.length) {
-      const volRes = buildVolumeFromDicomFiles(dicomBuffers);
+      const volRes = await buildVolumeFromDicomFilesAsync(dicomBuffers);
       if (volRes.ok) {
         if (importedMedical.imageRecord?.objectUrl) URL.revokeObjectURL(importedMedical.imageRecord.objectUrl);
         importedMedical.imageRecord = null;
@@ -3733,8 +3903,9 @@
         if ($('volumetricMprBtn')) $('volumetricMprBtn').classList.add('active-pill');
         if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
         sim.markCTReviewed();
+        const codecTag = volRes.rleCompressed ? ' · RLE' : volRes.jpegCompressed ? ' · JPEG' : '';
         summary.push(
-          `DICOM ${volRes.modality} (${volRes.cols}×${volRes.rows}×${volRes.depth}${volRes.rleCompressed ? ' · RLE' : ''})`
+          `DICOM ${volRes.modality} (${volRes.cols}×${volRes.rows}×${volRes.depth}${codecTag})`
         );
       } else {
         const parsed = parseDicomSlice(dicomBuffers[0]);
@@ -4021,6 +4192,7 @@
     getPkEngine: () => pkEngine,
     getHaptics: () => haptics,
     getWebXR: () => webxr,
+    getVoiceAssistant: () => voiceAssistant,
     getPerfSnapshot: () => (scene ? scene.getPerfSnapshot() : null),
     getImportedMedical: () => importedMedical,
     importMedicalFiles,
@@ -4032,6 +4204,9 @@
     setInstrumentDepth,
     setFulcrumMode,
     setDeformableMode,
+    setVolumeMeshMode,
+    rebuildVolumeMesh,
+    executeVoiceCommand,
     addDeformableSuture,
     setMprPlane,
     setVolumetricMpr,

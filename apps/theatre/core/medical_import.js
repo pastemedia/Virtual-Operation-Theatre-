@@ -459,28 +459,139 @@
     );
   }
 
-  /** Extract readable text from an uncompressed PDF stream (fallback when displaying real PDFs inline). */
-  function extractPdfPlainText(arrayBuffer) {
-    const bytes = new Uint8Array(arrayBuffer);
-    const len = Math.min(bytes.length, 450_000);
-    let raw = '';
-    for (let i = 0; i < len; i++) {
-      const c = bytes[i];
-      raw += (c >= 32 && c <= 126) || c === 10 || c === 13 ? String.fromCharCode(c) : ' ';
+  /** Decompress a PDF FlateDecode (zlib / raw deflate) byte stream in Browser or Node.js. */
+  async function inflatePdfStream(uint8) {
+    if (!uint8 || uint8.length < 2) return null;
+    if (typeof DecompressionStream !== 'undefined') {
+      for (const fmt of ['deflate', 'deflate-raw']) {
+        try {
+          const ds = new DecompressionStream(fmt);
+          const stream = new Blob([uint8]).stream().pipeThrough(ds);
+          const ab = await new Response(stream).arrayBuffer();
+          if (ab && ab.byteLength > 0) return new Uint8Array(ab);
+        } catch {
+          // Try next deflate format
+        }
+      }
     }
+    if (typeof require === 'function') {
+      try {
+        const zlib = require('zlib');
+        try {
+          const out = zlib.inflateSync(Buffer.from(uint8.buffer, uint8.byteOffset, uint8.byteLength));
+          return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+        } catch {
+          const out = zlib.inflateRawSync(Buffer.from(uint8.buffer, uint8.byteOffset, uint8.byteLength));
+          return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function extractPdfTextTokens(raw) {
     const chunks = [];
-    const btRe = /BT([\s\S]{1,4000}?)ET/g;
+    const unescapePdf = (s) =>
+      s
+        .replace(/\\n/g, ' ')
+        .replace(/\\r/g, ' ')
+        .replace(/\\t/g, ' ')
+        .replace(/\\([()\\])/g, '$1')
+        .trim();
+
+    const btRe = /BT([\s\S]{1,12000}?)ET/g;
     let m;
     while ((m = btRe.exec(raw)) !== null) {
       const inner = m[1];
       const strRe = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
       let sm;
       while ((sm = strRe.exec(inner)) !== null) {
-        const cleaned = sm[1].replace(/\\([()\\])/g, '$1').trim();
-        if (cleaned.length >= 2) chunks.push(cleaned);
+        const cleaned = unescapePdf(sm[1]);
+        if (cleaned.length >= 1) chunks.push(cleaned);
       }
     }
-    return chunks.join(' ');
+    return chunks.join('\n').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  function bytesToAsciiPrintable(bytes, maxLen = 450_000) {
+    const len = Math.min(bytes.length, maxLen);
+    let raw = '';
+    for (let i = 0; i < len; i++) {
+      const c = bytes[i];
+      raw += (c >= 32 && c <= 126) || c === 10 || c === 13 ? String.fromCharCode(c) : ' ';
+    }
+    return raw;
+  }
+
+  /** Extract readable text from an uncompressed PDF stream (sync fallback). */
+  function extractPdfPlainText(arrayBuffer) {
+    const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    return extractPdfTextTokens(bytesToAsciiPrintable(bytes));
+  }
+
+  /**
+   * Async PDF text extractor supporting BOTH uncompressed streams and FlateDecode-compressed
+   * hospital EHR / radiology / lab PDF streams (via browser DecompressionStream or Node zlib).
+   */
+  async function extractPdfPlainTextAsync(arrayBuffer) {
+    const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    const extracted = [];
+
+    // 1. Direct uncompressed BT...ET text
+    const direct = extractPdfTextTokens(bytesToAsciiPrintable(bytes));
+    if (direct) extracted.push(direct);
+
+    // 2. Scan PDF stream ... endstream blocks for FlateDecode compressed content streams
+    const binStr = Array.from(bytes.subarray(0, Math.min(bytes.length, 2_500_000)), (b) => String.fromCharCode(b)).join('');
+    let cursor = 0;
+    let streamCount = 0;
+    while (cursor < binStr.length && streamCount < 64) {
+      const sIdx = binStr.indexOf('stream', cursor);
+      if (sIdx < 0) break;
+      const eIdx = binStr.indexOf('endstream', sIdx + 6);
+      if (eIdx < 0) break;
+      streamCount++;
+
+      // Skip CRLF or LF after 'stream'
+      let dataStart = sIdx + 6;
+      if (bytes[dataStart] === 13 && bytes[dataStart + 1] === 10) dataStart += 2;
+      else if (bytes[dataStart] === 10 || bytes[dataStart] === 13) dataStart += 1;
+
+      // Trim trailing newline before 'endstream'
+      let dataEnd = eIdx;
+      while (dataEnd > dataStart && (bytes[dataEnd - 1] === 10 || bytes[dataEnd - 1] === 13)) dataEnd--;
+
+      const headerWindow = binStr.slice(Math.max(0, sIdx - 320), sIdx);
+      const isFlate = /\/FlateDecode/i.test(headerWindow) || (dataEnd - dataStart >= 2 && bytes[dataStart] === 0x78);
+
+      if (isFlate && dataEnd > dataStart && dataEnd - dataStart <= 1_500_000) {
+        const inflated = await inflatePdfStream(bytes.subarray(dataStart, dataEnd));
+        if (inflated && inflated.length > 0) {
+          const textFromStream = extractPdfTextTokens(bytesToAsciiPrintable(inflated, 600_000));
+          if (textFromStream) extracted.push(textFromStream);
+        }
+      }
+      cursor = eIdx + 9;
+    }
+
+    return extracted.join('\n').replace(/\n+/g, '\n').trim();
+  }
+
+  /** Async wrapper around parseClinicalReport that also decompresses FlateDecode hospital PDFs. */
+  async function parseClinicalReportAsync(content, filename = 'report.txt', opts = {}) {
+    const lower = String(filename || '').toLowerCase();
+    const isBinaryPdf = content instanceof ArrayBuffer || content instanceof Uint8Array;
+    if (isBinaryPdf || lower.endsWith('.pdf')) {
+      const pdfText = isBinaryPdf ? await extractPdfPlainTextAsync(content) : String(content || '');
+      const parsed = parseClinicalReport(pdfText, filename, { ...opts, forcePdf: true });
+      parsed.kind = 'pdf_report';
+      parsed.isPdf = true;
+      parsed.reportFormat = pdfText ? 'PDF Medical Report (FlateDecode Text)' : 'PDF Medical Report';
+      return parsed;
+    }
+    return parseClinicalReport(content, filename, opts);
   }
 
   /** Parse real clinical reports: HL7 FHIR R4 JSON, HL7 v2 (.hl7), Lab CSV/TSV, Free-Text Notes, or PDF text. */
@@ -498,7 +609,7 @@
     const vitals = {};
     const labs = [];
     const labMap = {};
-    let reportFormat = lower.endsWith('.pdf') ? 'PDF Medical Report' : 'Clinical Text Report';
+    let reportFormat = lower.endsWith('.pdf') || opts.forcePdf ? 'PDF Medical Report' : 'Clinical Text Report';
     let impression = '';
 
     const pushLab = (key, name, value, unit = '', refRange = '', explicitFlag = '') => {
@@ -769,8 +880,11 @@
     parseNiftiVolume,
     parseEcgData,
     renderEcgPaperCanvas,
+    inflatePdfStream,
     extractPdfPlainText,
+    extractPdfPlainTextAsync,
     parseClinicalReport,
+    parseClinicalReportAsync,
     renderRadiographImage,
     detectMedicalFileKind,
   };

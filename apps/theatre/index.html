@@ -54,6 +54,7 @@
       <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
       <button id="pbrQualityBtn" class="active-pill" title="Toggle Photorealistic PBR Rendering (OR IBL environment map, ACES filmic tone mapping, wet serosal clearcoat &amp; soft shadows)">Photo PBR: ON</button>
       <button id="webxrBtn" title="Enter Stereoscopic WebXR VR Operating Theatre (when headset connected)">WebXR VR</button>
+      <button id="voiceCmdBtn" title="Hands-Free Sterile OR Voice Assistant (Web Speech API: e.g. 'give fluids', 'show drapes', '3D scan')">Voice OR</button>
       <button id="sutureLabBtn" title="Interactive Freehand Multi-Layer Scalpel Incision &amp; Curved-Needle Suturing Lab">Suture Lab</button>
       <button id="attendingAuthBtn" title="Unlock Attending Instructor PIN (default 2026) for signed evaluations">Role: Resident</button>
       <button id="pauseBtn" title="Pause simulation (P)">Pause</button>
@@ -124,6 +125,15 @@
           <button id="deformableModeBtn" title="Toggle real-time 1,008-vertex 3D Deformable Soft-Tissue Cut &amp; Suture mode inside the OR viewport">3D Soft Tissue: OFF</button>
           <button id="deformableSutureBtn" hidden title="Place a 3D braided suture stitch across the incised deformable wound">3D Suture Stitch</button>
           <button id="deformableResetBtn" hidden title="Reset 3D deformable soft-tissue mesh">Reset Tissue</button>
+          <button id="volumeMeshBtn" title="Reconstruct a real-time 3D iso-surface anatomical mesh directly from the active or imported CT/MRI volume">3D Scan Mesh: OFF</button>
+          <select id="isoPresetSelect" hidden aria-label="3D CT/MRI Iso-Surface Preset" style="padding:3px 6px;font-size:11px">
+            <option value="auto" selected>Iso: Auto Modality</option>
+            <option value="bone">CT Bone (&gt;250 HU)</option>
+            <option value="vessels">CT Vessels / Contrast (&gt;135 HU)</option>
+            <option value="organs">CT Organs (&gt;25 HU)</option>
+            <option value="mri_cortex">MRI Cortex + Lesion Shell</option>
+            <option value="mri_lesion">MRI Hyperintense Lesion Only</option>
+          </select>
         </div>
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
@@ -648,6 +658,7 @@
           <label>Bright <input id="medImgBright" type="range" min="0.4" max="2.0" step="0.05" value="1.0" style="width:68px;accent-color:#4de8cf"></label>
           <label>Contrast <input id="medImgContrast" type="range" min="0.4" max="2.5" step="0.05" value="1.0" style="width:68px;accent-color:#4de8cf"></label>
           <label><input id="medImgInvert" type="checkbox"> Invert X-Ray</label>
+          <button type="button" id="medReconstruct3dBtn" class="primary" style="margin-left:auto;padding:4px 9px;font-size:11px" title="Extract 3D iso-surface anatomical mesh from imported CT/MRI and open inside WebGL OR">Reconstruct 3D Mesh in OR</button>
         </div>
       </div>
 
