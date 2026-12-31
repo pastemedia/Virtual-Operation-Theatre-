@@ -547,6 +547,60 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
 .milestone-card .m-level.Remediation { background: #31121a; color: #ff949f; border: 1px solid #a83242; }
 .milestone-card .m-level.NotStarted { background: #122230; color: #83a0b5; border: 1px solid #264054; }
 
+.anatomy-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+}
+.anat-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 9.5px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.45px;
+  white-space: nowrap;
+  background: rgba(5, 16, 25, 0.82);
+  border: 1px solid rgba(110, 188, 224, 0.65);
+  color: #bce4ff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.anat-pin.target {
+  border-color: rgba(77, 232, 207, 0.85);
+  color: #6ef6df;
+  background: rgba(6, 30, 32, 0.86);
+}
+.anat-pin.danger {
+  border-color: rgba(255, 92, 112, 0.88);
+  color: #ff9ea8;
+  background: rgba(44, 10, 16, 0.88);
+}
+
+.debrief-coach-grid {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 10px;
+  align-items: stretch;
+}
+.radar-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid #213e54;
+  background: #081622;
+}
+.coach-list {
+  margin: 4px 0 6px 16px;
+  padding: 0;
+  font-size: 12px;
+  color: #cfe4f2;
+}
+.coach-list li { margin-bottom: 3px; }
+
 .disclaimer-bar {
   text-align: center;
   font-size: 11px;
@@ -561,4 +615,5 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
   .tray-bar { grid-template-columns: repeat(3, 1fr); }
   .domain-grid { grid-template-columns: 1fr; }
   .curriculum-grid { grid-template-columns: repeat(2, 1fr); }
+  .debrief-coach-grid { grid-template-columns: 1fr; }
 }

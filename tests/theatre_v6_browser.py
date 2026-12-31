@@ -43,15 +43,33 @@ def main() -> int:
                 page.goto(base + "/", wait_until="networkidle")
                 page.wait_for_selector("#scopeCanvas")
 
-                # 1. Verify Pre-Op CT scrubber & WHO Time-Out
+                # 1. Verify Full-Body 3D Supine Patient Rendering, Pre-Op CT scrubber & WHO Time-Out
+                page.wait_for_timeout(180)
+                initial_cam_mode = page.evaluate("() => window.__omegaTheatre.getScene()?.cameraMode")
+                assert initial_cam_mode == "full_body", f"Expected full_body default camera mode, got {initial_cam_mode}"
+                full_body_pins = page.locator("#anatomyOverlay .anat-pin").count()
+                assert full_body_pins >= 3, f"Expected full-body clinical landmarks, got {full_body_pins}"
+
                 page.locator("#ctSlice").fill("13")
                 page.locator("#ctSlice").dispatch_event("input")
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "01_briefing_ct_who.png"))
+                    page.screenshot(path=str(screenshot_dir / "37_full_body_supine_patient.png"))
+
+                # Verify Translucent Internal Anatomy mode (skeleton, ribcage, lungs, pulsing heart, GI viscera)
+                page.select_option("#bodyModeSelect", "translucent")
+                page.wait_for_timeout(180)
+                assert page.evaluate("() => window.__omegaTheatre.getScene()?.bodyMode") == "translucent"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "38_full_body_translucent_anatomy.png"))
+                page.select_option("#bodyModeSelect", "full")
+                page.wait_for_timeout(100)
 
                 page.click("#checkAllWho")
                 page.click("#startOpBtn")
                 page.wait_for_selector("#operativePane:not([hidden])")
+                op_cam_mode = page.evaluate("() => window.__omegaTheatre.getScene()?.cameraMode")
+                assert op_cam_mode == "operate", f"Expected operate camera mode after startOpBtn, got {op_cam_mode}"
 
                 # 2. Retract Hartmann's pouch & dissect all 6 Calot's triangle zones via UI + engine clock
                 page.click("#autoRetractBtn")
@@ -993,6 +1011,8 @@ def main() -> int:
                 )
                 page.click("#verifyTtfmBtn")
                 page.wait_for_timeout(140)
+                callout_count = page.locator("#anatomyOverlay .anat-pin").count()
+                assert callout_count >= 3, f"Expected >= 3 live 3D anatomy callout pins on CABG field, got {callout_count}"
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "34_cabg_beating_heart_ttfm.png"))
 
@@ -1002,14 +1022,22 @@ def main() -> int:
                 cabg_score = page.locator("#debriefScore").text_content()
                 cabg_tier = page.locator("#debriefTier").text_content()
                 assert "/100" in cabg_score, f"Unexpected CABG OSATS score: {cabg_score}"
+                coach_summary = page.locator("#coachSummary").text_content() or ""
+                assert len(coach_summary) > 15, f"Expected Attending Coach summary in Debrief, got: {coach_summary}"
+                assert page.locator("#launchRecommendedDrillBtn").is_visible(), "Expected 1-Click Launch Next Drill button"
+                page.wait_for_timeout(140)
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "36_debrief_radar_coach.png"))
                 page.click("#closeDebriefBtn")
 
-                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (12/12 Specialties) in balanced 6x2 grid + Print Transcript!
+                # Verify Surgeon Log & Curriculum now shows 100% Autonomous (12/12 Specialties) + Cohort Leaderboard + Print Transcript!
                 page.click("#portfolioBtn")
                 page.wait_for_selector("#portfolioDialog[open]")
                 curr_badge = page.locator("#curriculumCompletionBadge").text_content()
                 assert "100% Autonomous (12/12 Specialties)" in curr_badge, f"Unexpected 12/12 curriculum badge: {curr_badge}"
                 assert page.locator("#printTranscriptBtn").is_visible(), "Expected Print Transcript button visible in Portfolio"
+                lb_rows = page.locator("#cohortLeaderboardBody tr").count()
+                assert lb_rows >= 2, f"Expected >= 2 surgeons in Cohort Leaderboard, got {lb_rows}"
                 page.wait_for_timeout(140)
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "35_curriculum_12_specialties.png"))
@@ -1032,10 +1060,11 @@ def main() -> int:
 
         assert not errors, f"Browser console/page errors: {errors}"
         print(
-            f"PASS Omega Virtual OT 7.1 Playwright E2E -> Chole {score_text} + Append {app_score} + "
+            f"PASS Omega Virtual OT 7.2 Playwright E2E -> Chole {score_text} + Append {app_score} + "
             f"Vascular {vasc_score} + Hernia {hernia_score} + Thoracostomy {thor_score} + "
             f"Sleeve {gast_score} + Cric {cric_score} + Colon {col_score} + Neuro {neuro_score} + "
             f"OB/GYN {ob_score} + Ortho {ortho_score} + CABG {cabg_score} ({cabg_tier}) + "
+            f"3D Callouts ({callout_count}) + OSATS Radar/Coach + Leaderboard ({lb_rows}) + "
             f"Transcript + Curriculum ({curr_badge}), SQLite verified"
         )
     return 0

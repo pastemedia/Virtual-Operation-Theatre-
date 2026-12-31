@@ -9,6 +9,8 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.showGuides = true;
+      this.cameraMode = 'full_body'; // 'full_body' | 'operate'
+      this.bodyMode = 'full'; // 'full' | 'translucent' | 'draped'
       this.clock = 0;
       const T = root.THREE;
       if (!T) {
@@ -16,36 +18,46 @@
       }
       this.T = T;
       this.scene = new T.Scene();
-      this.scene.background = new T.Color(0x0b070a);
-      this.scene.fog = new T.FogExp2(0x140b0e, 0.0045);
+      this.scene.background = new T.Color(0x061018);
+      this.scene.fog = new T.FogExp2(0x061018, 0.0011);
 
-      this.camera = new T.PerspectiveCamera(36, 16 / 10, 1, 300);
-      this.camera.position.set(0, -4, 78);
-      this.camera.lookAt(0, 2, 0);
+      this.camera = new T.PerspectiveCamera(38, 16 / 10, 1, 540);
+      this.camera.position.set(0, -14, 195);
+      this.camera.lookAt(0, 0, -10);
 
       this.renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.toneMapping = T.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.12;
+      this.renderer.toneMappingExposure = 1.15;
 
-      // Laparoscopic xenon headlamp + warm cavity ambient lighting
-      this.scopeLight = new T.PointLight(0xfff4e8, 2.8, 160, 1.2);
-      this.scopeLight.position.set(0, -2, 62);
-      this.keyLight = new T.DirectionalLight(0xffead8, 1.25);
-      this.keyLight.position.set(-22, 32, 55);
-      this.hemiLight = new T.HemisphereLight(0xffdfe0, 0x3b1a22, 0.9);
-      this.scene.add(this.scopeLight, this.keyLight, this.hemiLight);
+      // Overhead OR dual surgical lamps + endoscopic xenon headlamp + ambient cavity bounce
+      this.scopeLight = new T.PointLight(0xfff4e8, 2.4, 210, 1.0);
+      this.scopeLight.position.set(0, -2, 76);
+      this.keyLight = new T.DirectionalLight(0xfff0e2, 1.35);
+      this.keyLight.position.set(-24, 34, 110);
+      this.orFillLight = new T.DirectionalLight(0xd9f0ff, 0.72);
+      this.orFillLight.position.set(32, -28, 130);
+      this.hemiLight = new T.HemisphereLight(0xeef6ff, 0x223648, 0.95);
+      this.scene.add(this.scopeLight, this.keyLight, this.orFillLight, this.hemiLight);
 
       // Procedural organic micro-relief texture for wet tissue sheen
       this.tissueBump = this._createTissueTexture();
       this.smokeTexture = this._createSmokeTexture();
 
+      // Full-Body 3D Supine Patient & Operating Room Table Rig (always present behind/around operative site!)
+      this.bodyRig = root.OmegaBody3D ? new root.OmegaBody3D.FullBodyPatientRig(T, this.tissueBump) : null;
+      if (this.bodyRig) {
+        this.scene.add(this.bodyRig.root);
+      }
+
+      this.operativeGroup = new T.Group();
       this.anatomyGroup = new T.Group();
       this.dynamicGroup = new T.Group();
       this.guidesGroup = new T.Group();
       this.toolsGroup = new T.Group();
       this.fxGroup = new T.Group();
-      this.scene.add(this.anatomyGroup, this.dynamicGroup, this.guidesGroup, this.toolsGroup, this.fxGroup);
+      this.operativeGroup.add(this.anatomyGroup, this.dynamicGroup, this.guidesGroup, this.toolsGroup, this.fxGroup);
+      this.scene.add(this.operativeGroup);
 
       this._buildCavityBackdrop();
       this._buildStaticLiverAndCBD();
@@ -57,6 +69,15 @@
       this.lastCaseId = null;
 
       this.resize();
+    }
+
+    setCameraMode(mode) {
+      this.cameraMode = mode === 'full_body' ? 'full_body' : 'operate';
+    }
+
+    setBodyMode(mode) {
+      this.bodyMode = ['full', 'translucent', 'draped'].includes(mode) ? mode : 'full';
+      if (this.bodyRig) this.bodyRig.applyMode(this.bodyMode);
     }
 
     _createTissueTexture() {
@@ -100,28 +121,18 @@
 
     _buildCavityBackdrop() {
       const T = this.T;
-      const wall = new T.PlaneGeometry(170, 120, 48, 36);
-      const pos = wall.attributes.position;
-      const colors = [];
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const r = Math.hypot(x * 0.72, y);
-        const fold = Math.sin(r * 0.28 + x * 0.08) * 1.6 + Math.cos(y * 0.22 - x * 0.11) * 0.9;
-        pos.setZ(i, -16 + Math.min(8, r * 0.12) + fold);
-        const shade = 0.28 + 0.45 * Math.min(1, r / 65);
-        colors.push(0.42 * shade, 0.13 * shade, 0.14 * shade);
-      }
-      wall.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-      wall.computeVertexNormals();
+      // Recessed circular surgical cavity backdrop (sits inside patient's surgical window without obscuring full body!)
+      const wall = new T.CircleGeometry(21.5, 48);
       const mat = new T.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.48,
+        color: 0x3b1318,
+        roughness: 0.54,
         metalness: 0.04,
         bumpMap: this.tissueBump,
-        bumpScale: 0.35,
+        bumpScale: 0.28,
       });
-      this.scene.add(new T.Mesh(wall, mat));
+      this.cavityBackdropMesh = new T.Mesh(wall, mat);
+      this.cavityBackdropMesh.position.set(0, 0, -5.6);
+      this.operativeGroup.add(this.cavityBackdropMesh);
     }
 
     _buildStaticLiverAndCBD() {
@@ -277,21 +288,53 @@
     render(sim, dt = 0.016) {
       this.clock += dt;
       const T = this.T;
+      const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
+      const isFullBody = this.cameraMode === 'full_body';
 
-      // Update camera from scope tilt & zoom
+      // Update Full-Body Supine Human Patient & OR Table Rig
+      if (this.bodyRig) {
+        this.bodyRig.update(sim, this.clock, pulsePhase, isFullBody);
+      }
+
+      // Keep Full-Body view anatomically pristine during pre-op briefing & Translucent internal-anatomy inspection,
+      // and show a compact inset operative window when toggling Full-Body mid-operation
+      const hideOpInFullBody = isFullBody && (sim.phase === 'briefing' || this.bodyMode === 'translucent');
+      this.operativeGroup.visible = !hideOpInFullBody;
+      if (isFullBody) {
+        this.operativeGroup.scale.setScalar(0.26);
+        this.operativeGroup.position.set(0, 0, -4.6);
+      } else {
+        this.operativeGroup.scale.setScalar(1.0);
+        this.operativeGroup.position.set(0, 0, 0);
+      }
+
+      // Update camera from mode, scope tilt & zoom
       const tiltRad = (sim.scopeTilt * Math.PI) / 180;
-      const dist = 78 / (sim.scopeZoom || 1);
-      this.camera.position.set(Math.sin(tiltRad) * 14, -4 + Math.sin(tiltRad) * 4, dist);
-      this.camera.lookAt(0, 2, 0);
-      this.scopeLight.intensity = 1.6 + (sim.lampIntensity / 100) * 2.4;
+      const zoom = sim.scopeZoom || 1;
+      if (isFullBody && this.bodyRig) {
+        const c = this.bodyRig.getBodyCenterWorld();
+        const isHorizontal = Math.abs(c.rotZ) > 0.1;
+        const baseDist = isHorizontal ? 148 : 194;
+        const dist = baseDist / Math.max(0.55, Math.min(1.65, zoom));
+        this.camera.position.set(c.x + Math.sin(tiltRad) * 28, c.y - 16 + Math.sin(tiltRad) * 6, dist);
+        this.camera.lookAt(c.x, c.y + 1, -10);
+      } else {
+        const dist = 84 / zoom;
+        this.camera.position.set(Math.sin(tiltRad) * 14, -4 + Math.sin(tiltRad) * 4, dist);
+        this.camera.lookAt(0, 2, 0);
+      }
+      this.scopeLight.intensity = 1.6 + (sim.lampIntensity / 100) * 2.2;
 
       // Rebuild dynamic anatomical structures smoothly each frame
       this._clearGroup(this.dynamicGroup);
       this._clearGroup(this.guidesGroup);
       this._clearGroup(this.toolsGroup);
 
-      const pulsePhase = Math.sin(this.clock * ((sim.vitals.hr || 74) / 60) * Math.PI * 2);
-      this.anatomyGroup.visible = !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
+      const isLaparoscopicAbd = !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
+      if (this.cavityBackdropMesh) {
+        this.cavityBackdropMesh.visible = isLaparoscopicAbd && !isFullBody;
+      }
+      this.anatomyGroup.visible = !isFullBody && !['appendectomy', 'vascular', 'hernia', 'thoracostomy', 'gastrectomy', 'cricothyroidotomy', 'colectomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType);
       if (sim.procedureType === 'appendectomy') {
         this._renderAppendectomyField(sim, pulsePhase);
       } else if (sim.procedureType === 'vascular') {
@@ -352,12 +395,15 @@
         sp.position.y = ((this.clock * 3.2 + i * 5) % 34) - 14;
       }
 
-      // 10. Articulated Laparoscopic Instruments (Left Grasper + Right Working Tool)
-      this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
-      this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
+      // 10. Articulated Surgical Instruments (hidden in Full-Body panorama so entire patient is unobstructed!)
+      this.toolsGroup.visible = !isFullBody;
+      if (!isFullBody) {
+        this._renderLeftGrasper(sim.leftTip, sim.leftGrasping);
+        this._renderRightTool(sim.rightTip, sim.rightTool, sim.rightActive, sim.jawAngle);
+      }
 
       // Cautery spark glow
-      if (sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType)) {
+      if (!isFullBody && sim.rightActive && sim.rightTool === 'hook' && !['vascular', 'thoracostomy', 'cricothyroidotomy', 'craniotomy', 'cesarean', 'orthopedics', 'cabg'].includes(sim.procedureType)) {
         this.sparkLight.position.set(sim.rightTip[0], sim.rightTip[1], 4);
         this.sparkLight.intensity = 2.6 + Math.random() * 1.8;
       } else {
@@ -375,13 +421,13 @@
       const artFrac = sim.anatomy.arteriotomySites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.arteriotomySites.length);
       const shuntFrac = sim.anatomy.shuntSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.shuntSites.length);
 
-      // 1. Median Sternotomy Pericardial Well & Stainless Steel Sternal Retractor Blades
-      const drape = new T.Mesh(
-        new T.PlaneGeometry(78, 56),
-        new T.MeshStandardMaterial({ color: 0x0b2a3c, roughness: 0.8 })
+      // 1. Recessed Median Sternotomy Pericardial Well & Stainless Steel Sternal Retractor Blades
+      const well = new T.Mesh(
+        new T.CircleGeometry(21.5, 42),
+        new T.MeshStandardMaterial({ color: 0x160910, roughness: 0.82 })
       );
-      drape.position.set(0, 0, -5.2);
-      this.dynamicGroup.add(drape);
+      well.position.set(0, 0, -5.2);
+      this.dynamicGroup.add(well);
 
       for (const sx of [-23, 23]) {
         const blade = new T.Mesh(
@@ -538,13 +584,15 @@
       const reamFrac = sim.anatomy.reamingSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.reamingSites.length);
       const disp = 1 - redFrac; // 1 = shortened/varus displaced; 0 = anatomically reduced
 
-      // 1. Sterile Orthopedic Thigh Drape (or Dark C-Arm Image Intensifier X-Ray Backdrop!)
-      const drape = new T.Mesh(
-        new T.PlaneGeometry(78, 56),
-        new T.MeshStandardMaterial({ color: fluoro ? 0x050a10 : 0x102e42, roughness: 0.82 })
-      );
-      drape.position.set(0, 0, -5.0);
-      this.dynamicGroup.add(drape);
+      // 1. Circular C-Arm Image Intensifier Backdrop (only in Live C-Arm X-Ray mode; otherwise full human leg & body show through!)
+      if (fluoro) {
+        const intensifier = new T.Mesh(
+          new T.CircleGeometry(24.5, 48),
+          new T.MeshStandardMaterial({ color: 0x050a10, roughness: 0.88 })
+        );
+        intensifier.position.set(0, 0, -5.0);
+        this.dynamicGroup.add(intensifier);
+      }
 
       // Soft-tissue thigh envelope (semi-translucent radiograph shadow in C-Arm mode)
       const thighGeo = new T.CapsuleGeometry(13.5, 42, 12, 24);
@@ -727,13 +775,13 @@
       const flapFrac = sim.anatomy.bladderFlapSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.bladderFlapSites.length);
       const uterusScale = sim.uterineToneFirm ? 0.76 : sim.neonateDelivered ? 0.88 : 1.0;
 
-      // 1. Sterile OB/GYN Pfannenstiel Surgical Drape & Retracted Abdominal Wall Ring
-      const drape = new T.Mesh(
-        new T.PlaneGeometry(76, 56),
-        new T.MeshStandardMaterial({ color: 0x0e3346, roughness: 0.78 })
+      // 1. Recessed Pfannenstiel Pelvic Surgical Cavity & Retracted Abdominal Wall Ring
+      const cavity = new T.Mesh(
+        new T.CircleGeometry(21.0, 42),
+        new T.MeshStandardMaterial({ color: 0x260c14, roughness: 0.78 })
       );
-      drape.position.set(0, 0, -4.6);
-      this.dynamicGroup.add(drape);
+      cavity.position.set(0, 0, -4.6);
+      this.dynamicGroup.add(cavity);
 
       const pfannenstiel = new T.Mesh(
         new T.TorusGeometry(20.5, 3.2, 16, 42),
@@ -880,9 +928,9 @@
       const clotFrac = sim.anatomy.clotSites.reduce((a, s) => a + s.progress, 0) / Math.max(1, sim.anatomy.clotSites.length);
       const icpPulse = 0.08 * pulsePhase * (sim.icpMmHg > 22 ? 0.3 : 1.0);
 
-      // 1. Sterile Neurosurgical Drape & Retracted Temporal Scalp Margin
+      // 1. Recessed Neurosurgical Sterile Window & Retracted Temporal Scalp Margin
       const drape = new T.Mesh(
-        new T.PlaneGeometry(76, 56),
+        new T.CircleGeometry(20.0, 42),
         new T.MeshStandardMaterial({ color: 0x0e3346, roughness: 0.78 })
       );
       drape.position.set(0, 0, -4.6);
@@ -1076,9 +1124,9 @@
       const stapled = sim.metrics.staplesFired;
       const driftX = stapled >= 2 ? 3.2 : 0;
 
-      // 1. Retroperitoneal Fascia Bed (darkens dramatically under Near-Infrared ICG Fluorescence mode!)
+      // 1. Recessed Retroperitoneal Fascia Bed (darkens dramatically under Near-Infrared ICG Fluorescence mode!)
       const retroBed = new T.Mesh(
-        new T.PlaneGeometry(76, 54, 10, 8),
+        new T.CircleGeometry(21.5, 42),
         new T.MeshStandardMaterial({
           color: icg ? 0x0b1714 : 0x69343b,
           roughness: 0.56,
@@ -1570,9 +1618,9 @@
       const breath = Math.sin(this.clock * 1.8) * 0.45;
       const expandFrac = Math.max(0.22, Math.min(1.0, (sim.lungExpansionPct || 30) / 100));
 
-      // 1. Deep Intrathoracic Pleural Cavity Backdrop
+      // 1. Recessed Intrathoracic Pleural Cavity Window
       const cavity = new T.Mesh(
-        new T.PlaneGeometry(78, 56),
+        new T.CircleGeometry(20.5, 42),
         new T.MeshStandardMaterial({ color: 0x1e0e14, roughness: 0.72 })
       );
       cavity.position.set(0, 0, -9.5);
@@ -1597,7 +1645,7 @@
       if ((sim.pleuralBloodMl || 0) > 15) {
         const fluidRatio = Math.min(1, sim.pleuralBloodMl / 950);
         const fluid = new T.Mesh(
-          new T.PlaneGeometry(66, 22 * fluidRatio + 3),
+          new T.PlaneGeometry(34, 18 * fluidRatio + 3),
           new T.MeshStandardMaterial({
             color: sim.config.pathology === 'empyema' ? 0xb5aa5c : 0x7a0b17,
             roughness: 0.15,
@@ -1605,14 +1653,14 @@
             opacity: 0.55 + 0.3 * fluidRatio,
           })
         );
-        fluid.position.set(0, -14 + 5 * fluidRatio, -4.6);
+        fluid.position.set(0, -11 + 4 * fluidRatio, -4.6);
         this.dynamicGroup.add(fluid);
       }
 
       // 4. Thoracic Chest Wall Fascia (superior & inferior muscular border around 5th ICS)
-      for (const [yPos, hWall] of [[17, 16], [-16, 17]]) {
+      for (const [yPos, hWall] of [[15, 11], [-14.5, 11]]) {
         const wall = new T.Mesh(
-          new T.PlaneGeometry(78, hWall, 10, 4),
+          new T.PlaneGeometry(36, hWall, 8, 4),
           new T.MeshStandardMaterial({
             color: 0x8d414a,
             roughness: 0.48,
@@ -1755,9 +1803,9 @@
     _renderHerniaField(sim, pulsePhase) {
       const T = this.T;
 
-      // 1. Preperitoneal abdominal wall (superior) & pelvic retroperitoneum (inferior)
+      // 1. Preperitoneal abdominal wall (superior) & pelvic retroperitoneum (inferior) bounded inside groin window
       const supWall = new T.Mesh(
-        new T.PlaneGeometry(78, 30, 12, 6),
+        new T.PlaneGeometry(38, 19, 8, 4),
         new T.MeshStandardMaterial({
           color: 0x8f3f48,
           roughness: 0.46,
@@ -1765,11 +1813,11 @@
           bumpScale: 0.22,
         })
       );
-      supWall.position.set(0, 13.5, -3.4);
+      supWall.position.set(0, 10.5, -3.4);
       this.dynamicGroup.add(supWall);
 
       const infBed = new T.Mesh(
-        new T.PlaneGeometry(78, 28, 12, 6),
+        new T.PlaneGeometry(38, 18, 8, 4),
         new T.MeshStandardMaterial({
           color: 0x73303a,
           roughness: 0.52,
@@ -1777,7 +1825,7 @@
           bumpScale: 0.24,
         })
       );
-      infBed.position.set(0, -14.5, -3.8);
+      infBed.position.set(0, -10.5, -3.8);
       this.dynamicGroup.add(infBed);
 
       // Iliopubic tract (pearly white fibrous horizontal landmark at y = -1)
@@ -2502,6 +2550,148 @@
           );
         }
       }
+    }
+
+    projectToScreen(x, y, z = 0) {
+      const T = this.T;
+      const v = new T.Vector3(x, y, z);
+      v.project(this.camera);
+      if (v.z > 1) return null;
+      return {
+        xPct: (v.x * 0.5 + 0.5) * 100,
+        yPct: (-v.y * 0.5 + 0.5) * 100,
+      };
+    }
+
+    getAnatomyCallouts(sim) {
+      if (!this.showGuides || !sim) return [];
+      const p = sim.procedureType || 'cholecystectomy';
+      const a = sim.anatomy || {};
+      let raw = [];
+
+      if (this.cameraMode === 'full_body' && this.bodyRig) {
+        const T = this.T;
+        this.bodyRig.bodyPivot.updateMatrixWorld(true);
+        const toWorld = (lx, ly, lz) => {
+          const v = new T.Vector3(lx, ly, lz);
+          this.bodyRig.bodyPivot.localToWorld(v);
+          return [v.x, v.y, v.z];
+        };
+        const siteLabel = this.bodyRig.getSiteLabel ? this.bodyRig.getSiteLabel(p) : p.toUpperCase();
+        const bodyModeTag =
+          this.bodyMode === 'translucent'
+            ? 'TRANSLUCENT ANATOMY'
+            : this.bodyMode === 'draped'
+              ? 'STERILE DRAPED'
+              : 'THORAX / 3-LEAD ECG';
+        raw = [
+          { text: `ACTIVE SITE: ${siteLabel.toUpperCase()}`, pos: [0, 0, -2.5], kind: 'target' },
+          { text: 'AIRWAY / ETT', pos: toWorld(0, 46, -4), kind: 'landmark' },
+          { text: 'NIBP CUFF', pos: toWorld(-28, 22, -8), kind: 'landmark' },
+          { text: '18G IV + SpO₂', pos: toWorld(36, 17, -8), kind: 'landmark' },
+          { text: bodyModeTag, pos: toWorld(0, 22, -5), kind: 'landmark' },
+        ];
+        const out = [];
+        for (const item of raw) {
+          const pt = this.projectToScreen(item.pos[0], item.pos[1], item.pos[2]);
+          if (pt && pt.xPct >= 4 && pt.xPct <= 96 && pt.yPct >= 8 && pt.yPct <= 91) {
+            out.push({ text: item.text, kind: item.kind, xPct: pt.xPct, yPct: pt.yPct });
+          }
+        }
+        return out;
+      }
+
+      if (p === 'cabg') {
+        raw = [
+          { text: 'MID-LAD TARGET', pos: [0.0, 2.8, 1.5], kind: 'target' },
+          { text: 'PEDICLED LIMA', pos: [-11.5, 11.2, 1.8], kind: 'landmark' },
+          { text: 'LV FREE WALL / D1', pos: [a.lvFreeWallCenter?.[0] ?? 13.5, (a.lvFreeWallCenter?.[1] ?? -2.0) + 4.4, 2.0], kind: 'danger' },
+          { text: 'PHRENIC / PEDICLE', pos: [a.phrenicPedicleCenter?.[0] ?? -14.5, (a.phrenicPedicleCenter?.[1] ?? 9.5) + 4.8, 2.0], kind: 'danger' },
+        ];
+      } else if (p === 'orthopedics') {
+        raw = [
+          { text: 'FEMORAL SHAFT / IM AXIS', pos: [0, 4.2, 1.6], kind: 'target' },
+          { text: 'GT ENTRY PORTAL', pos: [-13.5, 4.6, 1.6], kind: 'landmark' },
+          { text: 'MEDIAL FEMORAL NV', pos: [a.femoralVascularCenter?.[0] ?? 0, (a.femoralVascularCenter?.[1] ?? -11.5) - 3.6, 2.0], kind: 'danger' },
+          { text: 'SCIATIC / POST. CORTEX', pos: [a.sciaticNerveCenter?.[0] ?? -3.5, (a.sciaticNerveCenter?.[1] ?? 11.5) + 3.8, 2.0], kind: 'danger' },
+        ];
+      } else if (p === 'cesarean') {
+        raw = [
+          { text: 'KERR LUS HYSTEROTOMY', pos: [0, 1.8, 1.8], kind: 'target' },
+          { text: 'BLADDER DOME', pos: [0, -10.8, 1.8], kind: 'danger' },
+          { text: 'L. UTERINE ARTERY', pos: [-12.5, -1.2, 1.8], kind: 'danger' },
+          { text: 'R. UTERINE ARTERY', pos: [12.5, -1.2, 1.8], kind: 'danger' },
+        ];
+      } else if (p === 'craniotomy') {
+        raw = [
+          { text: 'PTERION / EDH WINDOW', pos: [0, 0.8, 1.8], kind: 'target' },
+          { text: 'SUP. SAGITTAL SINUS', pos: [a.sinusCenter?.[0] ?? -12.5, (a.sinusCenter?.[1] ?? 11.5) + 3.5, 2.0], kind: 'danger' },
+          { text: 'TEMPORAL CORTEX RIM', pos: [a.cortexCenter?.[0] ?? 12.5, (a.cortexCenter?.[1] ?? -10.5) - 3.2, 2.0], kind: 'danger' },
+          { text: 'MMA BRANCHES', pos: [2.2, -5.0, 1.6], kind: 'landmark' },
+        ];
+      } else if (p === 'colectomy') {
+        raw = [
+          { text: 'ILEOCOLIC PEDICLE', pos: [-2.0, 2.2, 1.8], kind: 'target' },
+          { text: 'SMV / SMA ROOT', pos: [a.smvCenter?.[0] ?? -13.5, (a.smvCenter?.[1] ?? 7.0) + 4.0, 2.0], kind: 'danger' },
+          { text: 'DUODENUM / R. URETER', pos: [a.duodenumCenter?.[0] ?? -1.5, (a.duodenumCenter?.[1] ?? -11.5) - 3.4, 2.0], kind: 'danger' },
+          { text: 'ASCENDING COLON', pos: [12.5, 4.5, 1.6], kind: 'landmark' },
+        ];
+      } else if (p === 'cricothyroidotomy') {
+        raw = [
+          { text: 'THYROID CARTILAGE', pos: [0, 11.2, 1.4], kind: 'landmark' },
+          { text: 'CRICOTHYROID MEMBRANE', pos: [0, -1.6, 1.8], kind: 'target' },
+          { text: 'L. CAROTID SHEATH', pos: [-11.8, 1.0, 1.8], kind: 'danger' },
+          { text: 'R. CAROTID SHEATH', pos: [11.8, 1.0, 1.8], kind: 'danger' },
+        ];
+      } else if (p === 'gastrectomy') {
+        raw = [
+          { text: '36 Fr BOUGIE AXIS', pos: [-4.5, 4.2, 1.8], kind: 'target' },
+          { text: 'SPLENIC HILUM', pos: [a.spleenCenter?.[0] ?? 15.0, (a.spleenCenter?.[1] ?? 8.0) + 4.0, 2.0], kind: 'danger' },
+          { text: 'INCISURA ANGULARIS', pos: [a.incisuraCenter?.[0] ?? -10.0, (a.incisuraCenter?.[1] ?? -6.5) - 3.2, 2.0], kind: 'danger' },
+          { text: 'GREATER CURVATURE', pos: [7.5, -5.5, 1.6], kind: 'landmark' },
+        ];
+      } else if (p === 'thoracostomy') {
+        raw = [
+          { text: 'SUP. 5TH RIB (SAFE)', pos: [0, -1.8, 1.8], kind: 'target' },
+          { text: '4TH RIB VAN BUNDLE', pos: [0, 8.2, 2.0], kind: 'danger' },
+          { text: 'DIAPHRAGM / LIVER', pos: [0, -12.2, 2.0], kind: 'danger' },
+        ];
+      } else if (p === 'hernia') {
+        raw = [
+          { text: 'COOPER LIGAMENT', pos: [-5.5, 6.2, 1.8], kind: 'target' },
+          { text: 'INF. EPIGASTRIC VESSELS', pos: [0.5, 11.2, 1.6], kind: 'landmark' },
+          { text: 'TRIANGLE OF DOOM', pos: [-5.2, -9.8, 2.0], kind: 'danger' },
+          { text: 'TRIANGLE OF PAIN', pos: [9.5, -9.8, 2.0], kind: 'danger' },
+        ];
+      } else if (p === 'vascular') {
+        raw = [
+          { text: 'ARTERIOTOMY REPAIR', pos: [0, 2.2, 1.8], kind: 'target' },
+          { text: 'PROXIMAL CLAMP', pos: [-11.5, 4.5, 1.6], kind: 'landmark' },
+          { text: 'DISTAL CLAMP', pos: [11.5, 4.5, 1.6], kind: 'landmark' },
+          { text: 'COMPANION VEIN / NERVE', pos: [0, -9.5, 2.0], kind: 'danger' },
+        ];
+      } else if (p === 'appendectomy') {
+        raw = [
+          { text: 'CECUM', pos: [-14.5, 8.5, 1.6], kind: 'landmark' },
+          { text: 'APPENDICEAL BASE', pos: [-4.5, 1.8, 1.8], kind: 'target' },
+          { text: 'RIGHT URETER', pos: [-9.5, -10.5, 2.0], kind: 'danger' },
+        ];
+      } else {
+        raw = [
+          { text: 'GALLBLADDER', pos: [-13.5, 11.8, 1.8], kind: 'landmark' },
+          { text: "CALOT'S TRIANGLE", pos: [0.5, 1.5, 1.8], kind: 'target' },
+          { text: 'COMMON BILE DUCT', pos: [13.5, -6.5, 2.0], kind: 'danger' },
+        ];
+      }
+
+      const out = [];
+      for (const item of raw) {
+        const pt = this.projectToScreen(item.pos[0], item.pos[1], item.pos[2]);
+        if (pt && pt.xPct >= 3 && pt.xPct <= 97 && pt.yPct >= 8 && pt.yPct <= 90) {
+          out.push({ text: item.text, kind: item.kind, xPct: pt.xPct, yPct: pt.yPct });
+        }
+      }
+      return out;
     }
   }
 

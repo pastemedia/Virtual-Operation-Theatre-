@@ -1891,7 +1891,7 @@
 
     return {
       documentType: 'Simulated Operative Note (Non-Clinical Training Record)',
-      version: '7.1.0',
+      version: '7.2.0',
       generatedUtc: new Date().toISOString(),
       surgeon: {
         name: profile.name,

@@ -1,11 +1,7 @@
-// Omega Virtual OT 7.1 — Multi-Specialty Operating Theatre Controller
-// Supports 12 Specialties (36 Clinical Cases): Cholecystectomy, Appendectomy, Vascular Trauma,
-// Inguinal Hernia (TAPP), Emergency Tube Thoracostomy, Laparoscopic Sleeve Gastrectomy,
-// Emergency Surgical Cricothyroidotomy (CICO), Laparoscopic Right Hemicolectomy (CME + ICG NIR),
-// Emergency Burr Hole Craniotomy (Acute EDH), Emergency Cesarean Section & PPH Control,
-// Orthopedic Trauma Intramedullary Femoral Shaft Nailing (ORIF w/ Live C-Arm Fluoroscopy), and
-// Cardiothoracic Off-Pump Coronary Artery Bypass (LIMA-to-LAD w/ TTFM Flowmetry),
-// with Printable 12-Specialty Competency Transcript, Anesthesia Resuscitation & OSCE Circuits.
+// Omega Virtual OT 7.2 — Multi-Specialty Operating Theatre Controller
+// Supports 12 Specialties (36 Clinical Cases) with Live 3D Anatomy Callouts,
+// 6-Axis OSATS Competency Radar & Automated Attending Coach, Multi-Surgeon Cohort Leaderboard,
+// Printable 12-Specialty Competency Transcript, Anesthesia Resuscitation & 5 OSCE Board Circuits.
 (function () {
   'use strict';
 
@@ -24,6 +20,7 @@
   const { evaluateOSATS, buildOperativeNote } = window.OmegaOSATS;
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
+  const { generateCoachingPlan, renderOsatsRadarCanvas, computeCohortLeaderboard } = window.OmegaCoach;
   const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
   const { drawCTSlice } = window.OmegaCT;
@@ -976,6 +973,10 @@
       const fluidLabel = isApp ? `RLQ ${(sim.poolMl + (sim.purulentMl || 0)).toFixed(0)} mL` : `POOL ${sim.poolMl.toFixed(0)} mL`;
       $('hudTelemetry').textContent = `30° SCOPE · TILT ${sim.scopeTilt}° · SMOKE ${Math.round(sim.smoke * 100)}% · ${fluidLabel}`;
     }
+    if (scene && scene.cameraMode === 'full_body') {
+      const bodyLabel = scene.bodyMode === 'translucent' ? 'TRANSLUCENT ANATOMY' : scene.bodyMode === 'draped' ? 'STERILE DRAPED' : 'FULL SKIN';
+      $('hudTelemetry').textContent = `FULL-BODY OR VIEW (${bodyLabel}) · ${$('hudTelemetry').textContent}`;
+    }
 
     const cvs = sim.cvsCriteria;
     const items = isCabg
@@ -1323,20 +1324,45 @@
     ctx.stroke();
   }
 
+  let lastCoachingPlan = null;
+
   async function openDebrief() {
     const record = sim.finishCase();
     lastDebriefRecord = record;
     const surgeon = surgeons.find((s) => s.id === activeSurgeonId) || surgeons[0];
     const assessment = evaluateOSATS(record);
+    const kin = analyzeKinematics(record);
+    const coaching = generateCoachingPlan(record, assessment, kin);
+    lastCoachingPlan = coaching;
     const note = buildOperativeNote(record, surgeon);
+    note.attendingCoaching = coaching;
 
     $('debriefTitle').textContent = `${note.procedure.title}: ${record.caseLabel} (${record.patient.ageSex})`;
-    $('debriefMeta').textContent = `Surgeon: ${surgeon.name} (${surgeon.role}) · Operative Time: ${record.durationS.toFixed(1)} s · EBL: ${record.metrics.eblMl.toFixed(0)} mL · Timeline: ${assessment.verified ? 'Verified ✓' : 'Check warnings'}`;
+    $('debriefMeta').textContent = `Surgeon: ${surgeon.name} (${surgeon.role}) · Operative Time: ${record.durationS.toFixed(1)} s · EBL: ${record.metrics.eblMl.toFixed(0)} mL · Path Economy: ${kin.pathEconomyPct}% · Timeline: ${assessment.verified ? 'Verified ✓' : 'Check warnings'}`;
     $('debriefScore').textContent = assessment.compositeScore !== null ? `${assessment.compositeScore}/100` : 'INCOMPLETE';
 
     const tierEl = $('debriefTier');
     tierEl.textContent = assessment.tier;
     tierEl.className = 'badge ' + (assessment.tier === 'Attending Ready' || assessment.tier === 'Proficient' ? 'live' : assessment.tier === 'Developing' ? 'warn' : 'critical');
+
+    // Render 6-Axis OSATS Competency Radar & Automated Attending Coaching Prescriptions
+    renderOsatsRadarCanvas($('debriefRadarCanvas'), assessment);
+    if ($('coachReadinessBadge')) {
+      $('coachReadinessBadge').textContent = coaching.readinessBadge;
+      $('coachReadinessBadge').className =
+        'badge ' + (coaching.recommendedDrill.mode === 'guided' ? 'warn' : 'live');
+    }
+    if ($('coachSummary')) $('coachSummary').textContent = coaching.summary;
+    if ($('coachStrengths')) {
+      $('coachStrengths').innerHTML = coaching.strengths.map((s) => `<li>${s}</li>`).join('');
+    }
+    if ($('coachPrescriptions')) {
+      $('coachPrescriptions').innerHTML = coaching.prescriptions.map((p) => `<li>${p}</li>`).join('');
+    }
+    if ($('coachDrillRationale')) $('coachDrillRationale').textContent = coaching.recommendedDrill.rationale;
+    if ($('launchRecommendedDrillBtn')) {
+      $('launchRecommendedDrillBtn').textContent = `${coaching.recommendedDrill.label} →`;
+    }
 
     const osceBanner = $('debriefOsceBanner');
     const nextBtn = $('nextCircuitBtn');
@@ -1396,6 +1422,7 @@
     $('opNotePreview').textContent = formatOperativeNoteText(note);
     $('saveStatus').textContent = 'Saving...';
     $('debriefDialog').showModal();
+    $('debriefDialog').scrollTop = 0;
     await saveCompletedCase(record);
     updateHud();
   }
@@ -1488,7 +1515,7 @@
                               ];
     return [
       `================================================================`,
-      `OMEGA VIRTUAL OT 7.1 — SIMULATED OPERATIVE NOTE`,
+      `OMEGA VIRTUAL OT 7.2 — SIMULATED OPERATIVE NOTE`,
       `================================================================`,
       `Date (UTC):       ${note.generatedUtc}`,
       `Surgeon:          ${note.surgeon.name} (${note.surgeon.role})`,
@@ -1548,13 +1575,13 @@
       .join('');
     const w = window.open('', '_blank', 'width=900,height=920');
     if (!w) return;
-    w.document.write(`<!doctype html><html><head><title>Omega Virtual OT 7.1 — 12-Specialty Competency Transcript</title>
+    w.document.write(`<!doctype html><html><head><title>Omega Virtual OT 7.2 — 12-Specialty Competency Transcript</title>
       <style>body{font:13px/1.5 system-ui,sans-serif;color:#11202c;max-width:860px;margin:24px auto;padding:0 20px}
       h1{margin:0;color:#092536}table{width:100%;border-collapse:collapse;margin-top:12px}
       th,td{border:1px solid #cfdbe4;padding:7px 9px;text-align:left}th{background:#ebf2f7}
       @media print{button{display:none}}</style></head>
       <body><button onclick="window.print()" style="float:right;padding:7px 14px">Print / Save PDF</button>
-      <h1>Omega Virtual OT 7.1 — 12-Specialty Competency Transcript</h1>
+      <h1>Omega Virtual OT 7.2 — 12-Specialty Competency Transcript</h1>
       <p><b>Trainee / Cohort:</b> ${title} · <b>Autonomous Readiness:</b> ${prog.curriculumCompletionPct}% (${prog.autonomousCount}/${prog.totalSpecialties} Specialties) · <b>Logged Cases:</b> ${prog.totalCases}</p>
       <table><thead><tr><th>Surgical Specialty</th><th>Entrustment Level</th><th>Completed</th><th>Best OSATS</th><th>Mean OSATS</th><th>Safety View %</th></tr></thead><tbody>${rows}</tbody></table>
       <p style="margin-top:18px;font-size:11px;color:#546e80">Synthetic surgical training simulation transcript. Not validated for clinical credentialing or patient care.</p>
@@ -1657,8 +1684,29 @@
       .join('');
   }
 
+  function renderCohortLeaderboard() {
+    const tbody = $('cohortLeaderboardBody');
+    if (!tbody) return;
+    const ranked = computeCohortLeaderboard(surgeons, savedCases, computeProgression);
+    tbody.innerHTML = ranked
+      .map(
+        (r, idx) => `<tr>
+        <td><b>#${idx + 1}</b></td>
+        <td><b>${r.name}</b></td>
+        <td>${r.role}</td>
+        <td><b style="color:${r.autonomousCount > 0 ? '#65f2d6' : '#92afc4'}">${r.autonomousCount}/${r.totalSpecialties}</b> (${r.curriculumPct}%)</td>
+        <td>${r.completedCount}</td>
+        <td><b>${r.meanScore !== null ? r.meanScore : '—'}</b></td>
+        <td>${r.safetyRatePct !== null ? r.safetyRatePct + '%' : '—'}</td>
+        <td>${r.meanEblMl !== null ? r.meanEblMl + ' mL' : '—'}</td>
+      </tr>`
+      )
+      .join('');
+  }
+
   function renderPortfolioTable() {
     renderCurriculumDashboard();
+    renderCohortLeaderboard();
     const completed = savedCases.filter((c) => c.completed && Number.isFinite(c.compositeScore));
     const avgScore = completed.length
       ? (completed.reduce((s, c) => s + c.compositeScore, 0) / completed.length).toFixed(1)
@@ -1830,6 +1878,38 @@
     return false;
   }
 
+  function syncCameraButtons() {
+    const isFull = scene?.cameraMode === 'full_body';
+    if ($('camFullBodyBtn')) $('camFullBodyBtn').classList.toggle('active-pill', isFull);
+    if ($('camOverviewBtn')) $('camOverviewBtn').classList.toggle('active-pill', !isFull && (sim?.scopeZoom || 1) < 1.25);
+    if ($('camCloseupBtn')) $('camCloseupBtn').classList.toggle('active-pill', !isFull && (sim?.scopeZoom || 1) >= 1.25);
+  }
+
+  function setCameraPreset(tilt, zoom, mode) {
+    if (scene && mode) {
+      scene.setCameraMode(mode);
+    }
+    sim.scopeTilt = tilt;
+    sim.scopeZoom = zoom;
+    $('scopeTilt').value = tilt;
+    $('scopeTiltVal').textContent = `${tilt}°`;
+    $('scopeZoom').value = zoom;
+    syncCameraButtons();
+    renderAnatomyCallouts(true);
+    updateHud();
+  }
+
+  function setBodyMode(mode) {
+    const clean = ['full', 'translucent', 'draped'].includes(mode) ? mode : 'full';
+    if ($('bodyModeSelect')) $('bodyModeSelect').value = clean;
+    if (scene) {
+      scene.setBodyMode(clean);
+      scene.render(sim, 0);
+      renderAnatomyCallouts(true);
+    }
+    updateHud();
+  }
+
   function startNewCase(caseId, procedureId) {
     if (procedureId && PROCEDURES[procedureId]) {
       activeProcedure = procedureId;
@@ -1848,6 +1928,12 @@
     audio.setSuction(false);
     $('alarmBanner').hidden = true;
     $('pauseBtn').textContent = 'Pause';
+    if (scene) {
+      scene.setCameraMode('full_body');
+      syncCameraButtons();
+      scene.render(sim, 0);
+      renderAnatomyCallouts(true);
+    }
     renderCaseSelector();
     renderBriefing();
     renderToolTray();
@@ -1913,6 +1999,8 @@
       } else if (e.code === 'KeyE') {
         sim.setJawAngle(sim.jawAngle + 5);
         updateHud();
+      } else if (e.code === 'KeyB') {
+        setCameraPreset(0, 1.0, scene?.cameraMode === 'full_body' ? 'operate' : 'full_body');
       } else if (e.code === 'KeyP') {
         togglePause();
       } else if (e.code === 'KeyM') {
@@ -1959,6 +2047,7 @@
       audio.ensureContext();
       if (sim.completeWhoTimeOut()) {
         audio.playAlarm('ok');
+        setCameraPreset(0, 1.0, 'operate');
         switchSidebarTab('operative');
         updateHud();
       }
@@ -2083,17 +2172,17 @@
     $('scopeZoom').addEventListener('input', (e) => {
       sim.scopeZoom = Number(e.target.value);
     });
-    const setCameraPreset = (tilt, zoom) => {
-      sim.scopeTilt = tilt;
-      sim.scopeZoom = zoom;
-      $('scopeTilt').value = tilt;
-      $('scopeTiltVal').textContent = `${tilt}°`;
-      $('scopeZoom').value = zoom;
-      updateHud();
-    };
-    $('camOverviewBtn').addEventListener('click', () => setCameraPreset(0, 1.0));
-    $('camCloseupBtn').addEventListener('click', () => setCameraPreset(0, 1.4));
-    $('camAngledBtn').addEventListener('click', () => setCameraPreset(sim.scopeTilt <= 0 ? 20 : -20, 1.15));
+    if ($('camFullBodyBtn')) {
+      $('camFullBodyBtn').addEventListener('click', () => setCameraPreset(0, 1.0, 'full_body'));
+    }
+    $('camOverviewBtn').addEventListener('click', () => setCameraPreset(0, 1.0, 'operate'));
+    $('camCloseupBtn').addEventListener('click', () => setCameraPreset(0, 1.4, 'operate'));
+    $('camAngledBtn').addEventListener('click', () =>
+      setCameraPreset(sim.scopeTilt <= 0 ? 20 : -20, 1.15, scene ? scene.cameraMode : 'operate')
+    );
+    if ($('bodyModeSelect')) {
+      $('bodyModeSelect').addEventListener('change', (e) => setBodyMode(e.target.value));
+    }
 
     $('confirmCvsBtn').addEventListener('click', () => {
       if (sim.confirmCVS()) {
@@ -2143,6 +2232,7 @@
       scene.showGuides = !scene.showGuides;
       $('toggleGuides').textContent = `Guides: ${scene.showGuides ? 'ON' : 'OFF'}`;
       $('toggleGuides').classList.toggle('active-pill', scene.showGuides);
+      renderAnatomyCallouts(true);
     });
 
     $('toggleAudio').addEventListener('click', toggleAudio);
@@ -2150,6 +2240,31 @@
     $('finishOpBtn').addEventListener('click', openDebrief);
 
     $('closeDebriefBtn').addEventListener('click', () => $('debriefDialog').close());
+    if ($('launchRecommendedDrillBtn')) {
+      $('launchRecommendedDrillBtn').addEventListener('click', () => {
+        if (!lastCoachingPlan?.recommendedDrill) return;
+        const drill = lastCoachingPlan.recommendedDrill;
+        $('debriefDialog').close();
+        if (drill.mode === 'blind_osce') {
+          launchOsceExam({
+            id: 'coach_osce_' + Date.now(),
+            title: `Attending Coach Blind OSCE — ${PROCEDURES[drill.procedureType]?.title || drill.procedureType}`,
+            procedureType: drill.procedureType,
+            caseId: drill.caseId,
+            timeLimitS: 210,
+            passingScore: 85,
+            guidesAllowed: false,
+            autoRetractAllowed: false,
+            crisisAtS: 0,
+            author: 'Attending Coach',
+          });
+        } else {
+          exitOsceExam();
+          startNewCase(drill.caseId, drill.procedureType);
+          showAlarm({ level: 'ok', text: `Attending Coach launched: ${drill.label}` });
+        }
+      });
+    }
     $('nextCircuitBtn').addEventListener('click', () => {
       if (!activeCircuit) return;
       const nextIdx = activeCircuit.index + 1;
@@ -2571,6 +2686,28 @@
   let lastFrameMs = performance.now();
   let accumulator = 0;
   let hudTick = 0;
+  let lastCalloutKey = '';
+
+  function renderAnatomyCallouts(force = false) {
+    const overlay = $('anatomyOverlay');
+    if (!overlay || !scene) return;
+    const callouts = scene.getAnatomyCallouts(sim);
+    const key = callouts
+      .map((c) => `${c.text}:${c.kind}:${c.xPct.toFixed(1)},${c.yPct.toFixed(1)}`)
+      .join('|');
+    if (!force && key === lastCalloutKey) return;
+    lastCalloutKey = key;
+    if (!callouts.length) {
+      overlay.innerHTML = '';
+      return;
+    }
+    overlay.innerHTML = callouts
+      .map(
+        (c) =>
+          `<span class="anat-pin ${c.kind}" style="left:${c.xPct.toFixed(1)}%;top:${c.yPct.toFixed(1)}%">${c.text}</span>`
+      )
+      .join('');
+  }
 
   function animate(nowMs) {
     const dt = Math.min(0.05, (nowMs - lastFrameMs) / 1000);
@@ -2613,7 +2750,10 @@
     }
 
     drawEcgStrip(dt);
-    if (scene) scene.render(sim, dt);
+    if (scene) {
+      scene.render(sim, dt);
+      if (hudTick % 4 === 0) renderAnatomyCallouts();
+    }
 
     hudTick++;
     if (hudTick % 6 === 0) updateHud();
@@ -2623,7 +2763,10 @@
 
   window.__omegaTheatre = {
     getSim: () => sim,
+    getScene: () => scene,
     startNewCase,
+    setCameraMode: (m) => setCameraPreset(0, 1.0, m),
+    setBodyMode,
     openDebrief,
     openReplay,
     openReferenceModal,

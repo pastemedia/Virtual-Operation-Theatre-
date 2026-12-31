@@ -50,7 +50,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 7.1", body)
+        self.assertIn("Omega Virtual OT 7.2", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -63,6 +63,8 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaCesarean", body)
         self.assertIn("OmegaOrthopedics", body)
         self.assertIn("OmegaCabg", body)
+        self.assertIn("OmegaCoach", body)
+        self.assertIn("OmegaBody3D", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
@@ -70,7 +72,7 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "7.1.0")
+        self.assertEqual(data["version"], "7.2.0")
         self.assertEqual(
             data["procedures"],
             [
@@ -146,7 +148,7 @@ class TheatreServerTests(unittest.TestCase):
             {
                 "surgeonId": "surg_1",
                 "record": {
-                    "version": "7.1.0",
+                    "version": "7.2.0",
                     "procedureType": "cabg",
                     "caseId": "proximal_lad_stenosis",
                     "caseLabel": "Proximal 95% LAD Critical Stenosis (OPCAB)",
@@ -188,7 +190,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 7.1", note_html)
+        self.assertIn("Omega Virtual OT 7.2", note_html)
         self.assertIn("OSCE PASS", note_html)
         self.assertIn("6/6 Bites (8-0 Prolene Parachute)", note_html)
         self.assertIn("54 mL/min", note_html)
