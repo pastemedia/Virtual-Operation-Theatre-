@@ -11,6 +11,11 @@
       this.showGuides = true;
       this.cameraMode = 'full_body'; // 'full_body' | 'operate'
       this.bodyMode = 'full'; // 'full' | 'translucent' | 'draped'
+      this.orbitYaw = 0;
+      this.orbitPitch = 0;
+      this.instrumentDepthMm = 0; // -10 (shallow) .. +12 (deep plunge)
+      this.fulcrumEnabled = false;
+      this._matCache = new Map();
       this.clock = 0;
       const T = root.THREE;
       if (!T) {
@@ -19,9 +24,9 @@
       this.T = T;
       this.scene = new T.Scene();
       this.scene.background = new T.Color(0x061018);
-      this.scene.fog = new T.FogExp2(0x061018, 0.0011);
+      this.scene.fog = new T.FogExp2(0x061018, 0.00095);
 
-      this.camera = new T.PerspectiveCamera(38, 16 / 10, 1, 540);
+      this.camera = new T.PerspectiveCamera(38, 16 / 10, 1, 620);
       this.camera.position.set(0, -14, 195);
       this.camera.lookAt(0, 0, -10);
 
@@ -31,13 +36,13 @@
       this.renderer.toneMappingExposure = 1.15;
 
       // Overhead OR dual surgical lamps + endoscopic xenon headlamp + ambient cavity bounce
-      this.scopeLight = new T.PointLight(0xfff4e8, 2.4, 210, 1.0);
+      this.scopeLight = new T.PointLight(0xfff4e8, 2.4, 240, 1.0);
       this.scopeLight.position.set(0, -2, 76);
-      this.keyLight = new T.DirectionalLight(0xfff0e2, 1.35);
-      this.keyLight.position.set(-24, 34, 110);
-      this.orFillLight = new T.DirectionalLight(0xd9f0ff, 0.72);
-      this.orFillLight.position.set(32, -28, 130);
-      this.hemiLight = new T.HemisphereLight(0xeef6ff, 0x223648, 0.95);
+      this.keyLight = new T.DirectionalLight(0xfff0e2, 1.38);
+      this.keyLight.position.set(-24, 34, 115);
+      this.orFillLight = new T.DirectionalLight(0xd9f0ff, 0.78);
+      this.orFillLight.position.set(32, -28, 135);
+      this.hemiLight = new T.HemisphereLight(0xeef6ff, 0x223648, 0.98);
       this.scene.add(this.scopeLight, this.keyLight, this.orFillLight, this.hemiLight);
 
       // Procedural organic micro-relief texture for wet tissue sheen
@@ -78,6 +83,37 @@
     setBodyMode(mode) {
       this.bodyMode = ['full', 'translucent', 'draped'].includes(mode) ? mode : 'full';
       if (this.bodyRig) this.bodyRig.applyMode(this.bodyMode);
+    }
+
+    adjustOrbit(dYaw, dPitch) {
+      this.orbitYaw = Math.max(-1.25, Math.min(1.25, this.orbitYaw + dYaw));
+      this.orbitPitch = Math.max(-0.85, Math.min(0.85, this.orbitPitch + dPitch));
+    }
+
+    resetOrbit() {
+      this.orbitYaw = 0;
+      this.orbitPitch = 0;
+    }
+
+    setInstrumentDepth(mm) {
+      this.instrumentDepthMm = Math.max(-10, Math.min(12, Number(mm) || 0));
+    }
+
+    setFulcrumEnabled(flag) {
+      this.fulcrumEnabled = Boolean(flag);
+    }
+
+    isNearActiveSite(clientX, clientY) {
+      const [x, y] = this.screenToModel(clientX, clientY);
+      return Math.hypot(x, y) <= 22;
+    }
+
+    _getCachedMat(key, factory) {
+      if (this._matCache.has(key)) return this._matCache.get(key);
+      const mat = factory();
+      mat.__cached = true;
+      this._matCache.set(key, mat);
+      return mat;
     }
 
     _createTissueTexture() {
@@ -250,10 +286,10 @@
     _clearGroup(group) {
       while (group.children.length > 0) {
         const obj = group.children[0];
-        if (obj.geometry) obj.geometry.dispose();
+        if (obj.geometry && !obj.geometry.__cached) obj.geometry.dispose();
         if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => !m.__cached && m.dispose());
+          else if (!obj.material.__cached) obj.material.dispose();
         }
         group.remove(obj);
       }
@@ -264,22 +300,37 @@
       const vecs = pts.map((p) => new T.Vector3(p[0], p[1], p[2] ?? 0));
       const curve = new T.CatmullRomCurve3(vecs);
       const geo = new T.TubeGeometry(curve, options.segments || 28, radius, options.radial || 12, false);
-      const mat = new T.MeshStandardMaterial({
-        color,
-        roughness: options.roughness ?? 0.3,
-        metalness: options.metalness ?? 0.05,
-        emissive: options.emissive ?? 0x000000,
-        emissiveIntensity: options.emissiveIntensity ?? 0,
-        transparent: !!options.transparent,
-        opacity: options.opacity ?? 1,
-      });
+      const rgh = options.roughness ?? 0.3;
+      const met = options.metalness ?? 0.05;
+      const em = options.emissive ?? 0x000000;
+      const emi = options.emissiveIntensity ?? 0;
+      const tr = !!options.transparent;
+      const op = options.opacity ?? 1;
+      const key = `std:${color}:${rgh}:${met}:${em}:${emi}:${tr ? 1 : 0}:${op.toFixed(2)}`;
+      const mat = this._getCachedMat(
+        key,
+        () =>
+          new T.MeshStandardMaterial({
+            color,
+            roughness: rgh,
+            metalness: met,
+            emissive: em,
+            emissiveIntensity: emi,
+            transparent: tr,
+            opacity: op,
+          })
+      );
       return new T.Mesh(geo, mat);
     }
 
     _makeRing(x, y, z, rInner, rOuter, color, opacity = 0.9) {
       const T = this.T;
       const geo = new T.RingGeometry(rInner, rOuter, 40);
-      const mat = new T.MeshBasicMaterial({ color, transparent: true, opacity, side: T.DoubleSide });
+      const key = `ring:${color}:${opacity.toFixed(2)}`;
+      const mat = this._getCachedMat(
+        key,
+        () => new T.MeshBasicMaterial({ color, transparent: true, opacity, side: T.DoubleSide })
+      );
       const m = new T.Mesh(geo, mat);
       m.position.set(x, y, z);
       return m;
@@ -308,19 +359,27 @@
         this.operativeGroup.position.set(0, 0, 0);
       }
 
-      // Update camera from mode, scope tilt & zoom
+      // Update camera from mode, scope tilt, zoom & free 3D spherical orbit (right-drag / Shift+drag)
       const tiltRad = (sim.scopeTilt * Math.PI) / 180;
       const zoom = sim.scopeZoom || 1;
+      const yaw = this.orbitYaw + tiltRad * 0.45;
+      const pitch = this.orbitPitch;
       if (isFullBody && this.bodyRig) {
         const c = this.bodyRig.getBodyCenterWorld();
         const isHorizontal = Math.abs(c.rotZ) > 0.1;
-        const baseDist = isHorizontal ? 148 : 194;
+        const baseDist = isHorizontal ? 154 : 196;
         const dist = baseDist / Math.max(0.55, Math.min(1.65, zoom));
-        this.camera.position.set(c.x + Math.sin(tiltRad) * 28, c.y - 16 + Math.sin(tiltRad) * 6, dist);
+        const ox = Math.sin(yaw) * Math.cos(pitch) * dist;
+        const oy = Math.sin(pitch) * dist - 16;
+        const oz = Math.cos(yaw) * Math.cos(pitch) * dist;
+        this.camera.position.set(c.x + ox, c.y + oy, Math.max(30, oz));
         this.camera.lookAt(c.x, c.y + 1, -10);
       } else {
         const dist = 84 / zoom;
-        this.camera.position.set(Math.sin(tiltRad) * 14, -4 + Math.sin(tiltRad) * 4, dist);
+        const ox = Math.sin(yaw * 0.7) * Math.cos(pitch * 0.6) * dist * 0.45;
+        const oy = Math.sin(pitch * 0.6) * dist * 0.45 - 4;
+        const oz = Math.cos(yaw * 0.7) * Math.cos(pitch * 0.6) * dist;
+        this.camera.position.set(ox, oy, Math.max(24, oz));
         this.camera.lookAt(0, 2, 0);
       }
       this.scopeLight.intensity = 1.6 + (sim.lampIntensity / 100) * 2.2;
@@ -2460,8 +2519,10 @@
 
     _renderRightTool(tip, toolId, active, jawAngle) {
       const T = this.T;
-      const port = [48, -28, 22];
-      const wrist = [tip[0] + 4.4, tip[1] - 2.8, 4.6];
+      const zShift = -(this.instrumentDepthMm || 0) * 0.22;
+      const port = this.fulcrumEnabled ? [26, -18, 20] : [48, -28, 22];
+      const wrist = [tip[0] + 4.4, tip[1] - 2.8, 4.6 + zShift];
+      const collarTip = [tip[0] + 2.6, tip[1] - 1.6, 3.4 + zShift];
       const collarColors = {
         dissector: 0x62e5cf,
         hook: 0xffb347,
@@ -2472,17 +2533,35 @@
       };
       this.toolsGroup.add(
         this._makeTube([port, wrist], 0.95, 0x687e91, { metalness: 0.78, roughness: 0.25 }),
-        this._makeTube([wrist, [tip[0] + 2.6, tip[1] - 1.6, 3.4]], 1.08, collarColors[toolId] || 0x89c2ff, {
+        this._makeTube([wrist, collarTip], 1.08, collarColors[toolId] || 0x89c2ff, {
           roughness: 0.35,
         })
       );
 
+      // Trocar fulcrum cannula collar visible when laparoscopic fulcrum inversion is active
+      if (this.fulcrumEnabled) {
+        const trocar = new T.Mesh(
+          new T.TorusGeometry(2.2, 0.55, 10, 22),
+          this._getCachedMat('trocar', () => new T.MeshStandardMaterial({ color: 0x4de8cf, metalness: 0.75, roughness: 0.25 }))
+        );
+        trocar.position.set(port[0], port[1], port[2]);
+        this.toolsGroup.add(trocar);
+      }
+
+      // Live 3D Z-depth contact reticle on tissue plane (amber/red when plunging deep!)
+      if (Math.abs(this.instrumentDepthMm || 0) > 0.4) {
+        const deepWarn = (this.instrumentDepthMm || 0) > 9.0;
+        const depthColor = deepWarn ? 0xff4659 : (this.instrumentDepthMm || 0) >= 0 ? 0x5be3c8 : 0x76b8e8;
+        const rDepth = Math.max(0.9, 2.2 - (this.instrumentDepthMm || 0) * 0.1);
+        this.toolsGroup.add(this._makeRing(tip[0], tip[1], 1.85, rDepth, rDepth + 0.35, depthColor, 0.78));
+      }
+
       if (toolId === 'hook') {
         const hookTip = this._makeTube(
           [
-            [tip[0] + 2.6, tip[1] - 1.6, 3.4],
-            [tip[0] + 0.4, tip[1] - 0.3, 2.2],
-            [tip[0] - 0.9, tip[1] + 0.9, 2.0],
+            collarTip,
+            [tip[0] + 0.4, tip[1] - 0.3, 2.2 + zShift],
+            [tip[0] - 0.9, tip[1] + 0.9, 2.0 + zShift],
           ],
           0.32,
           active ? 0xffe08a : 0xdce7f0,

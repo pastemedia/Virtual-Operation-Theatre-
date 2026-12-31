@@ -83,7 +83,7 @@ function holdUntilCleared(sim, site, maxTicks = 85) {
   assert.equal(assessment.criticalSafetyEvents.length, 0);
 
   const note = buildOperativeNote(record, { name: 'Dr. A. Sharma', role: 'PGY-3 Resident', institution: 'Sim Lab' });
-  assert.match(note.version, /^[67]\./);
+  assert.match(note.version, /^[678]\./);
   assert.equal(note.procedure.type, 'cesarean');
   assert.ok(note.safetyChecklist.criticalViewOfSafety.confirmed);
   assert.match(note.operativeFindings.uterineToneAndUterotonics, /Oxytocin \+ TXA/);

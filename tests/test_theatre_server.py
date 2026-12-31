@@ -50,7 +50,7 @@ class TheatreServerTests(unittest.TestCase):
         status, body, ctype = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn("Omega Virtual OT 7.2", body)
+        self.assertIn("Omega Virtual OT 8.0", body)
         self.assertIn("LaparoscopicScene", body)
         self.assertIn("OmegaAppendectomy", body)
         self.assertIn("OmegaVascular", body)
@@ -65,6 +65,8 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("OmegaCabg", body)
         self.assertIn("OmegaCoach", body)
         self.assertIn("OmegaBody3D", body)
+        self.assertIn("OmegaMechanics80", body)
+        self.assertIn("OmegaRegistry", body)
         self.assertIn("OmegaExam", body)
         self.assertIn("OmegaReplay", body)
         self.assertIn("OmegaCurriculum", body)
@@ -72,7 +74,8 @@ class TheatreServerTests(unittest.TestCase):
         s2, body2, _ = self._get("/api/status")
         self.assertEqual(s2, 200)
         data = json.loads(body2)
-        self.assertEqual(data["version"], "7.2.0")
+        self.assertEqual(data["version"], "8.0.0")
+        self.assertTrue(data["teamSync"])
         self.assertEqual(
             data["procedures"],
             [
@@ -190,7 +193,7 @@ class TheatreServerTests(unittest.TestCase):
         self.assertEqual(s_save, 201)
         s_note, note_html, _ = self._get(f"/api/cases/{saved['id']}/operative-note")
         self.assertEqual(s_note, 200)
-        self.assertIn("Omega Virtual OT 7.2", note_html)
+        self.assertIn("Omega Virtual OT 8.0", note_html)
         self.assertIn("OSCE PASS", note_html)
         self.assertIn("6/6 Bites (8-0 Prolene Parachute)", note_html)
         self.assertIn("54 mL/min", note_html)
@@ -301,6 +304,35 @@ class TheatreServerTests(unittest.TestCase):
         self.assertIn("text/csv", ctype)
         self.assertIn("Dr. Priya Nair", csv_body)
         self.assertIn("Attending Ready", csv_body)
+
+    def test_attending_pin_auth_and_live_team_sync(self):
+        # Valid Attending PIN succeeds
+        s_ok, ok_data = self._post("/api/auth/verify", {"pin": "2026"})
+        self.assertEqual(s_ok, 200)
+        self.assertTrue(ok_data["ok"])
+        self.assertEqual(ok_data["role"], "attending")
+
+        # Invalid Attending PIN returns 403
+        with self.assertRaises(urllib.request.HTTPError) as ctx:
+            self._post("/api/auth/verify", {"pin": "0000"})
+        self.assertEqual(ctx.exception.code, 403)
+
+        # Broadcast live OR team action (Anesthesiologist -> Surgeon)
+        s_act, act_data = self._post(
+            "/api/team/action",
+            {"role": "anesthesiologist", "sender": "Dr. Lee", "action": "drug", "payload": {"drugId": "prbc"}},
+        )
+        self.assertEqual(s_act, 201)
+        self.assertTrue(act_data["ok"])
+        seq = act_data["event"]["seq"]
+        self.assertGreaterEqual(seq, 1)
+
+        # Poll team events since 0
+        s_ev, ev_body, _ = self._get("/api/team/events?since=0")
+        self.assertEqual(s_ev, 200)
+        ev_data = json.loads(ev_body)
+        self.assertEqual(ev_data["latestSeq"], seq)
+        self.assertEqual(ev_data["events"][-1]["payload"]["drugId"], "prbc")
 
 
 if __name__ == "__main__":

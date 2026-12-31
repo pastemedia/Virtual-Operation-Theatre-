@@ -1721,8 +1721,281 @@
     ctx.restore();
   }
 
+  /** Zero-dependency DICOM Part 10 Little-Endian uncompressed grayscale slice parser. */
+  function parseDicomSlice(arrayBuffer) {
+    if (!arrayBuffer || arrayBuffer.byteLength < 136) {
+      return { ok: false, error: 'File too small to be a valid DICOM Part 10 slice.' };
+    }
+    const bytes = new Uint8Array(arrayBuffer);
+    const dv = new DataView(arrayBuffer);
+    const magic = String.fromCharCode(bytes[128], bytes[129], bytes[130], bytes[131]);
+    let offset = magic === 'DICM' ? 132 : 0;
+
+    let rows = 0;
+    let cols = 0;
+    let bitsAllocated = 16;
+    let pixelRep = 0;
+    let windowCenter = 40;
+    let windowWidth = 400;
+    let rescaleSlope = 1;
+    let rescaleIntercept = 0;
+    let modality = 'CT';
+    let patientName = 'ANONYMIZED';
+    let pixelOffset = -1;
+    let pixelLen = 0;
+
+    const EXPLICIT_LONG_VRS = new Set(['OB', 'OD', 'OF', 'OL', 'OW', 'SQ', 'UC', 'UN', 'UR', 'UT']);
+    const VALID_VRS = new Set([
+      'AE', 'AS', 'AT', 'CS', 'DA', 'DS', 'DT', 'FL', 'FD', 'IS', 'LO', 'LT',
+      'OB', 'OD', 'OF', 'OL', 'OW', 'PN', 'SH', 'SL', 'SQ', 'SS', 'ST', 'TM',
+      'UC', 'UI', 'UL', 'UN', 'UR', 'US', 'UT',
+    ]);
+
+    const readStr = (start, len) => {
+      let s = '';
+      const end = Math.min(bytes.length, start + len);
+      for (let i = start; i < end; i++) {
+        if (bytes[i] === 0) break;
+        s += String.fromCharCode(bytes[i]);
+      }
+      return s.trim();
+    };
+
+    let guard = 0;
+    while (offset + 8 <= bytes.length && guard++ < 4096) {
+      const group = dv.getUint16(offset, true);
+      const elem = dv.getUint16(offset + 2, true);
+      const vrCandidate = String.fromCharCode(bytes[offset + 4], bytes[offset + 5]);
+      let vl = 0;
+      let valStart = offset + 8;
+
+      if (VALID_VRS.has(vrCandidate)) {
+        if (EXPLICIT_LONG_VRS.has(vrCandidate)) {
+          if (offset + 12 > bytes.length) break;
+          vl = dv.getUint32(offset + 8, true);
+          valStart = offset + 12;
+        } else {
+          vl = dv.getUint16(offset + 6, true);
+          valStart = offset + 8;
+        }
+      } else {
+        // Implicit VR Little Endian
+        vl = dv.getUint32(offset + 4, true);
+        valStart = offset + 8;
+      }
+
+      if (vl === 0xffffffff) break; // Encapsulated / undefined length sequences not decoded in pure-JS fallback
+      if (valStart + vl > bytes.length) break;
+
+      if (group === 0x0028 && elem === 0x0010 && vl >= 2) rows = dv.getUint16(valStart, true);
+      else if (group === 0x0028 && elem === 0x0011 && vl >= 2) cols = dv.getUint16(valStart, true);
+      else if (group === 0x0028 && elem === 0x0100 && vl >= 2) bitsAllocated = dv.getUint16(valStart, true);
+      else if (group === 0x0028 && elem === 0x0103 && vl >= 2) pixelRep = dv.getUint16(valStart, true);
+      else if (group === 0x0028 && elem === 0x1050) {
+        const v = parseFloat(readStr(valStart, vl).split('\\')[0]);
+        if (Number.isFinite(v)) windowCenter = v;
+      } else if (group === 0x0028 && elem === 0x1051) {
+        const v = parseFloat(readStr(valStart, vl).split('\\')[0]);
+        if (Number.isFinite(v) && v > 0) windowWidth = v;
+      } else if (group === 0x0028 && elem === 0x1052) {
+        const v = parseFloat(readStr(valStart, vl));
+        if (Number.isFinite(v)) rescaleIntercept = v;
+      } else if (group === 0x0028 && elem === 0x1053) {
+        const v = parseFloat(readStr(valStart, vl));
+        if (Number.isFinite(v) && v !== 0) rescaleSlope = v;
+      } else if (group === 0x0008 && elem === 0x0060) {
+        modality = readStr(valStart, vl) || modality;
+      } else if (group === 0x0010 && elem === 0x0010) {
+        patientName = readStr(valStart, vl) || patientName;
+      } else if (group === 0x7fe0 && elem === 0x0010) {
+        pixelOffset = valStart;
+        pixelLen = vl;
+        break;
+      }
+      offset = valStart + vl;
+    }
+
+    if (!rows || !cols || pixelOffset < 0) {
+      return { ok: false, error: 'Missing uncompressed PixelData (7FE0,0010) or Rows/Columns tags.' };
+    }
+    const count = rows * cols;
+    const pixels = new Float32Array(count);
+    if (bitsAllocated === 8 && pixelLen >= count) {
+      for (let i = 0; i < count; i++) {
+        pixels[i] = bytes[pixelOffset + i] * rescaleSlope + rescaleIntercept;
+      }
+    } else if (bitsAllocated === 16 && pixelLen >= count * 2) {
+      for (let i = 0; i < count; i++) {
+        const raw = pixelRep === 1 ? dv.getInt16(pixelOffset + i * 2, true) : dv.getUint16(pixelOffset + i * 2, true);
+        pixels[i] = raw * rescaleSlope + rescaleIntercept;
+      }
+    } else {
+      return { ok: false, error: `Unsupported BitsAllocated=${bitsAllocated} or truncated PixelData.` };
+    }
+
+    return {
+      ok: true,
+      rows,
+      cols,
+      bitsAllocated,
+      modality,
+      patientName,
+      windowCenter,
+      windowWidth,
+      pixels,
+    };
+  }
+
+  function drawDicomSlice(canvas, dicom, options = {}) {
+    if (!canvas || !dicom?.ok) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const winKey = options.windowPreset || 'soft';
+    const win = WINDOWS[winKey] || { width: dicom.windowWidth, level: dicom.windowCenter, label: `DICOM W${Math.round(dicom.windowWidth)}/L${Math.round(dicom.windowCenter)}` };
+    const ww = Math.max(1, winKey === 'soft' && dicom.windowWidth ? dicom.windowWidth : win.width);
+    const wl = winKey === 'soft' && Number.isFinite(dicom.windowCenter) ? dicom.windowCenter : win.level;
+
+    ctx.fillStyle = '#04080e';
+    ctx.fillRect(0, 0, w, h);
+
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
+    const lo = wl - ww * 0.5;
+    for (let py = 0; py < h; py++) {
+      const sy = Math.min(dicom.rows - 1, Math.floor((py / h) * dicom.rows));
+      for (let px = 0; px < w; px++) {
+        const sx = Math.min(dicom.cols - 1, Math.floor((px / w) * dicom.cols));
+        const hu = dicom.pixels[sy * dicom.cols + sx];
+        const norm = Math.max(0, Math.min(1, (hu - lo) / ww));
+        const g = Math.round(norm * 255);
+        const k = 4 * (py * w + px);
+        data[k] = g;
+        data[k + 1] = g;
+        data[k + 2] = g;
+        data[k + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    if (options.showLabels !== false) {
+      ctx.fillStyle = '#65f2d6';
+      ctx.font = '700 10px ui-monospace, monospace';
+      ctx.fillText(`IMPORTED DICOM · ${dicom.modality} (${dicom.cols}×${dicom.rows})`, 10, 15);
+      ctx.fillStyle = '#a8cbe0';
+      ctx.fillText(`PT: ${dicom.patientName.slice(0, 22)} · W${Math.round(ww)}/L${Math.round(wl)}`, 10, h - 8);
+    }
+  }
+
+  function drawMprCoronalSagittal(canvas, sliceIndex, options = {}) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const plane = options.plane === 'sagittal' ? 'sagittal' : 'coronal';
+    const proc = options.procedureType || 'cholecystectomy';
+    const win = WINDOWS[options.windowPreset] || WINDOWS.soft;
+    const frac = Math.max(0, Math.min(1, (Number(sliceIndex) || 11) / 23));
+
+    ctx.fillStyle = '#050b12';
+    ctx.fillRect(0, 0, w, h);
+
+    // Body silhouette contour (Coronal = AP front view; Sagittal = lateral profile)
+    ctx.save();
+    ctx.fillStyle = '#25313d';
+    ctx.beginPath();
+    if (plane === 'coronal') {
+      ctx.ellipse(w * 0.5, h * 0.52, w * 0.34, h * 0.44, 0, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(w * 0.5, h * 0.52, w * 0.24, h * 0.44, 0, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    // Vertebral column & rib / skull / pelvic landmarks
+    ctx.fillStyle = '#b9c8d6';
+    const spineX = plane === 'coronal' ? w * 0.5 : w * 0.62;
+    for (let i = 0; i < 11; i++) {
+      const vy = h * 0.16 + i * (h * 0.068);
+      ctx.fillRect(spineX - 7, vy, 14, 10);
+    }
+    if (plane === 'coronal') {
+      // Bilateral lung fields + diaphragm + liver + target highlight
+      ctx.fillStyle = '#0b141e';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.38, h * 0.34, 24, 34, 0, 0, Math.PI * 2);
+      ctx.ellipse(w * 0.62, h * 0.34, 24, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#536270';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.41, h * 0.56, 28, 18, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Sagittal sternum, diaphragm dome, heart, bowel silhouette
+      ctx.fillStyle = '#9aaab8';
+      ctx.fillRect(w * 0.34, h * 0.22, 6, 54);
+      ctx.fillStyle = '#4f5e6c';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.46, h * 0.44, 22, 16, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(w * 0.46, h * 0.66, 24, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Target anatomical crosshair modulated by procedure & slice
+    const procYMap = {
+      craniotomy: 0.16,
+      cricothyroidotomy: 0.24,
+      cabg: 0.38,
+      thoracostomy: 0.42,
+      cholecystectomy: 0.54,
+      gastrectomy: 0.52,
+      colectomy: 0.62,
+      appendectomy: 0.68,
+      cesarean: 0.74,
+      hernia: 0.78,
+      vascular: 0.82,
+      orthopedics: 0.86,
+    };
+    const tx = plane === 'coronal' ? w * (0.42 + (frac - 0.5) * 0.16) : w * (0.45 + (frac - 0.5) * 0.14);
+    const ty = h * (procYMap[proc] || 0.54);
+
+    ctx.strokeStyle = 'rgba(77, 232, 207, 0.68)';
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(16, ty);
+    ctx.lineTo(w - 16, ty);
+    ctx.moveTo(tx, 22);
+    ctx.lineTo(tx, h - 18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = '#ffbe55';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 11, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (options.showLabels !== false) {
+      ctx.fillStyle = '#65f2d6';
+      ctx.font = '700 10px ui-monospace, monospace';
+      ctx.fillText(`MPR ${plane.toUpperCase()} · ${proc.toUpperCase()} · SLICE ${sliceIndex + 1}/24`, 10, 15);
+      ctx.fillStyle = '#ffcf70';
+      ctx.fillText(plane === 'coronal' ? 'S' : 'S', w * 0.5 - 3, 28);
+      ctx.fillText(plane === 'coronal' ? 'R' : 'A', 10, h * 0.5);
+      ctx.fillText(plane === 'coronal' ? 'L' : 'P', w - 18, h * 0.5);
+      ctx.fillStyle = '#9bb6c9';
+      ctx.fillText(`${win.label} · Target Crosshair`, 10, h - 8);
+    }
+    ctx.restore();
+  }
+
   function renderSlice(canvas, sliceIndex, options = {}) {
     if (!canvas) return;
+    if (options.dicom && options.dicom.ok) {
+      return drawDicomSlice(canvas, options.dicom, options);
+    }
+    if (options.plane === 'coronal' || options.plane === 'sagittal') {
+      return drawMprCoronalSagittal(canvas, sliceIndex, options);
+    }
     if (options.procedureType === 'appendectomy') {
       return drawRLQCTSlice(canvas, sliceIndex, options);
     }
@@ -1762,6 +2035,9 @@
   const api = {
     WINDOWS,
     drawCTSlice: renderSlice,
+    parseDicomSlice,
+    drawDicomSlice,
+    drawMprCoronalSagittal,
     drawRLQCTSlice,
     drawVascularCTASlice,
     drawHerniaCTSlice,

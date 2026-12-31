@@ -99,7 +99,7 @@ for (const caseId of Object.keys(THORACOSTOMY_CASES)) {
   assert.equal(evalRes.criticalSafetyEvents.length, 0);
 
   const note = buildOperativeNote(record, { name: 'Dr. A. Sharma', role: 'PGY-3 Resident', institution: 'Sim Lab' });
-  assert.match(note.version, /^[67]\./);
+  assert.match(note.version, /^[678]\./);
   assert.equal(note.procedure.type, 'thoracostomy');
   assert.equal(note.safetyChecklist.criticalViewOfSafety.confirmed, true);
   assert.equal(note.operativeFindings.waterSealVerified, true);

@@ -56,14 +56,50 @@ def main() -> int:
                     page.screenshot(path=str(screenshot_dir / "01_briefing_ct_who.png"))
                     page.screenshot(path=str(screenshot_dir / "37_full_body_supine_patient.png"))
 
-                # Verify Translucent Internal Anatomy mode (skeleton, ribcage, lungs, pulsing heart, GI viscera)
+                # Verify Translucent Internal Anatomy & Procedure-Aware Fenestrated Sterile Drapes + 3-Plane MPR
                 page.select_option("#bodyModeSelect", "translucent")
-                page.wait_for_timeout(180)
+                page.wait_for_timeout(160)
                 assert page.evaluate("() => window.__omegaTheatre.getScene()?.bodyMode") == "translucent"
                 if screenshot_dir:
                     page.screenshot(path=str(screenshot_dir / "38_full_body_translucent_anatomy.png"))
+
+                page.select_option("#bodyModeSelect", "draped")
+                page.click("#planeCoronalBtn")
+                page.wait_for_timeout(160)
+                assert page.evaluate("() => window.__omegaTheatre.getScene()?.bodyMode") == "draped"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "39_full_body_or_suite_draped.png"))
+                page.click("#planeAxialBtn")
                 page.select_option("#bodyModeSelect", "full")
                 page.wait_for_timeout(100)
+
+                # Verify Interactive Freehand Incision & Suturing Lab Modal
+                page.click("#sutureLabBtn")
+                page.wait_for_selector("#sutureLabDialog[open]")
+                page.evaluate(
+                    """() => {
+                      const c = document.getElementById('sutureLabCanvas');
+                      const r = c.getBoundingClientRect();
+                      const fire = (type, fx, fy) => c.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy, bubbles: true }));
+                      fire('pointerdown', 0.14, 0.5);
+                      for (let i = 1; i <= 14; i++) fire('pointermove', 0.14 + (i / 14) * 0.72, 0.5);
+                      fire('pointerup', 0.86, 0.5);
+                    }"""
+                )
+                page.click("#labGradeBtn")
+                lab_head = page.locator("#labResultHeading").text_content() or ""
+                assert "/100" in lab_head, f"Expected graded freehand incision score, got: {lab_head}"
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / "40_freehand_suture_lab.png"))
+                page.click("#closeSutureLabBtn")
+
+                # Verify 3D Z-Depth & Laparoscopic Fulcrum toggle
+                page.evaluate("() => window.__omegaTheatre.setInstrumentDepth(6)")
+                assert "6 mm" in (page.locator("#depthVal").text_content() or "")
+                page.evaluate("() => window.__omegaTheatre.setInstrumentDepth(0)")
+                page.click("#fulcrumBtn")
+                assert "ON" in (page.locator("#fulcrumBtn").text_content() or "")
+                page.click("#fulcrumBtn")
 
                 page.click("#checkAllWho")
                 page.click("#startOpBtn")

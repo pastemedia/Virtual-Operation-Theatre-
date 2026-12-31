@@ -289,9 +289,11 @@ button.active-pill {
 .slider-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
 }
-.slider-group input[type="range"] { width: 92px; accent-color: var(--mint); }
+.slider-group input[type="range"] { width: 72px; accent-color: var(--mint); }
 
 /* Right Clinical Sidebar */
 .sidebar {
@@ -600,6 +602,58 @@ table.portfolio-table th { color: var(--mint); font-size: 11px; text-transform: 
   color: #cfe4f2;
 }
 .coach-list li { margin-bottom: 3px; }
+
+.mpr-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.mpr-row button {
+  padding: 3px 7px;
+  font-size: 10.5px;
+}
+.vent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.vent-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: #93b3c8;
+}
+.vent-grid input {
+  width: 100%;
+  accent-color: #4de8cf;
+}
+.lab-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  border: 1px solid #264860;
+  background: #0a141d;
+  cursor: crosshair;
+  touch-action: none;
+}
+.depth-chip {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #2d5c74;
+  background: #0b2230;
+  color: #7ee9d5;
+  font-weight: 700;
+}
+.depth-chip.hazard {
+  border-color: #ff5d70;
+  background: #331018;
+  color: #ff9ea8;
+}
 
 .disclaimer-bar {
   text-align: center;

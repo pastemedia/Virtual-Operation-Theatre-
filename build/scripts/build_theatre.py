@@ -27,6 +27,7 @@ def build_bundle(output: Path) -> Path:
     three = load_three()
 
     scripts = [
+        theatre_dir / "core/registry.js",
         theatre_dir / "core/osats.js",
         theatre_dir / "core/cholecystectomy.js",
         theatre_dir / "core/appendectomy.js",
@@ -43,6 +44,7 @@ def build_bundle(output: Path) -> Path:
         theatre_dir / "core/replay.js",
         theatre_dir / "core/curriculum.js",
         theatre_dir / "core/coach.js",
+        theatre_dir / "core/mechanics80.js",
         theatre_dir / "core/exam.js",
         theatre_dir / "core/audio.js",
         theatre_dir / "core/ct_slices.js",
@@ -69,7 +71,7 @@ def build_bundle(output: Path) -> Path:
 def main() -> int:
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "out/theatre/omega-theatre.html"
     built = build_bundle(target)
-    print(f"Built self-contained Omega Virtual OT 7.2 bundle: {built} ({built.stat().st_size:,} bytes)")
+    print(f"Built self-contained Omega Virtual OT 8.0 bundle: {built} ({built.stat().st_size:,} bytes)")
     return 0
 
 

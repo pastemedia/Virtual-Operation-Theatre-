@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="omega-version" content="7.2.0">
+  <meta name="omega-version" content="8.0.0">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23167f8c'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui' font-weight='800' text-anchor='middle' fill='%2304131c'%3E%CE%A9%3C/text%3E%3C/svg%3E">
-  <title>Omega Virtual OT 7.2 · Multi-Specialty Surgical Operating Theatre</title>
+  <title>Omega Virtual OT 8.0 · Multi-Specialty Surgical Operating Theatre</title>
   <style>/*STYLES*/</style>
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div class="brand-mark">Ω</div>
       <div>
         <div class="brand-title">Omega Virtual OT · Multi-Specialty Operating Theatre</div>
-        <div class="brand-sub">Version 7.2 · 12 Specialties · 3D Anatomy Callouts · OSATS Radar &amp; Attending Coach</div>
+        <div class="brand-sub">Version 8.0 · 12 Specialties · Sculpted Full-Body 3D OR · 3-Plane MPR/DICOM · Z-Depth &amp; Suture Lab</div>
       </div>
     </div>
     <div class="toolbar">
@@ -40,12 +40,20 @@
       <label>Case
         <select id="caseSelect" aria-label="Clinical case scenario"></select>
       </label>
+      <select id="teamRoleSelect" aria-label="Active OR Team Role" title="Multi-user OR role sync across tabs/LAN">
+        <option value="surgeon" selected>Role: Surgeon</option>
+        <option value="assistant">Role: 1st Assistant</option>
+        <option value="anesthesiologist">Role: Anesthesiologist</option>
+      </select>
       <span id="engineBadge" class="badge">SYNTHETIC ENGINE</span>
+      <span id="gamepadBadge" class="badge live" hidden>GAMEPAD</span>
       <button id="toggleGuides" class="active-pill" title="Toggle anatomical overlays &amp; 3D callout labels">Guides: ON</button>
       <button id="toggleAudio" class="active-pill" title="Mute/unmute OR monitor and tool audio (M)">Audio: ON</button>
+      <button id="sutureLabBtn" title="Interactive Freehand Multi-Layer Scalpel Incision &amp; Curved-Needle Suturing Lab">Suture Lab</button>
+      <button id="attendingAuthBtn" title="Unlock Attending Instructor PIN (default 2026) for signed evaluations">Role: Resident</button>
       <button id="pauseBtn" title="Pause simulation (P)">Pause</button>
       <button id="referenceBtn" title="Clinical Anatomy Pearls &amp; Keyboard Shortcuts (?)">Ref (?)</button>
-      <button id="examBtn" title="Launch Timed OSCE Exam, Board Circuits, or Custom Scenarios">OSCE Exam</button>
+      <button id="examBtn" title="Launch Timed OSCE Exam, Board Circuits, or Visual Case Authoring">OSCE Exam</button>
       <button id="portfolioBtn">Surgeon Log &amp; Curriculum</button>
       <button id="resetCaseBtn">New Case</button>
     </div>
@@ -83,7 +91,7 @@
         <div id="anatomyOverlay" class="anatomy-overlay" aria-hidden="true"></div>
         <div id="hudPhase" class="hud-top-left">PRE-OP BRIEFING · Complete WHO Time-Out</div>
         <div id="hudTelemetry" class="hud-top-right">30° SCOPE · CO₂ 12 mmHg · 50 Hz</div>
-        <div id="hudHint" class="hud-bottom-left">Mouse: Right Instrument · Hold Click/Space: Dissect/Cautery/Suction · Click: Clip/Cut · WASD+G: Left Grasper</div>
+        <div id="hudHint" class="hud-bottom-left">Mouse: Right Tool · Right-Drag: 3D Orbit · Wheel: Zoom · Z/X: 3D Depth · WASD+G: Left Grasper · B: Full Body</div>
         <div id="alarmBanner" class="alarm-banner" role="alert" hidden></div>
       </div>
 
@@ -112,15 +120,20 @@
         <div class="slider-group">
           <label for="jawAngle">Clip Jaw <b id="jawAngleVal">0°</b></label>
           <input id="jawAngle" type="range" min="-45" max="45" step="5" value="0">
+          <label for="depthSlider">Z-Depth <b id="depthVal">0 mm</b></label>
+          <input id="depthSlider" type="range" min="-10" max="12" step="1" value="0">
+          <span id="depthLayerBadge" class="depth-chip">Epidermis</span>
           <label for="scopeTilt">Tilt <b id="scopeTiltVal">0°</b></label>
           <input id="scopeTilt" type="range" min="-25" max="25" step="5" value="0">
           <label for="scopeZoom">Zoom</label>
           <input id="scopeZoom" type="range" min="0.65" max="1.65" step="0.05" value="1">
-          <button id="camFullBodyBtn" class="active-pill" title="Full-body supine patient &amp; OR table panorama view (B)" style="padding:4px 8px;font-size:11px">Full Body</button>
-          <button id="camOverviewBtn" title="Focus on active surgical window surrounded by patient anatomy (0° / 1.0x)" style="padding:4px 7px;font-size:11px">Operate</button>
-          <button id="camCloseupBtn" title="Zoom into detailed microsurgical close-up (0° / 1.4x)" style="padding:4px 7px;font-size:11px">Close-Up</button>
+          <button id="camFullBodyBtn" class="active-pill" title="Full-body supine patient &amp; OR suite panorama (B)" style="padding:4px 8px;font-size:11px">Full Body</button>
+          <button id="camOverviewBtn" title="Focus on active surgical window surrounded by patient anatomy" style="padding:4px 7px;font-size:11px">Operate</button>
+          <button id="camCloseupBtn" title="Zoom into detailed microsurgical close-up (1.4x)" style="padding:4px 7px;font-size:11px">Close-Up</button>
           <button id="camAngledBtn" title="Cycle 30° oblique lateral tilt (-20° / +20°)" style="padding:4px 7px;font-size:11px">30° Oblique</button>
-          <select id="bodyModeSelect" aria-label="Full-body patient display mode" title="Switch patient body rendering: Full Skin, Translucent Internal Skeleton/Organs, or Sterile OR Drapes" style="padding:3px 6px;font-size:11px">
+          <button id="resetOrbitBtn" title="Reset 3D camera orbit (R)" style="padding:4px 7px;font-size:11px">Reset Orbit</button>
+          <button id="fulcrumBtn" title="Toggle laparoscopic trocar fulcrum inversion kinematics" style="padding:4px 7px;font-size:11px">Fulcrum: OFF</button>
+          <select id="bodyModeSelect" aria-label="Full-body patient display mode" title="Switch patient body rendering: Full Skin, Translucent Internal Skeleton/Organs, or Procedure-Aware Sterile Drapes" style="padding:3px 6px;font-size:11px">
             <option value="full" selected>Body: Full Skin</option>
             <option value="translucent">Body: Translucent</option>
             <option value="draped">Body: Sterile Drapes</option>
@@ -128,6 +141,13 @@
         </div>
         <div class="slider-group">
           <button id="triggerBleedBtn" class="danger" title="Instructor crisis drill: induce arterial hemorrhage">Crisis Drill: Artery Bleed</button>
+          <select id="complicationSelect" aria-label="Complication cascade" style="padding:3px 6px;font-size:11px">
+            <option value="aberrant_anatomy">Aberrant Anatomy Alert</option>
+            <option value="malignant_hyperthermia">Malignant Hyperthermia</option>
+            <option value="co2_embolism">Venous CO₂ Embolism</option>
+            <option value="convert_open">Convert to Open Laparotomy</option>
+          </select>
+          <button id="triggerComplicationBtn" class="danger" style="padding:4px 8px;font-size:11px">Trigger Complication</button>
         </div>
       </div>
     </div>
@@ -148,7 +168,15 @@
 
         <div class="card ct-box" style="margin-top:10px">
           <h3 id="ctHeading">Pre-Op Hepatobiliary Axial CT</h3>
-          <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative axial CT slice"></canvas>
+          <div class="mpr-row">
+            <button id="planeAxialBtn" class="active-pill">Axial</button>
+            <button id="planeCoronalBtn">Coronal</button>
+            <button id="planeSagittalBtn">Sagittal</button>
+            <button id="importDicomBtn" style="margin-left:auto" title="Import local uncompressed 8/16-bit DICOM (.dcm) slice">Import .DCM</button>
+            <button id="clearDicomBtn" hidden title="Return to built-in multi-plane imaging">Reset</button>
+            <input id="importDicomFile" type="file" accept=".dcm,.dicom,application/dicom" hidden>
+          </div>
+          <canvas id="ctCanvas" width="320" height="240" aria-label="Pre-operative multi-planar CT/DICOM slice"></canvas>
           <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
             <label style="font-size:11.5px;color:#92afc4">Slice <b id="ctSliceVal">12</b>/24</label>
             <input id="ctSlice" type="range" min="0" max="23" value="11" style="flex:1;accent-color:#4de8cf">
@@ -192,13 +220,24 @@
         </div>
 
         <div class="card" style="margin-top:10px">
-          <h3>Anesthesia &amp; Crisis Resuscitation</h3>
+          <h3>Anesthesia, Ventilator &amp; Blood Bank</h3>
           <div class="anesthesia-bar">
-            <button id="drugBolusBtn" title="Administer 500 mL Lactated Ringer's IV bolus (+MAP resuscitation)">500 mL LR</button>
-            <button id="drugTxaBtn" title="Administer IV Tranexamic Acid 1 g (-35% active hemorrhage rate)">IV TXA 1g</button>
-            <button id="drugPressorBtn" title="Administer Phenylephrine 100 µg IV bolus (+SYS/MAP vasopressor)">Phenyleph.</button>
+            <button id="drugBolusBtn" title="Administer 500 mL Lactated Ringer's IV bolus (+MAP)">500 mL LR</button>
+            <button id="drugTxaBtn" title="Administer IV Tranexamic Acid 1 g (-35% hemorrhage rate)">IV TXA 1g</button>
+            <button id="drugPressorBtn" title="Administer Phenylephrine 100 µg IV (PK t½ 45s)">Phenyleph.</button>
           </div>
-          <div id="anesthesiaStatus" style="margin-top:5px;font-size:11px;color:#8eb0c6">Anesthesia standby · Crystalloid, TXA &amp; vasoactive rescue ready</div>
+          <div class="anesthesia-bar" style="margin-top:5px">
+            <button id="drugPrbcBtn" title="Transfuse 1U Cross-Matched PRBC (+1.1 g/dL Hb &amp; MAP)">1U PRBC</button>
+            <button id="drugDantroleneBtn" title="Administer IV Dantrolene 2.5 mg/kg (Malignant Hyperthermia rescue)">Dantrolene</button>
+            <button id="syncTeamPingBtn" title="Broadcast current anesthesia state to live OR Team">Sync OR</button>
+          </div>
+          <div class="vent-grid">
+            <label>FiO₂ <b id="ventFio2Val">50%</b><input id="ventFio2" type="range" min="21" max="100" step="5" value="50"></label>
+            <label>PEEP <b id="ventPeepVal">5</b><input id="ventPeep" type="range" min="0" max="16" step="1" value="5"></label>
+            <label>Sevo <b id="ventSevoVal">1.0</b><input id="ventSevo" type="range" min="0" max="2.2" step="0.2" value="1.0"></label>
+          </div>
+          <div id="ventVitalsLine" style="margin-top:4px;font-size:11px;color:#62ebd3;font-family:ui-monospace,monospace">Hb 13.0 g/dL · Temp 36.8°C · Pressor 0.0×</div>
+          <div id="anesthesiaStatus" style="margin-top:4px;font-size:11px;color:#8eb0c6">Anesthesia standby · Crystalloid, PRBC, TXA, Dantrolene &amp; ventilator ready</div>
         </div>
 
         <div class="card" style="margin-top:10px">
@@ -212,7 +251,7 @@
   </main>
 
   <div class="disclaimer-bar">
-    Omega Virtual OT 7.2 · 12-Specialty / 36-Case surgical training with Live 3D Anatomy Callouts, 6-Axis OSATS Radar &amp; Attending Coach, Multi-Surgeon Cohort Leaderboard, Printable Competency Transcript &amp; 5 OSCE Board Circuits. Synthetic anatomy and scoring rubrics are for practice and research — not cleared for clinical diagnosis or credentialing.
+    Omega Virtual OT 8.0 · 12-Specialty / 36-Case surgical workstation with Sculpted Full-Body 3D OR, 360° Orbit, Z-Depth &amp; Trocar Fulcrum, Freehand Incision/Suturing Lab, 3-Plane MPR &amp; DICOM Import, PK/Ventilator Physiology, Gamepad Input &amp; Multi-Role Team Sync. Synthetic training models are not cleared for clinical diagnosis or credentialing.
   </div>
 
   <!-- Post-Operative OSATS/GOALS Debrief & Operative Note Modal -->
@@ -459,6 +498,14 @@
         </select>
         <select id="customCase" aria-label="Custom scenario base case"></select>
       </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <canvas id="authorMapCanvas" class="lab-canvas" width="320" height="120" style="max-width:320px" aria-label="Visual anatomical lesion and danger zone placement map"></canvas>
+        <div style="flex:1;min-width:200px;font-size:11.5px;color:#9fc0d6">
+          <div style="font-weight:700;color:#62ebd3;margin-bottom:4px">Visual Case Authoring Studio</div>
+          <div>Click canvas to place <b>Target Lesion (Cyan)</b> · Shift-Click to place <b>Hazard Zone (Red)</b>.</div>
+          <div id="authorSepBadge" style="margin-top:4px;color:#cfe4f2">Target (0, 0) · Hazard (8, -6) · Separation 10.0 mm ✓</div>
+        </div>
+      </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px">
         <label style="font-size:12px;color:#9fc0d6">Time Limit (s) <input id="customTimeLimit" type="number" min="30" max="900" value="180" style="width:74px"></label>
         <label style="font-size:12px;color:#9fc0d6">Pass Score <input id="customPassingScore" type="number" min="60" max="100" value="85" style="width:64px"></label>
@@ -466,6 +513,42 @@
         <label style="font-size:12px;color:#cfe4f2"><input id="customBlindMode" type="checkbox" checked> Blind Exam (Guides OFF)</label>
         <button id="saveScenarioBtn" class="primary" style="margin-left:auto">Save &amp; Launch OSCE</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Interactive Freehand Multi-Layer Scalpel Incision & Curved-Needle Suturing Lab Modal -->
+  <dialog id="sutureLabDialog">
+    <div class="debrief-head">
+      <div>
+        <div class="brand-sub">FREEHAND MICROSURGICAL SKILLS · CONTINUOUS SCALPEL INCISION &amp; CURVED-NEEDLE SUTURING</div>
+        <h2 style="margin:4px 0 0">Interactive Multi-Layer Incision &amp; Suturing Lab</h2>
+      </div>
+      <button id="closeSutureLabBtn" class="primary">Close</button>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <button id="labModeIncisionBtn" class="active-pill">1. Freehand Scalpel Incision</button>
+      <button id="labModeSutureBtn">2. Curved-Needle Suturing &amp; Square Knot</button>
+      <label style="font-size:11.5px;color:#9fc0d6;margin-left:auto">Blade Depth <b id="labDepthVal">5.5 mm</b>
+        <input id="labDepthSlider" type="range" min="1" max="11" step="0.5" value="5.5" style="width:90px;accent-color:#4de8cf">
+      </label>
+      <button id="labClearBtn">Clear Canvas</button>
+    </div>
+
+    <canvas id="sutureLabCanvas" class="lab-canvas" width="560" height="240" aria-label="Freehand surgical incision and suturing canvas"></canvas>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+      <div id="labKnotControls" hidden style="display:flex;gap:6px;align-items:center">
+        <button id="labThrowLeftBtn">Throw Left (Overhand)</button>
+        <button id="labThrowRightBtn">Throw Right (Underhand)</button>
+        <span id="labKnotSeq" style="font-size:11.5px;color:#62ebd3;font-family:ui-monospace,monospace">Knots: none</span>
+      </div>
+      <button id="labGradeBtn" class="primary" style="margin-left:auto">Grade Freehand Technique</button>
+    </div>
+
+    <div id="labResultCard" class="card" style="margin-top:10px">
+      <h3 id="labResultHeading">Draw a continuous incision along the dashed Langer line (or switch to Suturing to place bites across the wound)</h3>
+      <div id="labResultBody" style="font-size:12px;color:#cfe4f2">Continuous pixel kinematics measure RMSE line accuracy (mm), depth consistency, bite edge symmetry, stitch spacing CV%, and alternating square-knot lock.</div>
     </div>
   </dialog>
 
@@ -491,20 +574,17 @@
     </div>
 
     <div class="card" style="margin-top:10px">
-      <h3>Workstation Keyboard Shortcuts &amp; Bimanual Controls</h3>
+      <h3>Workstation Keyboard Shortcuts, 3D Orbit &amp; Gamepad Controls</h3>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px;font-size:12px;color:#cfe4f2">
         <div><span class="kbd-chip">1–6</span> Select instrument on tray</div>
-        <div><span class="kbd-chip">Mouse</span> Guide right-hand tool</div>
-        <div><span class="kbd-chip">Hold Click / Space</span> Dissect / Drill / Suction / Pack</div>
-        <div><span class="kbd-chip">Click</span> Clip / Bipolar / Cut / Staple / Suture</div>
-        <div><span class="kbd-chip">W A S D</span> Position left-hand retractor</div>
-        <div><span class="kbd-chip">G</span> Toggle left-hand grasp lock</div>
+        <div><span class="kbd-chip">Mouse / Right-Stick</span> Guide right-hand tool</div>
+        <div><span class="kbd-chip">Right-Drag / Shift+Drag</span> Free 360° 3D Orbit</div>
+        <div><span class="kbd-chip">Wheel / Z / X</span> Zoom &amp; 3D Z-Depth plunge</div>
+        <div><span class="kbd-chip">B / R</span> Toggle Full-Body / Reset 3D Orbit</div>
+        <div><span class="kbd-chip">W A S D + G</span> Left-hand retractor &amp; grasp</div>
         <div><span class="kbd-chip">Q / E</span> Rotate clip/jaw angle (-45°/+45°)</div>
-        <div><span class="kbd-chip">P</span> Pause / Resume simulation</div>
-        <div><span class="kbd-chip">M</span> Mute / Unmute OR monitor audio</div>
-        <div><span class="kbd-chip">?</span> Toggle Clinical Reference modal</div>
-        <div><span class="kbd-chip">Overview / Close-Up</span> 3D Scope camera presets</div>
-        <div><span class="kbd-chip">30° Oblique</span> Cycle lateral laparoscopic tilt</div>
+        <div><span class="kbd-chip">P / M</span> Pause / Mute OR audio</div>
+        <div><span class="kbd-chip">? / Suture Lab</span> Reference / Freehand Lab</div>
       </div>
     </div>
   </dialog>

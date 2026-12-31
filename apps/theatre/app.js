@@ -1,7 +1,7 @@
-// Omega Virtual OT 7.2 — Multi-Specialty Operating Theatre Controller
-// Supports 12 Specialties (36 Clinical Cases) with Live 3D Anatomy Callouts,
-// 6-Axis OSATS Competency Radar & Automated Attending Coach, Multi-Surgeon Cohort Leaderboard,
-// Printable 12-Specialty Competency Transcript, Anesthesia Resuscitation & 5 OSCE Board Circuits.
+// Omega Virtual OT 8.0 — Multi-Specialty Operating Theatre Controller
+// Supports 12 Specialties (36 Clinical Cases) with Sculpted Full-Body 3D OR, 360° Orbit,
+// Z-Depth & Trocar Fulcrum, Freehand Incision/Suturing Lab, 3-Plane MPR & DICOM Import,
+// PK/Ventilator Physiology, Complication Cascades, Gamepad Input & Multi-Role Team Sync.
 (function () {
   'use strict';
 
@@ -21,15 +21,44 @@
   const { analyzeKinematics, renderKinematicFrame, renderVitalsChart } = window.OmegaReplay;
   const { computeProgression, renderCurriculumCharts } = window.OmegaCurriculum;
   const { generateCoachingPlan, renderOsatsRadarCanvas, computeCohortLeaderboard } = window.OmegaCoach;
+  const {
+    classifyTissueDepth,
+    applyFulcrumMapping,
+    AnesthesiaPKEngine,
+    evaluateFreehandIncision,
+    evaluateFreehandSuturing,
+    validateCustomAnatomyCase,
+  } = window.OmegaMechanics80;
   const { DEFAULT_OSCE_PRESETS, DEFAULT_OSCE_CIRCUITS, normalizeScenario, evaluateOSCE, evaluateOSCECircuit } = window.OmegaExam;
   const { ORAudioEngine } = window.OmegaAudio;
-  const { drawCTSlice } = window.OmegaCT;
+  const { drawCTSlice, parseDicomSlice } = window.OmegaCT;
   const { LaparoscopicScene } = window.OmegaScene;
 
   const $ = (id) => document.getElementById(id);
   const STORAGE_KEY_SURGEONS = 'omega.v6.surgeons';
   const STORAGE_KEY_CASES = 'omega.v6.cases';
   const STORAGE_KEY_SCENARIOS = 'omega.v6.scenarios';
+
+  const pkEngine = new AnesthesiaPKEngine();
+  let activeMprPlane = 'axial';
+  let importedDicom = null;
+  let attendingPin = '';
+  let attendingUnlocked = false;
+  let teamRole = 'surgeon';
+  let teamLastSeq = 0;
+  let orbitDragActive = false;
+  let orbitLastX = 0;
+  let orbitLastY = 0;
+  let authorMapState = { lesionX: 0, lesionY: 0, dangerX: 8, dangerY: -6 };
+  let sutureLabState = {
+    mode: 'incision', // 'incision' | 'suture'
+    drawing: false,
+    stroke: [],
+    bites: [],
+    pendingEntry: null,
+    knots: [],
+    depthMm: 5.5,
+  };
 
   const PROCEDURES = {
     cholecystectomy: {
@@ -384,7 +413,8 @@
     if (!scenarioId) return false;
     if (apiOnline) {
       try {
-        const res = await fetch(`/api/scenarios/${encodeURIComponent(scenarioId)}`, { method: 'DELETE' });
+        const headers = attendingPin ? { 'X-Attending-Pin': attendingPin } : {};
+        const res = await fetch(`/api/scenarios/${encodeURIComponent(scenarioId)}`, { method: 'DELETE', headers });
         if (res.ok) {
           await loadSurgeonsAndCases();
           return true;
@@ -577,7 +607,20 @@
       windowPreset: $('ctWindow').value,
       caseId: sim.caseId,
       showLabels: $('ctLabels').checked,
+      plane: activeMprPlane,
+      dicom: importedDicom,
     });
+  }
+
+  function setMprPlane(plane) {
+    activeMprPlane = ['axial', 'coronal', 'sagittal'].includes(plane) ? plane : 'axial';
+    importedDicom = null;
+    if ($('clearDicomBtn')) $('clearDicomBtn').hidden = true;
+    if ($('planeAxialBtn')) $('planeAxialBtn').classList.toggle('active-pill', activeMprPlane === 'axial');
+    if ($('planeCoronalBtn')) $('planeCoronalBtn').classList.toggle('active-pill', activeMprPlane === 'coronal');
+    if ($('planeSagittalBtn')) $('planeSagittalBtn').classList.toggle('active-pill', activeMprPlane === 'sagittal');
+    sim.markCTReviewed();
+    renderCT();
   }
 
   function switchSidebarTab(tab) {
@@ -1802,9 +1845,11 @@
     const notes = $('facultyNotes').value.trim();
 
     if (apiOnline && !String(reviewingCaseId).startsWith('local_')) {
+      const headers = { 'Content-Type': 'application/json' };
+      if (attendingPin) headers['X-Attending-Pin'] = attendingPin;
       const res = await fetch(`/api/cases/${encodeURIComponent(reviewingCaseId)}/review`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ reviewer, verdict, notes }),
       });
       if (res.ok) {
@@ -1825,57 +1870,88 @@
     renderPortfolioTable();
   }
 
-  function administerAnesthesiaDrug(drugId) {
+  function updateVentVitalsLine() {
+    if ($('ventVitalsLine')) {
+      $('ventVitalsLine').textContent = `Hb ${pkEngine.hbGdL.toFixed(1)} g/dL · Temp ${pkEngine.tempC.toFixed(1)}°C · Pressor ${pkEngine.pressorPlasma.toFixed(1)}×`;
+    }
+  }
+
+  async function broadcastTeamAction(action, payload = {}) {
+    if (!apiOnline) return;
+    try {
+      const surgeon = surgeons.find((s) => s.id === activeSurgeonId) || surgeons[0];
+      await fetch('/api/team/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role: teamRole,
+          sender: surgeon?.name || 'OR Team',
+          action,
+          payload,
+        }),
+      });
+    } catch {}
+  }
+
+  function administerAnesthesiaDrug(drugId, fromTeam = false) {
     if (!sim || sim.phase === 'briefing' || sim.completed) return false;
-    if (drugId === 'bolus') {
-      anesthesiaState.bolusCount++;
-      sim.vitals.sys = Math.min(148, Math.round((sim.vitals.sys || 115) + 10));
-      sim.vitals.dia = Math.min(92, Math.round((sim.vitals.dia || 70) + 5));
-      sim.vitals.map = Math.round((sim.vitals.sys + 2 * sim.vitals.dia) / 3);
-      sim.vitals.hr = Math.max(58, Math.round((sim.vitals.hr || 80) - 4));
-      if (typeof sim.logEvent === 'function') {
-        sim.logEvent('anesthesia_bolus', `Anesthesia administered 500 mL LR crystalloid bolus (#${anesthesiaState.bolusCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}`);
-      }
-      if ($('anesthesiaStatus')) {
-        $('anesthesiaStatus').textContent = `500 mL LR bolus #${anesthesiaState.bolusCount} infused · MAP ${sim.vitals.map} mmHg`;
-      }
-      showAlarm({ level: 'ok', text: `Anesthesia: 500 mL LR fluid bolus given (#${anesthesiaState.bolusCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}` });
-      updateHud();
-      return true;
+    if (drugId === 'txa' && anesthesiaState.txaGiven) return false;
+    const res = pkEngine.administer(drugId, sim);
+    if (!res.ok) return false;
+    if (drugId === 'bolus') anesthesiaState.bolusCount++;
+    if (drugId === 'txa') anesthesiaState.txaGiven = true;
+    if (drugId === 'pressor') anesthesiaState.pressorCount++;
+    sim.vitals.map = Math.round((sim.vitals.sys + 2 * sim.vitals.dia) / 3);
+    if (typeof sim.logEvent === 'function') {
+      sim.logEvent(`anesthesia_${drugId}`, `Anesthesia: ${res.message}`);
     }
-    if (drugId === 'txa') {
-      if (anesthesiaState.txaGiven) return false;
-      anesthesiaState.txaGiven = true;
-      if (sim.bleed && !sim.bleed.controlled && Number.isFinite(sim.bleed.rateMlPerSec)) {
-        sim.bleed.rateMlPerSec = Number((sim.bleed.rateMlPerSec * 0.65).toFixed(2));
-      }
-      if (typeof sim.logEvent === 'function') {
-        sim.logEvent('anesthesia_txa', 'Anesthesia administered IV Tranexamic Acid (TXA) 1 g — antifibrinolytic hemorrhage reduction (-35%)');
-      }
-      if ($('anesthesiaStatus')) {
-        $('anesthesiaStatus').textContent = 'IV TXA 1 g infused ✓ · Antifibrinolytic hemostasis active (-35% bleed rate)';
-      }
-      showAlarm({ level: 'ok', text: 'Anesthesia: IV Tranexamic Acid (TXA) 1 g infused — bleeding rate reduced 35%!' });
-      updateHud();
-      return true;
+    if ($('anesthesiaStatus')) {
+      $('anesthesiaStatus').textContent = `${res.message} · BP ${Math.round(sim.vitals.sys)}/${Math.round(sim.vitals.dia)}`;
     }
-    if (drugId === 'pressor') {
-      anesthesiaState.pressorCount++;
-      sim.vitals.sys = Math.min(156, Math.round((sim.vitals.sys || 110) + 14));
-      sim.vitals.dia = Math.min(96, Math.round((sim.vitals.dia || 68) + 8));
-      sim.vitals.map = Math.round((sim.vitals.sys + 2 * sim.vitals.dia) / 3);
-      sim.vitals.hr = Math.max(54, Math.round((sim.vitals.hr || 82) - 5));
-      if (typeof sim.logEvent === 'function') {
-        sim.logEvent('anesthesia_pressor', `Anesthesia administered Phenylephrine 100 µg IV bolus (#${anesthesiaState.pressorCount}) — BP ${sim.vitals.sys}/${sim.vitals.dia}`);
-      }
-      if ($('anesthesiaStatus')) {
-        $('anesthesiaStatus').textContent = `Phenylephrine 100 µg #${anesthesiaState.pressorCount} given · BP ${sim.vitals.sys}/${sim.vitals.dia}`;
-      }
-      showAlarm({ level: 'ok', text: `Anesthesia: Phenylephrine 100 µg IV given — BP ${sim.vitals.sys}/${sim.vitals.dia} (MAP ${sim.vitals.map})` });
-      updateHud();
-      return true;
+    updateVentVitalsLine();
+    showAlarm({ level: 'ok', text: `Anesthesia: ${res.message}` });
+    if (!fromTeam) broadcastTeamAction('drug', { drugId });
+    updateHud();
+    return true;
+  }
+
+  function triggerComplicationCascade(type) {
+    if (!sim || sim.phase === 'briefing' || sim.completed) return false;
+    const res = pkEngine.triggerComplication(type, sim);
+    if (!res.ok) return false;
+    if (typeof sim.logEvent === 'function') {
+      sim.logEvent(`complication_${type}`, res.message);
     }
-    return false;
+    updateVentVitalsLine();
+    showAlarm({ level: res.level || 'warn', text: res.message });
+    broadcastTeamAction('complication', { type });
+    updateHud();
+    return true;
+  }
+
+  function setInstrumentDepth(mm) {
+    const clean = Math.max(-10, Math.min(12, Math.round(Number(mm) || 0)));
+    if (scene) scene.setInstrumentDepth(clean);
+    if ($('depthSlider')) $('depthSlider').value = clean;
+    if ($('depthVal')) $('depthVal').textContent = `${clean} mm`;
+    const info = classifyTissueDepth(clean);
+    if ($('depthLayerBadge')) {
+      $('depthLayerBadge').textContent = info.layer.split(' ')[0];
+      $('depthLayerBadge').title = `${info.layer} (Resistance ${Math.round(info.resistance * 100)}%)`;
+      $('depthLayerBadge').classList.toggle('hazard', !info.safe);
+    }
+    if (!info.safe && sim && sim.phase !== 'briefing') {
+      showAlarm({ level: 'high', text: `3D DEPTH WARNING (${clean} mm): ${info.layer} — retract immediately!` });
+    }
+  }
+
+  function setFulcrumMode(enabled) {
+    const on = Boolean(enabled);
+    if (scene) scene.setFulcrumEnabled(on);
+    if ($('fulcrumBtn')) {
+      $('fulcrumBtn').textContent = `Fulcrum: ${on ? 'ON' : 'OFF'}`;
+      $('fulcrumBtn').classList.toggle('active-pill', on);
+    }
   }
 
   function syncCameraButtons() {
@@ -1919,8 +1995,13 @@
     const targetCase = caseId && meta.cases[caseId] ? caseId : meta.defaultCase;
     sim = meta.create(targetCase);
     anesthesiaState = { bolusCount: 0, txaGiven: false, pressorCount: 0 };
+    pkEngine.reset();
+    if ($('ventFio2')) { $('ventFio2').value = 50; $('ventFio2Val').textContent = '50%'; }
+    if ($('ventPeep')) { $('ventPeep').value = 5; $('ventPeepVal').textContent = '5'; }
+    if ($('ventSevo')) { $('ventSevo').value = 1.0; $('ventSevoVal').textContent = '1.0'; }
+    updateVentVitalsLine();
     if ($('anesthesiaStatus')) {
-      $('anesthesiaStatus').textContent = 'Anesthesia standby · Crystalloid, TXA & vasoactive rescue ready';
+      $('anesthesiaStatus').textContent = 'Anesthesia standby · Crystalloid, PRBC, TXA, Dantrolene & ventilator ready';
     }
     lastDebriefRecord = null;
     lastSavedCaseId = null;
@@ -1928,7 +2009,9 @@
     audio.setSuction(false);
     $('alarmBanner').hidden = true;
     $('pauseBtn').textContent = 'Pause';
+    setInstrumentDepth(0);
     if (scene) {
+      scene.resetOrbit();
       scene.setCameraMode('full_body');
       syncCameraButtons();
       scene.render(sim, 0);
@@ -1944,10 +2027,50 @@
   function bindInputs() {
     const canvas = $('scopeCanvas');
 
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
     canvas.addEventListener('pointermove', (e) => {
-      if (!scene || sim.paused || sim.completed) return;
-      const [x, y] = scene.screenToModel(e.clientX, e.clientY);
+      if (!scene) return;
+      if (orbitDragActive) {
+        const dx = e.clientX - orbitLastX;
+        const dy = e.clientY - orbitLastY;
+        orbitLastX = e.clientX;
+        orbitLastY = e.clientY;
+        scene.adjustOrbit(dx * 0.0085, -dy * 0.0085);
+        renderAnatomyCallouts(true);
+        return;
+      }
+      if (sim.paused || sim.completed) return;
+      const [rx, ry] = scene.screenToModel(e.clientX, e.clientY);
+      const [x, y] = applyFulcrumMapping(rx, ry, scene.fulcrumEnabled);
       sim.moveRight(x, y);
+    });
+
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (!scene) return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          setInstrumentDepth((scene.instrumentDepthMm || 0) + (e.deltaY > 0 ? 1 : -1));
+        } else {
+          const nextZoom = Math.max(0.65, Math.min(1.65, Number(((sim.scopeZoom || 1) + (e.deltaY < 0 ? 0.08 : -0.08)).toFixed(2))));
+          sim.scopeZoom = nextZoom;
+          if ($('scopeZoom')) $('scopeZoom').value = nextZoom;
+          syncCameraButtons();
+          renderAnatomyCallouts(true);
+        }
+      },
+      { passive: false }
+    );
+
+    canvas.addEventListener('dblclick', () => {
+      if (!scene) return;
+      if (scene.cameraMode === 'full_body') {
+        setCameraPreset(0, 1.0, 'operate');
+      } else {
+        scene.resetOrbit();
+      }
     });
 
     const isDiscreteTool = () =>
@@ -1966,15 +2089,28 @@
     };
 
     canvas.addEventListener('pointerdown', (e) => {
-      if (!scene || sim.paused || sim.completed || sim.phase === 'briefing') return;
+      if (!scene) return;
+      if (e.button === 2 || e.shiftKey) {
+        orbitDragActive = true;
+        orbitLastX = e.clientX;
+        orbitLastY = e.clientY;
+        return;
+      }
+      if (scene.cameraMode === 'full_body' && sim.phase !== 'briefing' && scene.isNearActiveSite(e.clientX, e.clientY)) {
+        setCameraPreset(0, 1.0, 'operate');
+        return;
+      }
+      if (sim.paused || sim.completed || sim.phase === 'briefing') return;
       audio.ensureContext();
-      const [x, y] = scene.screenToModel(e.clientX, e.clientY);
+      const [rx, ry] = scene.screenToModel(e.clientX, e.clientY);
+      const [x, y] = applyFulcrumMapping(rx, ry, scene.fulcrumEnabled);
       sim.moveRight(x, y);
       if (isDiscreteTool()) triggerDiscrete();
       else sim.rightActive = true;
     });
 
     window.addEventListener('pointerup', () => {
+      orbitDragActive = false;
       sim.rightActive = false;
       audio.setCautery(false);
       audio.setSuction(false);
@@ -1999,6 +2135,15 @@
       } else if (e.code === 'KeyE') {
         sim.setJawAngle(sim.jawAngle + 5);
         updateHud();
+      } else if (e.code === 'KeyZ') {
+        setInstrumentDepth((scene?.instrumentDepthMm || 0) - 1);
+      } else if (e.code === 'KeyX') {
+        setInstrumentDepth((scene?.instrumentDepthMm || 0) + 1);
+      } else if (e.code === 'KeyR') {
+        if (scene) {
+          scene.resetOrbit();
+          renderAnatomyCallouts(true);
+        }
       } else if (e.code === 'KeyB') {
         setCameraPreset(0, 1.0, scene?.cameraMode === 'full_body' ? 'operate' : 'full_body');
       } else if (e.code === 'KeyP') {
@@ -2403,6 +2548,366 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
 
+    // === Omega Virtual OT 8.0 Interactive Controls ===
+    if ($('depthSlider')) {
+      $('depthSlider').addEventListener('input', (e) => setInstrumentDepth(Number(e.target.value)));
+    }
+    if ($('fulcrumBtn')) {
+      $('fulcrumBtn').addEventListener('click', () => setFulcrumMode(!scene?.fulcrumEnabled));
+    }
+    if ($('resetOrbitBtn')) {
+      $('resetOrbitBtn').addEventListener('click', () => {
+        if (scene) {
+          scene.resetOrbit();
+          renderAnatomyCallouts(true);
+        }
+      });
+    }
+    if ($('triggerComplicationBtn')) {
+      $('triggerComplicationBtn').addEventListener('click', () => {
+        triggerComplicationCascade($('complicationSelect')?.value || 'aberrant_anatomy');
+      });
+    }
+
+    // 3-Plane MPR & Real Client-Side DICOM (.dcm) Import
+    if ($('planeAxialBtn')) $('planeAxialBtn').addEventListener('click', () => setMprPlane('axial'));
+    if ($('planeCoronalBtn')) $('planeCoronalBtn').addEventListener('click', () => setMprPlane('coronal'));
+    if ($('planeSagittalBtn')) $('planeSagittalBtn').addEventListener('click', () => setMprPlane('sagittal'));
+    if ($('importDicomBtn')) $('importDicomBtn').addEventListener('click', () => $('importDicomFile')?.click());
+    if ($('clearDicomBtn')) {
+      $('clearDicomBtn').addEventListener('click', () => {
+        importedDicom = null;
+        $('clearDicomBtn').hidden = true;
+        renderCT();
+      });
+    }
+    if ($('importDicomFile')) {
+      $('importDicomFile').addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const buf = await file.arrayBuffer();
+        const parsed = parseDicomSlice(buf);
+        if (!parsed.ok) {
+          showAlarm({ level: 'warn', text: `DICOM Import Error: ${parsed.error}` });
+        } else {
+          importedDicom = parsed;
+          if ($('clearDicomBtn')) $('clearDicomBtn').hidden = false;
+          sim.markCTReviewed();
+          renderCT();
+          showAlarm({ level: 'ok', text: `Loaded DICOM ${parsed.modality} (${parsed.cols}×${parsed.rows}) — ${parsed.patientName}` });
+        }
+        e.target.value = '';
+      });
+    }
+
+    // Pharmacokinetic Blood Bank, MH Rescue & Ventilator Controls
+    if ($('drugPrbcBtn')) $('drugPrbcBtn').addEventListener('click', () => administerAnesthesiaDrug('prbc'));
+    if ($('drugDantroleneBtn')) $('drugDantroleneBtn').addEventListener('click', () => administerAnesthesiaDrug('dantrolene'));
+    if ($('syncTeamPingBtn')) {
+      $('syncTeamPingBtn').addEventListener('click', () => {
+        broadcastTeamAction('ventilator', {
+          fio2Pct: pkEngine.fio2Pct,
+          peepCmH2O: pkEngine.peepCmH2O,
+          sevoMac: pkEngine.sevoMac,
+        });
+        showAlarm({ level: 'ok', text: `Synced OR Team (${teamRole}): FiO₂ ${pkEngine.fio2Pct}% · PEEP ${pkEngine.peepCmH2O} · Sevo ${pkEngine.sevoMac} MAC` });
+      });
+    }
+    if ($('ventFio2')) {
+      $('ventFio2').addEventListener('input', (e) => {
+        pkEngine.setVentilator({ fio2Pct: Number(e.target.value) });
+        $('ventFio2Val').textContent = `${pkEngine.fio2Pct}%`;
+        updateVentVitalsLine();
+      });
+    }
+    if ($('ventPeep')) {
+      $('ventPeep').addEventListener('input', (e) => {
+        pkEngine.setVentilator({ peepCmH2O: Number(e.target.value) });
+        $('ventPeepVal').textContent = `${pkEngine.peepCmH2O}`;
+        updateVentVitalsLine();
+      });
+    }
+    if ($('ventSevo')) {
+      $('ventSevo').addEventListener('input', (e) => {
+        pkEngine.setVentilator({ sevoMac: Number(e.target.value) });
+        $('ventSevoVal').textContent = `${pkEngine.sevoMac.toFixed(1)}`;
+        updateVentVitalsLine();
+      });
+    }
+    if ($('teamRoleSelect')) {
+      $('teamRoleSelect').addEventListener('change', (e) => {
+        teamRole = e.target.value;
+        showAlarm({ level: 'ok', text: `Active OR Team Role switched to: ${teamRole.toUpperCase()}` });
+      });
+    }
+    if ($('attendingAuthBtn')) {
+      $('attendingAuthBtn').addEventListener('click', async () => {
+        if (attendingUnlocked) {
+          attendingUnlocked = false;
+          attendingPin = '';
+          $('attendingAuthBtn').textContent = 'Role: Resident';
+          $('attendingAuthBtn').classList.remove('active-pill');
+          return;
+        }
+        const pin = window.prompt('Enter Attending Instructor PIN (default: 2026):', '2026');
+        if (pin === null) return;
+        let ok = pin === '2026';
+        if (apiOnline) {
+          try {
+            const resp = await fetch('/api/auth/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ pin }),
+            });
+            ok = resp.ok;
+          } catch {}
+        }
+        if (ok) {
+          attendingUnlocked = true;
+          attendingPin = pin;
+          $('attendingAuthBtn').textContent = 'Attending ✓';
+          $('attendingAuthBtn').classList.add('active-pill');
+          showAlarm({ level: 'ok', text: 'Attending Instructor mode unlocked for signed faculty evaluations & OSCE authoring.' });
+        } else {
+          showAlarm({ level: 'high', text: 'Invalid Attending Instructor PIN.' });
+        }
+      });
+    }
+
+    // Visual Case Authoring Studio Canvas (inside OSCE Dialog)
+    const renderAuthorMap = () => {
+      const c = $('authorMapCanvas');
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      const w = c.width;
+      const h = c.height;
+      ctx.fillStyle = '#091622';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(72,126,158,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+      ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      const toPx = (mx, my) => [w / 2 + (mx / 18) * (w * 0.44), h / 2 - (my / 14) * (h * 0.42)];
+      const [lx, ly] = toPx(authorMapState.lesionX, authorMapState.lesionY);
+      const [dx, dy] = toPx(authorMapState.dangerX, authorMapState.dangerY);
+
+      ctx.strokeStyle = '#ff5a6e';
+      ctx.fillStyle = 'rgba(255,90,110,0.22)';
+      ctx.beginPath(); ctx.arc(dx, dy, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ff9ea8'; ctx.font = '700 9.5px ui-monospace, monospace'; ctx.fillText('HAZARD', dx - 18, dy - 16);
+
+      ctx.strokeStyle = '#4de8cf';
+      ctx.fillStyle = 'rgba(77,232,207,0.26)';
+      ctx.beginPath(); ctx.arc(lx, ly, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#65f2d6'; ctx.fillText('TARGET', lx - 18, ly - 14);
+
+      const v = validateCustomAnatomyCase({ ...authorMapState, procedureType: $('customProcedure')?.value });
+      if ($('authorSepBadge')) {
+        $('authorSepBadge').textContent = `Target (${v.lesionPos[0]}, ${v.lesionPos[1]}) · Hazard (${v.dangerPos[0]}, ${v.dangerPos[1]}) · Separation ${v.separationMm} mm ${v.valid ? '✓' : '⚠ Too close'}`;
+      }
+    };
+    if ($('authorMapCanvas')) {
+      $('authorMapCanvas').addEventListener('click', (e) => {
+        const rect = e.target.getBoundingClientRect();
+        const nx = ((e.clientX - rect.left) / rect.width - 0.5) / 0.44;
+        const ny = (0.5 - (e.clientY - rect.top) / rect.height) / 0.42;
+        const mx = Math.round(Math.max(-18, Math.min(18, nx * 18)));
+        const my = Math.round(Math.max(-14, Math.min(14, ny * 14)));
+        if (e.shiftKey) {
+          authorMapState.dangerX = mx;
+          authorMapState.dangerY = my;
+        } else {
+          authorMapState.lesionX = mx;
+          authorMapState.lesionY = my;
+        }
+        renderAuthorMap();
+      });
+      $('examBtn').addEventListener('click', () => setTimeout(renderAuthorMap, 30));
+    }
+
+    // Interactive Freehand Multi-Layer Incision & Curved-Needle Suturing Lab
+    const drawSutureLab = () => {
+      const c = $('sutureLabCanvas');
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      const w = c.width;
+      const h = c.height;
+      // Dermal tissue bed
+      ctx.fillStyle = '#c88d76';
+      ctx.fillRect(0, 0, w, h);
+      // Subcutaneous shading gradient
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(20,10,8,0.22)');
+      g.addColorStop(0.5, 'rgba(255,220,200,0.06)');
+      g.addColorStop(1, 'rgba(20,10,8,0.26)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      const midY = h * 0.5;
+      if (sutureLabState.mode === 'incision') {
+        // Marked anatomical Langer's incision line
+        ctx.strokeStyle = '#1b4f72';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(70, midY);
+        ctx.lineTo(w - 70, midY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#092338';
+        ctx.font = '700 11px ui-monospace, monospace';
+        ctx.fillText('MARKED LANGER LINE (Target Depth: 5.5 mm)', 74, midY - 14);
+
+        if (sutureLabState.stroke.length > 1) {
+          // Opened dermal-to-fascial wound groove
+          ctx.strokeStyle = '#6c101b';
+          ctx.lineWidth = 7;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          sutureLabState.stroke.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.stroke();
+          ctx.strokeStyle = '#df3648';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+      } else {
+        // Open incised wound channel for curved-needle suturing
+        ctx.fillStyle = '#5e111b';
+        ctx.fillRect(70, midY - 7, w - 140, 14);
+        ctx.strokeStyle = '#a83440';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(70, midY - 7, w - 140, 14);
+        ctx.fillStyle = '#102432';
+        ctx.font = '700 11px ui-monospace, monospace';
+        ctx.fillText('DRAG CURVED NEEDLE ACROSS WOUND EDGES (Superior → Inferior) + TIE SQUARE KNOT', 54, 24);
+
+        for (const b of sutureLabState.bites) {
+          ctx.strokeStyle = '#5ef2d6';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(b.entryX, b.entryY);
+          ctx.quadraticCurveTo((b.entryX + b.exitX) * 0.5 + 8, midY, b.exitX, b.exitY);
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(b.entryX, b.entryY, 3.2, 0, Math.PI * 2);
+          ctx.arc(b.exitX, b.exitY, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (sutureLabState.pendingEntry) {
+          ctx.fillStyle = '#ffcf5c';
+          ctx.beginPath();
+          ctx.arc(sutureLabState.pendingEntry.x, sutureLabState.pendingEntry.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    const setLabMode = (mode) => {
+      sutureLabState.mode = mode;
+      sutureLabState.pendingEntry = null;
+      if ($('labModeIncisionBtn')) $('labModeIncisionBtn').classList.toggle('active-pill', mode === 'incision');
+      if ($('labModeSutureBtn')) $('labModeSutureBtn').classList.toggle('active-pill', mode === 'suture');
+      if ($('labKnotControls')) $('labKnotControls').hidden = mode !== 'suture';
+      drawSutureLab();
+    };
+
+    if ($('sutureLabBtn')) {
+      $('sutureLabBtn').addEventListener('click', () => {
+        drawSutureLab();
+        $('sutureLabDialog').showModal();
+      });
+    }
+    if ($('closeSutureLabBtn')) $('closeSutureLabBtn').addEventListener('click', () => $('sutureLabDialog').close());
+    if ($('labModeIncisionBtn')) $('labModeIncisionBtn').addEventListener('click', () => setLabMode('incision'));
+    if ($('labModeSutureBtn')) $('labModeSutureBtn').addEventListener('click', () => setLabMode('suture'));
+    if ($('labDepthSlider')) {
+      $('labDepthSlider').addEventListener('input', (e) => {
+        sutureLabState.depthMm = Number(e.target.value);
+        $('labDepthVal').textContent = `${sutureLabState.depthMm.toFixed(1)} mm`;
+      });
+    }
+    if ($('labClearBtn')) {
+      $('labClearBtn').addEventListener('click', () => {
+        sutureLabState.stroke = [];
+        sutureLabState.bites = [];
+        sutureLabState.knots = [];
+        sutureLabState.pendingEntry = null;
+        if ($('labKnotSeq')) $('labKnotSeq').textContent = 'Knots: none';
+        drawSutureLab();
+      });
+    }
+    if ($('labThrowLeftBtn')) {
+      $('labThrowLeftBtn').addEventListener('click', () => {
+        sutureLabState.knots.push('L');
+        $('labKnotSeq').textContent = `Knots: ${sutureLabState.knots.join(' → ')}`;
+      });
+    }
+    if ($('labThrowRightBtn')) {
+      $('labThrowRightBtn').addEventListener('click', () => {
+        sutureLabState.knots.push('R');
+        $('labKnotSeq').textContent = `Knots: ${sutureLabState.knots.join(' → ')}`;
+      });
+    }
+    if ($('labGradeBtn')) {
+      $('labGradeBtn').addEventListener('click', () => {
+        const c = $('sutureLabCanvas');
+        if (sutureLabState.mode === 'incision') {
+          const res = evaluateFreehandIncision(sutureLabState.stroke, { x0: 70, x1: c.width - 70, y: c.height * 0.5, targetDepthMm: 5.5 });
+          $('labResultHeading').textContent = `Freehand Scalpel Incision: ${res.score}/100 (${res.grade})`;
+          $('labResultBody').textContent = `RMSE ${res.rmseMm} mm · Length Coverage ${res.coveragePct}% · Depth Consistency ${res.depthConsistencyPct}% · Smoothness ${res.smoothPct}% — ${res.feedback.join(' ')}`;
+        } else {
+          const res = evaluateFreehandSuturing(sutureLabState.bites, c.height * 0.5, sutureLabState.knots);
+          $('labResultHeading').textContent = `Curved-Needle Suturing & Knot: ${res.score}/100 (${res.grade})`;
+          $('labResultBody').textContent = `Bites ${sutureLabState.bites.length} · Edge Asymmetry ${res.symmetryMm} mm · Spacing CV ${res.spacingCvPct}% · Square Knot ${res.squareKnotValid ? 'LOCKED ✓' : 'INCOMPLETE'} — ${res.feedback.join(' ')}`;
+        }
+      });
+    }
+    if ($('sutureLabCanvas')) {
+      const labPos = (e) => {
+        const rect = e.target.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) / rect.width) * e.target.width,
+          y: ((e.clientY - rect.top) / rect.height) * e.target.height,
+        };
+      };
+      $('sutureLabCanvas').addEventListener('pointerdown', (e) => {
+        const p = labPos(e);
+        if (sutureLabState.mode === 'incision') {
+          sutureLabState.drawing = true;
+          sutureLabState.stroke = [{ ...p, depthMm: sutureLabState.depthMm }];
+        } else {
+          sutureLabState.pendingEntry = p;
+        }
+        drawSutureLab();
+      });
+      $('sutureLabCanvas').addEventListener('pointermove', (e) => {
+        if (!sutureLabState.drawing || sutureLabState.mode !== 'incision') return;
+        const p = labPos(e);
+        sutureLabState.stroke.push({ ...p, depthMm: sutureLabState.depthMm });
+        drawSutureLab();
+      });
+      $('sutureLabCanvas').addEventListener('pointerup', (e) => {
+        if (sutureLabState.mode === 'incision') {
+          sutureLabState.drawing = false;
+        } else if (sutureLabState.pendingEntry) {
+          const exit = labPos(e);
+          if (Math.hypot(exit.x - sutureLabState.pendingEntry.x, exit.y - sutureLabState.pendingEntry.y) > 8) {
+            sutureLabState.bites.push({
+              entryX: sutureLabState.pendingEntry.x,
+              entryY: sutureLabState.pendingEntry.y,
+              exitX: exit.x,
+              exitY: exit.y,
+            });
+          }
+          sutureLabState.pendingEntry = null;
+          drawSutureLab();
+        }
+      });
+    }
+
     window.addEventListener('resize', () => scene && scene.resize());
   }
 
@@ -2709,6 +3214,61 @@
       .join('');
   }
 
+  let gpPrevR2 = false;
+  let gpPrevL2 = false;
+
+  function pollGamepad(dt) {
+    if (!navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    const gp = pads && Array.from(pads).find((p) => p && p.connected);
+    if ($('gamepadBadge')) $('gamepadBadge').hidden = !gp;
+    if (!gp || sim.paused || sim.completed || sim.phase === 'briefing') return;
+
+    const dz = (v) => (Math.abs(v) > 0.14 ? v : 0);
+    const lx = dz(gp.axes[0] || 0);
+    const ly = dz(gp.axes[1] || 0);
+    const rx = dz(gp.axes[2] || 0);
+    const ry = dz(gp.axes[3] || 0);
+    const spd = 22 * dt;
+    if (lx || ly) sim.moveLeft(sim.leftTip[0] + lx * spd, sim.leftTip[1] - ly * spd);
+    if (rx || ry) {
+      const [nx, ny] = applyFulcrumMapping(sim.rightTip[0] + rx * spd, sim.rightTip[1] - ry * spd, scene?.fulcrumEnabled);
+      sim.moveRight(nx, ny);
+    }
+    const l2 = Boolean(gp.buttons[6]?.pressed);
+    const r2 = Boolean(gp.buttons[7]?.pressed);
+    if (l2 && !gpPrevL2) sim.toggleLeftGrasp();
+    if (r2 && !gpPrevR2 && (sim.rightTool === 'clipper' || sim.rightTool === 'shears')) {
+      sim.performDiscreteAction();
+    } else {
+      sim.rightActive = r2;
+    }
+    if (gp.buttons[4]?.pressed) sim.setJawAngle(sim.jawAngle - 2);
+    if (gp.buttons[5]?.pressed) sim.setJawAngle(sim.jawAngle + 2);
+    gpPrevL2 = l2;
+    gpPrevR2 = r2;
+  }
+
+  async function pollTeamEvents() {
+    if (!apiOnline) return;
+    try {
+      const resp = await fetch(`/api/team/events?since=${teamLastSeq}`);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (Number.isFinite(data.latestSeq)) teamLastSeq = Math.max(teamLastSeq, data.latestSeq);
+      for (const evt of data.events || []) {
+        if (evt.role === teamRole) continue;
+        if (evt.action === 'drug' && evt.payload?.drugId) {
+          administerAnesthesiaDrug(evt.payload.drugId, true);
+        } else if (evt.action === 'ventilator' && evt.payload) {
+          pkEngine.setVentilator(evt.payload);
+          updateVentVitalsLine();
+          showAlarm({ level: 'ok', text: `Team Sync (${evt.role}): Ventilator FiO₂ ${pkEngine.fio2Pct}% · PEEP ${pkEngine.peepCmH2O}` });
+        }
+      }
+    } catch {}
+  }
+
   function animate(nowMs) {
     const dt = Math.min(0.05, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
@@ -2723,11 +3283,14 @@
       if (keysDown.has('KeyS')) dy -= speed;
       if (dx || dy) sim.moveLeft(sim.leftTip[0] + dx, sim.leftTip[1] + dy);
 
+      pollGamepad(dt);
+
       accumulator += dt;
       while (accumulator >= 0.02) {
         sim.step();
         accumulator -= 0.02;
       }
+      pkEngine.step(dt, sim);
 
       if (activeExam && activeExam.crisisAtS > 0 && !examCrisisTriggered && sim.elapsedSeconds >= activeExam.crisisAtS) {
         examCrisisTriggered = true;
@@ -2756,7 +3319,10 @@
     }
 
     hudTick++;
-    if (hudTick % 6 === 0) updateHud();
+    if (hudTick % 6 === 0) {
+      updateVentVitalsLine();
+      updateHud();
+    }
 
     requestAnimationFrame(animate);
   }
@@ -2764,9 +3330,14 @@
   window.__omegaTheatre = {
     getSim: () => sim,
     getScene: () => scene,
+    getPkEngine: () => pkEngine,
     startNewCase,
     setCameraMode: (m) => setCameraPreset(0, 1.0, m),
     setBodyMode,
+    setInstrumentDepth,
+    setFulcrumMode,
+    setMprPlane,
+    triggerComplicationCascade,
     openDebrief,
     openReplay,
     openReferenceModal,
@@ -2783,5 +3354,6 @@
   scene = new LaparoscopicScene($('scopeCanvas'));
   startNewCase('standard_cholelithiasis', 'cholecystectomy');
   initBackend();
+  setInterval(pollTeamEvents, 3000);
   requestAnimationFrame(animate);
 })();
